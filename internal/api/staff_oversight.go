@@ -12,7 +12,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 )
 
-// The back office's views of the whole system (owner, 2026-10-30): every play and top-up by player and time, the audit
+// The back office's views of the whole system (owner, 2026-10-30): every top-up by player and time, the audit
 // trail (administrators) and the system's state.
 
 var topUpStatuses = map[string]bool{
@@ -24,7 +24,7 @@ var actorTypes = map[string]bool{"system": true, "player": true, "staff": true}
 
 func oversightError(w http.ResponseWriter, err error) {
 	if errors.Is(err, oversight.ErrArea) {
-		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-area", "Invalid area", "use payments, game, draws or payouts")
+		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-area", "Invalid area", "use payments, tickets, draws or payouts")
 		return
 	}
 	if errors.Is(err, oversight.ErrCursor) {
@@ -64,28 +64,6 @@ func (h *handlers) withNames(r *http.Request, userIDs []string, set func(i int, 
 		}
 	}
 	return nil
-}
-
-func (h *handlers) staffPlays(w http.ResponseWriter, r *http.Request) {
-	limit, ok := pageLimit(w, r)
-	if !ok {
-		return
-	}
-	qs := r.URL.Query()
-	p, err := h.StaffServices.Oversight.Plays(r.Context(), oversight.PlayFilter{Query: qs.Get("q"), Day: qs.Get("day")}, limit, qs.Get("before"))
-	if err != nil {
-		oversightError(w, err)
-		return
-	}
-	ids := make([]string, len(p.Rows))
-	for i, row := range p.Rows {
-		ids[i] = row.UserID
-	}
-	if err := h.withNames(r, ids, func(i int, name string) { p.Rows[i].FullName = &name }); err != nil {
-		staffError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"plays": p.Rows, "next_before": nextOf(p.NextBefore)})
 }
 
 func (h *handlers) staffTopUps(w http.ResponseWriter, r *http.Request) {

@@ -104,15 +104,16 @@ SELECT jsonb_build_object(
     FROM payments.payments p WHERE p.user_id = $1),
   'wallet', (SELECT coalesce(jsonb_agg(jsonb_build_object('kind', t.kind, 'amount_kes', t.amount_kes, 'for', t.reference_type, 'at', t.created_at) ORDER BY t.created_at, t.id), '[]')
     FROM wallet.wallet_transactions t WHERE t.user_id = $1),
-  'plays', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', k.id, 'play_date', k.play_date, 'number_that_day', k.seq, 'price_kes', k.price_kes,
-      'status', k.status, 'slot', sp.slot, 'lucky', sp.lucky, 'at', k.created_at) ORDER BY k.created_at), '[]')
-    FROM tickets.tickets k LEFT JOIN game.spins sp ON sp.ticket_id = k.id WHERE k.user_id = $1),
+  'tickets', (SELECT coalesce(jsonb_agg(jsonb_build_object('ticket_number', k.ticket_number, 'price_kes', k.price_kes,
+      'status', k.status, 'at', k.created_at, 'refunded_at', k.refunded_at) ORDER BY k.created_at, k.id), '[]')
+    FROM tickets.tickets k WHERE k.user_id = $1),
   'draw_entries', (SELECT coalesce(jsonb_agg(jsonb_build_object('draw', d.draw_type, 'period_start', d.period_start, 'period_end', d.period_end,
-      'entry_number', e.entry_no, 'from_play_on', e.play_date, 'draw_status', d.status) ORDER BY d.period_start, e.entry_no), '[]')
-    FROM draws.draw_entries e JOIN draws.draws d ON d.id = e.draw_id WHERE e.user_id = $1),
+      'entry_number', e.entry_no, 'ticket_number', t.ticket_number, 'draw_status', d.status) ORDER BY d.period_start, e.entry_no), '[]')
+    FROM draws.draw_entries e JOIN draws.draws d ON d.id = e.draw_id JOIN tickets.tickets t ON t.id = e.ticket_id WHERE e.user_id = $1),
   'prizes', (SELECT coalesce(jsonb_agg(jsonb_build_object('draw', d.draw_type, 'period_start', d.period_start, 'period_end', d.period_end,
-      'rank', x.prize_rank, 'amount_kes', x.amount_kes, 'at', x.created_at) ORDER BY x.created_at), '[]')
-    FROM draws.draw_results x JOIN draws.draw_entries e ON e.id = x.entry_id JOIN draws.draws d ON d.id = x.draw_id WHERE e.user_id = $1),
+      'rank', x.prize_rank, 'amount_kes', x.amount_kes, 'ticket_number', t.ticket_number, 'at', x.created_at) ORDER BY x.created_at), '[]')
+    FROM draws.draw_results x JOIN draws.draw_entries e ON e.id = x.entry_id JOIN draws.draws d ON d.id = x.draw_id
+    JOIN tickets.tickets t ON t.id = e.ticket_id WHERE e.user_id = $1),
   'withdrawals_and_payouts', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'kind', o.kind, 'status', o.status, 'gross_kes', o.gross_kes,
       'tax_kes', o.tax_kes, 'net_kes', o.net_kes, 'phone_number', o.msisdn, 'mpesa_receipt', o.mpesa_receipt, 'at', o.created_at,
       'settled_at', o.settled_at) ORDER BY o.created_at), '[]')
@@ -207,7 +208,7 @@ func (s *Service) Send(ctx context.Context, userID string) (Receipt, error) {
 			Heading:   "A copy of your data",
 			Intro:     []string{"You asked for a copy of the personal data 4draws holds about you. Two files are attached to this email."},
 			Steps: []string{
-				name + ".html is the one to read. Open it and it shows in your browser as a page with your account, your top-ups, plays, draws, prizes and withdrawals, your limits and breaks, and the devices you signed in with. You can print it or save it as a PDF.",
+				name + ".html is the one to read. Open it and it shows in your browser as a page with your account, your top-ups, tickets, draws, prizes and withdrawals, your limits and breaks, and the devices you signed in with. You can print it or save it as a PDF.",
 				name + ".json holds the same data for use by another service or program.",
 			},
 			Outro:   []string{"For your safety the files show only the last three digits of your ID number. You can ask for another copy after 24 hours."},

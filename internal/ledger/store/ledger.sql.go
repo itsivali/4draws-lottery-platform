@@ -62,8 +62,8 @@ func (q *Queries) InsertEntry(ctx context.Context, arg InsertEntryParams) error 
 }
 
 const insertJournal = `-- name: InsertJournal :one
-INSERT INTO ledger.ledger_journals (kind, reference_type, reference_id)
-VALUES ($1, $2, $3)
+INSERT INTO ledger.ledger_journals (kind, reference_type, reference_id, description)
+VALUES ($1, $2, $3, $4)
 RETURNING id
 `
 
@@ -71,10 +71,16 @@ type InsertJournalParams struct {
 	Kind          string
 	ReferenceType string
 	ReferenceID   string
+	Description   *string
 }
 
 func (q *Queries) InsertJournal(ctx context.Context, arg InsertJournalParams) (string, error) {
-	row := q.db.QueryRow(ctx, insertJournal, arg.Kind, arg.ReferenceType, arg.ReferenceID)
+	row := q.db.QueryRow(ctx, insertJournal,
+		arg.Kind,
+		arg.ReferenceType,
+		arg.ReferenceID,
+		arg.Description,
+	)
 	var id string
 	err := row.Scan(&id)
 	return id, err

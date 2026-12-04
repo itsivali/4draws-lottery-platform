@@ -1,0 +1,421 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/itsivali/4draws-lottery-platform/internal/compliance"
+	"github.com/itsivali/4draws-lottery-platform/internal/draws"
+	"github.com/itsivali/4draws-lottery-platform/internal/identity"
+	"github.com/itsivali/4draws-lottery-platform/internal/jackpots"
+	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
+	"github.com/itsivali/4draws-lottery-platform/internal/rg"
+	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
+)
+
+// ticketProblem answers the errors of ticket and jackpot operations; it reports whether it wrote one.
+func ticketProblem(w http.ResponseWriter, err error) bool {
+	type p struct {
+		status      int
+		slug, title string
+	}
+	var re *rg.RestrictedError
+	switch {
+	case errors.As(err, &re):
+		httpx.WriteProblem(w, http.StatusForbidden, "restricted", "Your account is restricted", "")
+		return true
+	case errors.Is(err, compliance.ErrOperationsStopped):
+		operationsStopped(w)
+		return true
+	case errors.Is(err, identity.ErrKYCRequired), errors.Is(err, identity.ErrPhoneNotVerified), errors.Is(err, identity.ErrAccountSuspended):
+		authError(w, err)
+		return true
+	}
+	for _, k := range []struct {
+		err error
+		p   p
+	}{
+		{tickets.ErrIdempotencyKey, p{http.StatusBadRequest, "idempotency-key-required", "An Idempotency-Key header is required"}},
+		{tickets.ErrQuantity, p{http.StatusBadRequest, "invalid-quantity", "Invalid number of tickets"}},
+		{tickets.ErrDailyCap, p{http.StatusConflict, "daily-limit", "You have reached today's ticket limit"}},
+		{tickets.ErrInsufficientFunds, p{http.StatusConflict, "insufficient-funds", "Your balance is below the price of these tickets"}},
+		{tickets.ErrInDebt, p{http.StatusForbidden, "in-debt", "Buying is paused while you owe money from a reversed top-up"}},
+		{tickets.ErrNoConfig, p{http.StatusServiceUnavailable, "tickets-unavailable", "Tickets are not on sale right now"}},
+		{tickets.ErrDrawClosed, p{http.StatusConflict, "draw-closing", "A draw is closing; try again in a few minutes"}},
+		{tickets.ErrKeyReused, p{http.StatusUnprocessableEntity, "idempotency-key-reused", "This Idempotency-Key was used for a different purchase"}},
+		{tickets.ErrNotFound, p{http.StatusNotFound, "not-found", "No such ticket"}},
+		{tickets.ErrBadCursor, p{http.StatusBadRequest, "invalid-cursor", "Invalid cursor"}},
+		{tickets.ErrNotRefundable, p{http.StatusConflict, "not-refundable", "Only a paid ticket whose four draws are still open can be refunded"}},
+		{tickets.ErrReason, p{http.StatusBadRequest, "reason-required", "A reason of 1 to 500 characters is required"}},
+		{tickets.ErrConfig, p{http.StatusBadRequest, "invalid-config", err.Error()}},
+		{draws.ErrPoolRule, p{http.StatusBadRequest, "invalid-pool-rule", err.Error()}},
+		{jackpots.ErrPool, p{http.StatusBadRequest, "invalid-pool", "Pool is daily, weekly, monthly or quarterly"}},
+		{jackpots.ErrFundingType, p{http.StatusBadRequest, "invalid-funding-type", "Funding type is opening or additional"}},
+		{jackpots.ErrSource, p{http.StatusBadRequest, "invalid-source", "Source is mpesa, bank or other"}},
+		{jackpots.ErrAmount, p{http.StatusBadRequest, "invalid-amount", "The amount is a positive whole number of shillings"}},
+		{jackpots.ErrFundedOn, p{http.StatusBadRequest, "invalid-date", "The funding date is required and cannot be in the future"}},
+		{jackpots.ErrText, p{http.StatusBadRequest, "invalid-text", "Reference at most 100 characters, description at most 500"}},
+		{jackpots.ErrReason, p{http.StatusBadRequest, "reason-required", "A reason of 1 to 500 characters is required"}},
+		{jackpots.ErrIdempotencyKey, p{http.StatusBadRequest, "idempotency-key-required", "An Idempotency-Key header is required"}},
+		{jackpots.ErrOpeningExists, p{http.StatusConflict, "opening-exists", "This pool already has an opening funding"}},
+		{jackpots.ErrNotFound, p{http.StatusNotFound, "not-found", "No such funding entry"}},
+		{jackpots.ErrReversed, p{http.StatusConflict, "already-reversed", "This funding entry is already reversed"}},
+		{jackpots.ErrInsufficient, p{http.StatusConflict, "insufficient-pool", "The pool no longer holds this amount (reserved or paid out)"}},
+		{jackpots.ErrJournalNotFound, p{http.StatusNotFound, "not-found", "No such journal"}},
+	} {
+		if errors.Is(err, k.err) {
+			httpx.WriteProblem(w, k.p.status, k.p.slug, k.p.title, "")
+			return true
+		}
+	}
+	return false
+}
+
+func ticketsUnavailable(w http.ResponseWriter) {
+	httpx.WriteProblemRetry(w, http.StatusServiceUnavailable, "tickets-unavailable", "Tickets are temporarily unavailable", "", 60)
+}
+
+// GET /v1/tickets/config: the price, the caps and how many the player may still buy today.
+func (h *handlers) ticketConfig(w http.ResponseWriter, r *http.Request) {
+	if h.Tickets == nil {
+		ticketsUnavailable(w)
+		return
+	}
+	p, _ := principalFrom(r.Context())
+	cfg, left, err := h.Tickets.Current(r.Context(), p.UserID)
+	if err != nil {
+		if !ticketProblem(w, err) {
+			internalError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"price_kes": cfg.PriceKES, "max_per_purchase": cfg.MaxPerPurchase,
+		"max_per_day": cfg.MaxPerDay, "remaining_today": left, "config_version": cfg.Version})
+}
+
+// POST /v1/tickets {quantity}: buys tickets (Idempotency-Key required).
+func (h *handlers) buyTickets(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Quantity int `json:"quantity"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	if !h.deviceTrusted(w, r) {
+		return
+	}
+	p, _ := principalFrom(r.Context())
+	if !h.limit(w, r, "tickets:user:"+p.UserID, 60, time.Hour) || !h.geo(w, r, p.UserID, compliance.GeoTicket) {
+		return
+	}
+	if h.Tickets == nil {
+		ticketsUnavailable(w)
+		return
+	}
+	if in.Quantity == 0 {
+		in.Quantity = 1
+	}
+	res, err := h.Tickets.Buy(r.Context(), p.UserID, in.Quantity, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		if !ticketProblem(w, err) {
+			internalError(w, err)
+		}
+		return
+	}
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, res)
+}
+
+// GET /v1/tickets: the player's tickets, newest first.
+func (h *handlers) myTickets(w http.ResponseWriter, r *http.Request) {
+	if h.Tickets == nil {
+		ticketsUnavailable(w)
+		return
+	}
+	limit, ok := pageLimit(w, r)
+	if !ok {
+		return
+	}
+	p, _ := principalFrom(r.Context())
+	page, err := h.Tickets.List(r.Context(), p.UserID, limit, r.URL.Query().Get("before"))
+	if err != nil {
+		if !ticketProblem(w, err) {
+			internalError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"tickets": page.Tickets, "next_before": nullable(page.NextBefore)})
+}
+
+// GET /v1/tickets/{ticket}: one of the player's tickets, by id or number, with its four draws.
+func (h *handlers) myTicket(w http.ResponseWriter, r *http.Request) {
+	if h.Tickets == nil {
+		ticketsUnavailable(w)
+		return
+	}
+	p, _ := principalFrom(r.Context())
+	t, err := h.Tickets.Get(r.Context(), p.UserID, chi.URLParam(r, "ticket"))
+	if err != nil {
+		if !ticketProblem(w, err) {
+			internalError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, t)
+}
+
+// GET /v1/jackpots: the four jackpots as they stand and the current draws (public).
+func (h *handlers) publicJackpots(w http.ResponseWriter, r *http.Request) {
+	if !h.limit(w, r, "jackpots:ip:"+h.clientIP(r), 120, time.Minute) {
+		return
+	}
+	if h.Jackpots == nil || h.Draws == nil {
+		drawsUnavailable(w)
+		return
+	}
+	bal, err := h.Jackpots.Available(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	up, err := h.Draws.Upcoming(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(up))
+	for _, u := range up {
+		out = append(out, map[string]any{"draw_type": u.DrawType, "jackpot_kes": bal[u.DrawType], "draw_id": nullable(u.DrawID),
+			"period_start": u.PeriodStart, "period_end": u.PeriodEnd, "closes_at": u.ClosesAt, "drawn_at": u.DrawnAt, "entries": u.Entries})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"jackpots": out})
+}
+
+// POST /v1/plays: the wheel is gone; old app builds are told to update.
+func (h *handlers) playGone(w http.ResponseWriter, _ *http.Request) {
+	httpx.WriteProblem(w, http.StatusGone, "replaced-by-tickets", "The wheel has been replaced by numbered tickets",
+		"update the app to buy tickets")
+}
+
+// ---- staff -------------------------------------------------------------------------------------------------------
+
+// staffTicketJSON is a ticket with its owner, for the back office.
+type staffTicketJSON struct {
+	tickets.Ticket
+	PlayerID string `json:"player_id"`
+}
+
+func (h *handlers) staffTickets(w http.ResponseWriter, r *http.Request) {
+	limit, ok := pageLimit(w, r)
+	if !ok {
+		return
+	}
+	qs := r.URL.Query()
+	page, err := h.StaffServices.Tickets.Search(r.Context(), qs.Get("number"), qs.Get("player"), qs.Get("status"), limit, qs.Get("before"))
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	out := make([]staffTicketJSON, 0, len(page.Tickets))
+	for _, t := range page.Tickets {
+		out = append(out, staffTicketJSON{Ticket: t, PlayerID: t.UserID})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"tickets": out, "next_before": nullable(page.NextBefore)})
+}
+
+func (h *handlers) staffTicket(w http.ResponseWriter, r *http.Request) {
+	t, err := h.StaffServices.Tickets.GetAny(r.Context(), chi.URLParam(r, "ticket"))
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, staffTicketJSON{Ticket: t, PlayerID: t.UserID})
+}
+
+func (h *handlers) staffRefundTicket(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	t, err := h.StaffServices.Tickets.Refund(r.Context(), chi.URLParam(r, "ticket"), member(r).Operator(), in.Reason)
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, staffTicketJSON{Ticket: t, PlayerID: t.UserID})
+}
+
+func (h *handlers) staffTicketConfigs(w http.ResponseWriter, r *http.Request) {
+	cs, err := h.StaffServices.Tickets.Configs(r.Context())
+	if err != nil {
+		staffError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"configs": cs})
+}
+
+func (h *handlers) staffNewTicketConfig(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		tickets.Config
+		Reason string `json:"reason"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	c, err := h.StaffServices.Tickets.NewConfig(r.Context(), in.Config, member(r).Operator(), in.Reason)
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, c)
+}
+
+func (h *handlers) staffPoolRules(w http.ResponseWriter, r *http.Request) {
+	rs, err := h.StaffServices.Draws.PoolRules(r.Context())
+	if err != nil {
+		staffError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"rules": rs})
+}
+
+func (h *handlers) staffNewPoolRule(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		draws.PoolRule
+		Reason string `json:"reason"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	rule, err := h.StaffServices.Draws.NewPoolRule(r.Context(), in.PoolRule, member(r).Operator(), in.Reason, h.StaffServices.Audit)
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, rule)
+}
+
+func (h *handlers) staffJackpots(w http.ResponseWriter, r *http.Request) {
+	os, err := h.StaffServices.Jackpots.Overviews(r.Context())
+	if err != nil {
+		staffError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"pools": os,
+		"funding_notice": "Funding entries are recorded manually by staff and are not independently verified against M-Pesa or bank records."})
+}
+
+func (h *handlers) staffJackpotHistory(w http.ResponseWriter, r *http.Request) {
+	limit, ok := pageLimit(w, r)
+	if !ok {
+		return
+	}
+	page, err := h.StaffServices.Jackpots.History(r.Context(), chi.URLParam(r, "pool"), r.URL.Query().Get("kind"), limit, r.URL.Query().Get("before"))
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"entries": page.Entries, "next_before": nullable(page.NextBefore)})
+}
+
+func (h *handlers) staffFundings(w http.ResponseWriter, r *http.Request) {
+	limit, ok := pageLimit(w, r)
+	if !ok {
+		return
+	}
+	page, err := h.StaffServices.Jackpots.Fundings(r.Context(), r.URL.Query().Get("pool"), limit, r.URL.Query().Get("before"))
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"fundings": page.Fundings, "next_before": nullable(page.NextBefore)})
+}
+
+func operatorOf(r *http.Request) jackpots.Operator {
+	m := member(r)
+	name := strings.TrimSpace(m.Name)
+	if name == "" {
+		name = m.Email
+	}
+	return jackpots.Operator{ID: m.Operator(), Name: name}
+}
+
+func (h *handlers) staffFund(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Pool        string `json:"pool"`
+		FundingType string `json:"funding_type"`
+		AmountKES   int64  `json:"amount_kes"`
+		Source      string `json:"source"`
+		Reference   string `json:"reference"`
+		FundedOn    string `json:"funded_on"`
+		Description string `json:"description"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	on, err := time.Parse(time.DateOnly, in.FundedOn)
+	if err != nil {
+		ticketProblem(w, jackpots.ErrFundedOn)
+		return
+	}
+	f, err := h.StaffServices.Jackpots.Fund(r.Context(), jackpots.FundingInput{Pool: in.Pool, FundingType: in.FundingType, AmountKES: in.AmountKES,
+		Source: in.Source, Reference: in.Reference, FundedOn: on, Description: in.Description}, operatorOf(r), r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, f)
+}
+
+func (h *handlers) staffReverseFunding(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	f, err := h.StaffServices.Jackpots.Reverse(r.Context(), chi.URLParam(r, "id"), in.Reason, operatorOf(r))
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, f)
+}
+
+func (h *handlers) staffJournal(w http.ResponseWriter, r *http.Request) {
+	j, err := h.StaffServices.Jackpots.Journal(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, j)
+}

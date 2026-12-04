@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -37,25 +36,28 @@ type certificate struct {
 		Randomness string `json:"randomness"`
 		Signature  string `json:"signature"`
 	} `json:"beacon"`
-	ChainHash string `json:"drand_chain_hash"`
-	StakesKES int64  `json:"stakes_kes"`
-	PoolShare string `json:"pool_share"`
-	PoolKES   int64  `json:"pool_kes"`
-	Rounding  string `json:"rounding"`
-	Prizes    []struct {
-		Rank      int    `json:"rank"`
-		Share     string `json:"share"`
-		AmountKES int64  `json:"amount_kes"`
-		EntryNo   int    `json:"entry_no"`
-		UserID    string `json:"user_id"` // only in certificates issued before winners' ids were left out
+	ChainHash       string  `json:"drand_chain_hash"`
+	PoolBaseKES     int64   `json:"pool_base_kes"`
+	PayoutBps       int64   `json:"payout_bps"`
+	CompanyBps      int64   `json:"company_bps"`
+	PrizeFundKES    int64   `json:"prize_fund_kes"`
+	CompanyShareKES int64   `json:"company_share_kes"`
+	Weights         []int64 `json:"weights"`
+	Prizes          []struct {
+		Rank         int    `json:"rank"`
+		Weight       int64  `json:"weight"`
+		AmountKES    int64  `json:"amount_kes"`
+		EntryNo      int    `json:"entry_no"`
+		TicketNumber string `json:"ticket_number"`
+		UserID       string `json:"-"`
 	} `json:"prizes"`
 }
 
 type entry struct {
-	EntryNo  int    `json:"entry_no"`
-	UserID   string `json:"user_id"`
-	PlayDate string `json:"play_date"`
-	TicketID string `json:"ticket_id"`
+	EntryNo      int    `json:"entry_no"`
+	TicketNumber string `json:"ticket_number"`
+	TicketID     string `json:"ticket_id"`
+	UserID       string `json:"user_id"`
 }
 
 func mismatch(format string, a ...any) error { return fmt.Errorf("MISMATCH: "+format, a...) }
@@ -105,28 +107,37 @@ func runDraw(args []string, out io.Writer) error {
 	}
 	say("seed commitment ok")
 
-	pool, err := apply(c.StakesKES, c.PoolShare, c.Rounding)
+	if c.PoolBaseKES < 0 || c.PoolBaseKES > 1_000_000_000_000 || c.PayoutBps < 0 || c.CompanyBps < 0 || c.PayoutBps+c.CompanyBps > 10_000 {
+		return mismatch("pool base %d or shares %d/%d out of range", c.PoolBaseKES, c.PayoutBps, c.CompanyBps)
+	}
+	if fund := c.PoolBaseKES * c.PayoutBps / 10_000; fund != c.PrizeFundKES {
+		return mismatch("prize fund %d, but %d bp of the pool base %d is %d", c.PrizeFundKES, c.PayoutBps, c.PoolBaseKES, fund)
+	}
+	if company := c.PoolBaseKES * c.CompanyBps / 10_000; company != c.CompanyShareKES {
+		return mismatch("company share %d, but %d bp of the pool base %d is %d", c.CompanyShareKES, c.CompanyBps, c.PoolBaseKES, company)
+	}
+	amounts, err := split(c.PrizeFundKES, c.Weights)
 	if err != nil {
 		return err
 	}
-	if pool != c.PoolKES {
-		return mismatch("pool %d, but %s of stakes %d rounded %s is %d", c.PoolKES, c.PoolShare, c.StakesKES, c.Rounding, pool)
+	var ranks []int // the ranks worth something, in order
+	for i, a := range amounts {
+		if a > 0 {
+			ranks = append(ranks, i)
+		}
 	}
 	var total int64
-	for _, p := range c.Prizes {
-		amount, err := apply(pool, p.Share, c.Rounding)
-		if err != nil {
-			return err
+	for i, p := range c.Prizes {
+		if i >= len(ranks) || p.Rank != ranks[i]+1 || p.AmountKES != amounts[ranks[i]] || p.Weight != c.Weights[ranks[i]] {
+			return mismatch("prize %d (rank %d, %d KES) is not the fund split by weight", i+1, p.Rank, p.AmountKES)
 		}
-		if amount != p.AmountKES || amount <= 0 {
-			return mismatch("rank %d pays %d, but %s of the pool is %d", p.Rank, p.AmountKES, p.Share, amount)
-		}
-		total += amount
+		total += p.AmountKES
 	}
-	if total > pool {
-		return mismatch("prizes %d exceed the pool %d", total, pool)
+	if total > c.PrizeFundKES {
+		return mismatch("prizes %d exceed the prize fund %d", total, c.PrizeFundKES)
 	}
-	say("pool and prizes ok: pool %d of stakes %d", pool, c.StakesKES)
+	say("pool and prizes ok: base %d, prize fund %d (%d bp), company %d (%d bp), weights %v", c.PoolBaseKES, c.PrizeFundKES, c.PayoutBps,
+		c.CompanyShareKES, c.CompanyBps, c.Weights)
 
 	confirmed, unconfirmed, err := checkPicks(c, seed, entries)
 	if err != nil {
@@ -163,7 +174,7 @@ func readEntries(path string, c certificate) ([]entry, error) {
 			return nil, mismatch("entry %d is numbered %d", len(entries)+1, e.EntryNo)
 		}
 		entries = append(entries, e)
-		_, _ = fmt.Fprintf(h, "%d|%s|%s|%s\n", e.EntryNo, e.UserID, e.PlayDate, e.TicketID)
+		_, _ = fmt.Fprintf(h, "%d|%s|%s|%s\n", e.EntryNo, e.TicketNumber, e.TicketID, e.UserID)
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
@@ -224,8 +235,7 @@ func checkPicks(c certificate, seed []byte, entries []entry) (int, int, error) {
 	for _, p := range c.Prizes {
 		later[p.EntryNo] = p.Rank
 	}
-	// who holds an entry: the entry list says; without it, the player an older certificate names, or else the entry
-	// stands for its holder
+	// who holds an entry: the entry list says; without it the entry stands for its holder
 	who := func(no int, certified string) string {
 		switch {
 		case entries != nil:
@@ -248,8 +258,11 @@ func checkPicks(c certificate, seed []byte, entries []entry) (int, int, error) {
 		switch {
 		case p == prize.EntryNo:
 			u := who(p, prize.UserID)
-			if won[u] || (entries != nil && prize.UserID != "" && prize.UserID != u) {
-				return 0, 0, mismatch("pick %d (entry %d) is certified for a player who already won or does not hold it", i, p)
+			if won[u] {
+				return 0, 0, mismatch("pick %d (entry %d) is certified for a player who already won", i, p)
+			}
+			if entries != nil && entries[p-1].TicketNumber != prize.TicketNumber {
+				return 0, 0, mismatch("rank %d names ticket %s, but entry %d is ticket %s", prize.Rank, prize.TicketNumber, p, entries[p-1].TicketNumber)
 			}
 			won[u], wonEntry[p] = true, true
 			delete(later, p)
@@ -287,36 +300,34 @@ func pick(key []byte, i int, n uint64) int {
 	}
 }
 
-// apply is amount × rate (a decimal with at most 5 places, 0 to 1) rounded as the certificate says, in integers.
-func apply(amount int64, rate, rounding string) (int64, error) {
-	whole, frac, _ := strings.Cut(rate, ".")
-	if (whole != "0" && whole != "1") || len(frac) > 5 {
-		return 0, fmt.Errorf("bad rate %q", rate)
+// split divides total by the weights: each part rounded down, then one shilling each to the parts with the largest
+// remainders, ties to the better rank; the parts sum to total.
+func split(total int64, weights []int64) ([]int64, error) {
+	if len(weights) == 0 || total < 0 || total > 1_000_000_000_000 {
+		return nil, mismatch("no weights or a prize fund out of range")
 	}
-	frac += strings.Repeat("0", 5-len(frac))
-	f, err := strconv.ParseInt(frac, 10, 64)
-	if err != nil || strings.Trim(frac, "0123456789") != "" || (whole == "1" && f != 0) {
-		return 0, fmt.Errorf("bad rate %q", rate)
-	}
-	if whole == "1" {
-		f = 100_000
-	}
-	if amount < 0 || amount > 1<<40 {
-		return 0, errors.New("amount out of range")
-	}
-	q, rem := amount*f/100_000, amount*f%100_000
-	switch rounding {
-	case "down":
-	case "up":
-		if rem > 0 {
-			q++
+	var sum int64
+	for _, w := range weights {
+		if w <= 0 || w > 1_000_000 {
+			return nil, mismatch("weight %d out of range", w)
 		}
-	case "half_up":
-		if rem*2 >= 100_000 {
-			q++
-		}
-	default:
-		return 0, fmt.Errorf("unknown rounding %q", rounding)
+		sum += w
 	}
-	return q, nil
+	parts, rems := make([]int64, len(weights)), make([]int64, len(weights))
+	var given int64
+	for i, w := range weights {
+		parts[i], rems[i] = total*w/sum, total*w%sum
+		given += parts[i]
+	}
+	for left := total - given; left > 0; left-- {
+		best := 0
+		for i := range rems {
+			if rems[i] > rems[best] {
+				best = i
+			}
+		}
+		parts[best]++
+		rems[best] = -1
+	}
+	return parts, nil
 }

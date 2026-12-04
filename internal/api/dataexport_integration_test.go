@@ -18,8 +18,8 @@ func TestAPI_APlayerIsEmailedACopyOfTheirDataOnceADay(t *testing.T) {
 	e := setup(t)
 	s := e.signIn(t)
 	user := e.userID(t, s)
-	e.canPlay(t, s, 1000) // an identity, a confirmed number and money in the wallet
-	if r := e.do(t, http.MethodPost, "/v1/plays", s.access, map[string]any{}); r.Code != http.StatusCreated && r.Code != http.StatusOK {
+	e.canBuy(t, s, 1000) // an identity, a confirmed number and money in the wallet
+	if r := e.do(t, http.MethodPost, "/v1/tickets", s.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated && r.Code != http.StatusOK {
 		t.Fatalf("play: %d %s", r.Code, r.Raw)
 	}
 
@@ -47,7 +47,7 @@ func TestAPI_APlayerIsEmailedACopyOfTheirDataOnceADay(t *testing.T) {
 		t.Fatalf("message to %v with %d attachments", m.To, len(m.Attachments))
 	}
 	page := string(m.Attachments[0].Data)
-	for _, want := range []string{"<h1>Your data", "4 DRAWS TICKET LTD", "You and your account", s.email, "Plays", "Wallet movements", "ends in "} {
+	for _, want := range []string{"<h1>Your data", "4 DRAWS TICKET LTD", "You and your account", s.email, "Tickets", "Wallet movements", "ends in "} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("the readable page lacks %q", want)
 		}
@@ -61,7 +61,7 @@ func TestAPI_APlayerIsEmailedACopyOfTheirDataOnceADay(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, section := range []string{"about", "account", "identity", "sign_ins", "devices", "deposit_limits", "breaks_and_exclusions",
-		"top_ups", "wallet", "plays", "draw_entries", "prizes", "withdrawals_and_payouts", "sign_in_links"} {
+		"top_ups", "wallet", "tickets", "draw_entries", "prizes", "withdrawals_and_payouts", "sign_in_links"} {
 		if _, ok := doc[section]; !ok {
 			t.Fatalf("the file has no %q section: %s", section, m.Attachments[0].Data)
 		}
@@ -71,11 +71,11 @@ func TestAPI_APlayerIsEmailedACopyOfTheirDataOnceADay(t *testing.T) {
 	if account["phone_number"] != s.msisdn || account["email"] != s.email || account["user_id"] != user {
 		t.Fatalf("account section: %s", doc["account"])
 	}
-	var plays, wallet []map[string]any
-	_ = json.Unmarshal(doc["plays"], &plays)
+	var held, wallet []map[string]any
+	_ = json.Unmarshal(doc["tickets"], &held)
 	_ = json.Unmarshal(doc["wallet"], &wallet)
-	if len(plays) != 1 || plays[0]["slot"] == nil || len(wallet) == 0 {
-		t.Fatalf("plays %s, wallet %s", doc["plays"], doc["wallet"])
+	if len(held) != 1 || held[0]["ticket_number"] == nil || len(wallet) == 0 {
+		t.Fatalf("tickets %s, wallet %s", doc["tickets"], doc["wallet"])
 	}
 	// the whole ID number never travels by email, and nothing internal rides along
 	file := string(m.Attachments[0].Data)

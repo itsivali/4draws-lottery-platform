@@ -36,12 +36,12 @@ func TestAPI_WalletShowsTheConfirmedBalanceDebtAndHistoryNewestFirst(t *testing.
 		r.Body["withdraw"].(map[string]any)["max_kes"] != float64(payouts.DefaultMaxWithdrawalKES) {
 		t.Fatalf("bounds: %s", r.Raw)
 	}
-	e.canPlay(t, s, 1000) // 950 after excise
-	if r := e.doKey(t, http.MethodPost, "/v1/plays", s.access, "play-1", nil); r.Code != http.StatusCreated {
+	e.canBuy(t, s, 1000) // 950 after excise
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "play-1", map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("play: %d %s", r.Code, r.Raw)
 	}
 	r := e.do(t, http.MethodGet, "/v1/wallet", s.access, nil)
-	if r.Code != http.StatusOK || r.Body["balance_kes"] != float64(850) {
+	if r.Code != http.StatusOK || r.Body["balance_kes"] != float64(900) {
 		t.Fatalf("wallet: %d %s", r.Code, r.Raw)
 	}
 	txs := r.Body["transactions"].([]any)
@@ -49,11 +49,11 @@ func TestAPI_WalletShowsTheConfirmedBalanceDebtAndHistoryNewestFirst(t *testing.
 	for _, x := range txs {
 		sum += x.(map[string]any)["amount_kes"].(float64)
 	}
-	if sum != 850 {
+	if sum != 900 {
 		t.Fatalf("transactions sum to %v, want the balance: %s", sum, r.Raw)
 	}
 	newest := txs[0].(map[string]any)
-	if newest["kind"] != "stake" || newest["amount_kes"] != float64(-100) || newest["reference_type"] != "ticket" {
+	if newest["kind"] != "ticket" || newest["amount_kes"] != float64(-50) || newest["reference_type"] != "ticket" {
 		t.Fatalf("newest transaction: %v", newest)
 	}
 

@@ -43,7 +43,7 @@ type section struct {
 	Cols  []column
 }
 
-// the report's sections, in reading order: who you are, your money, your play, your safety settings, your devices
+// the report's sections, in reading order: who you are, your money, your tickets, your safety settings, your devices
 var reportSections = []section{
 	{"top_ups", "Top-ups", "Money you paid in from M-Pesa.", "You have made no top-ups.", []column{
 		{"at", "When", kTime}, {"amount_requested_kes", "Asked for", kMoney}, {"amount_confirmed_kes", "Confirmed", kMoney},
@@ -51,15 +51,15 @@ var reportSections = []section{
 		{"phone_number", "From number", kText}, {"failure_reason", "If it failed, why", kWords}, {"reversed_at", "Reversed", kTime}}},
 	{"wallet", "Wallet movements", "Every amount added to or taken from your wallet.", "Your wallet has no movements.", []column{
 		{"at", "When", kTime}, {"kind", "What", kWords}, {"amount_kes", "Amount", kMoney}, {"for", "For", kWords}}},
-	{"plays", "Plays", "Each spin: its price, the slot the wheel landed on and whether it was lucky.", "You have not played.", []column{
-		{"at", "When", kTime}, {"play_date", "Play day", kDate}, {"number_that_day", "Play no.", kText}, {"price_kes", "Price", kMoney},
-		{"slot", "Slot", kText}, {"lucky", "Lucky", kYesNo}, {"status", "Status", kWords}}},
-	{"draw_entries", "Draw entries", "The draws your plays entered you in.", "You have no draw entries.", []column{
+	{"tickets", "Tickets", "Each ticket you bought: its number, its price and whether it was refunded.", "You have bought no tickets.", []column{
+		{"at", "When", kTime}, {"ticket_number", "Ticket number", kText}, {"price_kes", "Price", kMoney},
+		{"status", "Status", kWords}, {"refunded_at", "Refunded", kTime}}},
+	{"draw_entries", "Draw entries", "Each ticket enters the daily, weekly, monthly and quarterly draw of the day it was bought.", "You have no draw entries.", []column{
 		{"draw", "Draw", kWords}, {"period_start", "From", kDate}, {"period_end", "To", kDate}, {"entry_number", "Entry no.", kText},
-		{"from_play_on", "From your play on", kDate}, {"draw_status", "Draw status", kWords}}},
-	{"prizes", "Prizes", "What you won in the draws.", "You have won no prizes yet.", []column{
+		{"ticket_number", "Ticket", kText}, {"draw_status", "Draw status", kWords}}},
+	{"prizes", "Prizes", "What your tickets won in the draws.", "You have won no prizes yet.", []column{
 		{"at", "When", kTime}, {"draw", "Draw", kWords}, {"period_start", "From", kDate}, {"period_end", "To", kDate},
-		{"rank", "Prize rank", kText}, {"amount_kes", "Amount", kMoney}}},
+		{"ticket_number", "Ticket", kText}, {"rank", "Prize rank", kText}, {"amount_kes", "Amount", kMoney}}},
 	{"withdrawals_and_payouts", "Withdrawals and payouts", "Money sent to your M-Pesa: withdrawals you asked for, and prizes.", "Nothing has been paid out to you.", []column{
 		{"at", "When", kTime}, {"kind", "What", kWords}, {"gross_kes", "Amount", kMoney}, {"tax_kes", "Tax withheld", kMoney},
 		{"net_kes", "Sent to you", kMoney}, {"status", "Status", kWords}, {"mpesa_receipt", "M-Pesa receipt", kText},

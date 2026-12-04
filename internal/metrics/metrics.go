@@ -1,5 +1,5 @@
 // Package metrics reads how the player apps are used, for the back office's App metrics page (ADR 0019): sign-ups,
-// sign-ins, players seen, plays, top-ups and withdrawals per Nairobi day and platform (web, android or ios: the
+// sign-ins, players seen, tickets sold, top-ups and withdrawals per Nairobi day and platform (web, android or ios: the
 // platform of the device a session was opened from). It only reads the platform's own tables.
 package metrics
 
@@ -36,8 +36,8 @@ type Figures struct {
 	Signups        int64 `json:"signups"`         // accounts created, by the platform of their first device
 	Sessions       int64 `json:"sessions"`        // sign-ins
 	ActivePlayers  int64 `json:"active_players"`  // players seen (a token issued to them), once per platform per day
-	Plays          int64 `json:"plays"`           // paid plays
-	StakesKES      int64 `json:"stakes_kes"`      // what those plays cost
+	Tickets        int64 `json:"tickets"`         // paid tickets
+	TicketsKES     int64 `json:"tickets_kes"`     // what those tickets cost
 	TopUps         int64 `json:"top_ups"`         // top-ups credited to wallets
 	TopUpsKES      int64 `json:"top_ups_kes"`     // gross, as M-Pesa confirmed
 	Withdrawals    int64 `json:"withdrawals"`     // withdrawals requested (a failed one comes back as a refund)
@@ -48,8 +48,8 @@ func (f *Figures) add(o Figures) {
 	f.Signups += o.Signups
 	f.Sessions += o.Sessions
 	f.ActivePlayers += o.ActivePlayers
-	f.Plays += o.Plays
-	f.StakesKES += o.StakesKES
+	f.Tickets += o.Tickets
+	f.TicketsKES += o.TicketsKES
 	f.TopUps += o.TopUps
 	f.TopUpsKES += o.TopUpsKES
 	f.Withdrawals += o.Withdrawals
@@ -182,9 +182,9 @@ func Summarize(from, to time.Time, signups []store.SignupsRow, sessions []store.
 			continue
 		}
 		switch r.Kind {
-		case "play":
-			c.Plays += r.N
-			c.StakesKES += r.Kes
+		case "ticket":
+			c.Tickets += r.N
+			c.TicketsKES += r.Kes
 		case "top_up":
 			c.TopUps += r.N
 			c.TopUpsKES += r.Kes

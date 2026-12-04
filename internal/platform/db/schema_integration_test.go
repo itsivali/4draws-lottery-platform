@@ -241,23 +241,98 @@ func TestWallet_BalanceMustEqualSumOfTransactionsAtCommit(t *testing.T) {
 	}
 }
 
-func TestTickets_PlayCapIsEnforcedByTheDatabase(t *testing.T) {
+func newPurchase(t *testing.T, ctx context.Context, c *pgx.Conn, uid string) string {
+	t.Helper()
+	var id string
+	if err := c.QueryRow(ctx, `INSERT INTO tickets.purchases (user_id, idempotency_key, quantity, unit_price_kes, total_kes, config_id, created_at)
+		VALUES ($1, gen_random_uuid()::text, 1, 50, 50, (SELECT id FROM tickets.ticket_configs WHERE version = 1), now()) RETURNING id::text`, uid).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestTickets_NumbersAreUniqueWellFormedAndNeverChange(t *testing.T) {
 	ctx, c := connect(t)
 	uid := newUser(t, ctx, c, "254712345678")
-	ins := func(seq int, price int64) error {
-		_, err := c.Exec(ctx, `INSERT INTO tickets.tickets (user_id, play_date, seq, price_kes, idempotency_key) VALUES ($1,'2026-10-18',$2,$3,gen_random_uuid()::text)`, uid, seq, price)
+	purchase := newPurchase(t, ctx, c, uid)
+	ins := func(number string, price int64) (string, error) {
+		var id string
+		err := c.QueryRow(ctx, `INSERT INTO tickets.tickets (ticket_number, user_id, purchase_id, config_id, price_kes, purchase_date, created_at)
+			VALUES ($1, $2, $3, (SELECT id FROM tickets.ticket_configs WHERE version = 1), $4, '2026-12-04', now()) RETURNING id::text`,
+			number, uid, purchase, price).Scan(&id)
+		return id, err
+	}
+	id, err := ins("4D7K-M2QX-9H3A", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ins("4D7K-M2QX-9H3A", 50)
+	wantState(t, err, codeUniqueViolation)
+	for _, bad := range []string{"4d7k-m2qx-9h3a", "4D7K-M2QX-9H3U", "4D7KM2QX9H3A", "0000-0000-001"} {
+		_, err = ins(bad, 50)
+		wantState(t, err, codeCheckViolation)
+	}
+	_, err = ins("8PRT-Z5WN-0C1E", 0)
+	wantState(t, err, codeCheckViolation)
+	// an issued ticket keeps its number, owner and price; it may only be refunded, with who, when and why
+	_, err = c.Exec(ctx, `UPDATE tickets.tickets SET ticket_number = '8PRT-Z5WN-0C1E' WHERE id = $1`, id)
+	wantState(t, err, "23001") // restrict_violation, raised by the trigger
+	_, err = c.Exec(ctx, `UPDATE tickets.tickets SET status = 'refunded' WHERE id = $1`, id)
+	wantState(t, err, codeCheckViolation)
+	mustExec(t, ctx, c, `UPDATE tickets.tickets SET status = 'refunded', refunded_at = now(), refunded_by = 'staff:x', refund_reason = 'test' WHERE id = $1`, id)
+	_, err = c.Exec(ctx, `UPDATE tickets.tickets SET status = 'paid', refunded_at = NULL, refunded_by = NULL, refund_reason = NULL WHERE id = $1`, id)
+	wantState(t, err, "23001") // restrict_violation, raised by the trigger
+	_, err = c.Exec(ctx, `DELETE FROM tickets.tickets WHERE id = $1`, id)
+	if err == nil {
+		t.Fatal("a ticket was deleted")
+	}
+}
+
+func TestTicketConfigs_TheSplitIsThePriceAndVersionsOnlyStartFromNow(t *testing.T) {
+	ctx, c := connect(t)
+	ins := func(version int, daily int64, from string) error {
+		_, err := c.Exec(ctx, `INSERT INTO tickets.ticket_configs (version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes,
+			max_per_purchase, max_per_day, effective_from, reason, created_by) VALUES ($1, 50, $2, 8, 6, 6, 20, 10, 50, `+from+`, 'test', 'test')`, version, daily)
 		return err
 	}
-	for seq := 1; seq <= 4; seq++ {
-		if err := ins(seq, 100); err != nil {
-			t.Fatalf("seq %d: %v", seq, err)
-		}
+	wantState(t, ins(2, 11, "now() + interval '1 day'"), codeCheckViolation) // 51 is not the price
+	wantState(t, ins(2, 10, "now() - interval '1 day'"), codeCheckViolation) // in the past
+	if err := ins(2, 10, "now() + interval '1 day'"); err != nil {
+		t.Fatalf("a valid version refused: %v", err)
 	}
-	wantState(t, ins(5, 100), codeCheckViolation)
-	wantState(t, ins(3, 100), codeUniqueViolation)
-	wantState(t, ins(0, 100), codeCheckViolation)
-	_, err := c.Exec(ctx, `INSERT INTO tickets.tickets (user_id, play_date, seq, price_kes, idempotency_key) VALUES ($1,'2026-10-19',1,0,'k')`, uid)
+	_, err := c.Exec(ctx, `UPDATE tickets.ticket_configs SET daily_kes = 9, operator_kes = 21 WHERE version = 2`)
+	if err == nil {
+		t.Fatal("a configuration version was edited")
+	}
+	_, err = c.Exec(ctx, `INSERT INTO draws.pool_rules (draw_type, version, payout_bps, company_bps, weights, effective_from, reason, created_by)
+		VALUES ('daily', 2, 9000, 2000, ARRAY[1], now() + interval '1 day', 'x', 'x')`)
+	wantState(t, err, codeCheckViolation) // more than 100%
+}
+
+func TestJackpotFunding_IsAlwaysManualAndAppendOnly(t *testing.T) {
+	ctx, c := connect(t)
+	tx, err := c.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	j := newJournal(t, ctx, tx, randomUUID)
+	mustExec(t, ctx, tx, `INSERT INTO ledger.ledger_entries (journal_id, account_id, direction, amount_kes) VALUES ($1,$2,'D',100)`, j, accountID(t, ctx, c, "JACKPOT_FUNDING"))
+	mustExec(t, ctx, tx, `INSERT INTO ledger.ledger_entries (journal_id, account_id, direction, amount_kes) VALUES ($1,$2,'C',100)`, j, accountID(t, ctx, c, "PRIZE_POOL_DAILY"))
+	ins := `INSERT INTO ledger.jackpot_fundings (pool, funding_type, amount_kes, source, funded_on, entry_method, recorded_by, recorded_by_name,
+		idempotency_key, journal_id, created_at) VALUES ('daily', 'opening', 100, 'bank', '2026-12-04', $1, 'staff:x', 'X', 'k', $2, now())`
+	_, err = tx.Exec(ctx, "SAVEPOINT s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, ins, "verified", j)
 	wantState(t, err, codeCheckViolation)
+	mustExec(t, ctx, tx, "ROLLBACK TO SAVEPOINT s")
+	mustExec(t, ctx, tx, ins, "manual", j)
+	_, err = tx.Exec(ctx, `UPDATE ledger.jackpot_fundings SET amount_kes = 1000 WHERE journal_id = $1`, j)
+	if err == nil {
+		t.Fatal("a funding entry was edited")
+	}
 }
 
 func TestDraws_SecondSeedForTheSameDrawIsRejected(t *testing.T) {

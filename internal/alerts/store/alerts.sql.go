@@ -233,7 +233,7 @@ func (q *Queries) KYCReviewQueue(ctx context.Context) (KYCReviewQueueRow, error)
 const latestReconciliations = `-- name: LatestReconciliations :many
 (SELECT 'payments'::text AS source, id, ran_at, ok, report FROM payments.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
 UNION ALL
-(SELECT 'game'::text, id, ran_at, ok, report FROM game.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
+(SELECT 'tickets'::text, id, ran_at, ok, report FROM tickets.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
 UNION ALL
 (SELECT 'draws'::text, id, ran_at, ok, report FROM draws.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
 UNION ALL

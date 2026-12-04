@@ -1,0 +1,91 @@
+package draws
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/itsivali/4draws-lottery-platform/internal/audit"
+	"github.com/itsivali/4draws-lottery-platform/internal/draws/store"
+	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
+)
+
+// PoolRule is a version of what a draw type pays out of its jackpot (ADR 0043).
+type PoolRule struct {
+	ID            string    `json:"id"`
+	DrawType      string    `json:"draw_type"`
+	Version       int       `json:"version"`
+	PayoutBps     int       `json:"payout_bps"`
+	CompanyBps    int       `json:"company_bps"`
+	CarryBps      int       `json:"carry_forward_bps"` // what neither takes stays in the jackpot
+	Weights       []int     `json:"weights"`
+	EffectiveFrom time.Time `json:"effective_from"`
+	Reason        string    `json:"reason"`
+	CreatedBy     string    `json:"created_by"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func toRule(r store.DrawsPoolRule) PoolRule {
+	return PoolRule{ID: r.ID, DrawType: r.DrawType, Version: int(r.Version), PayoutBps: int(r.PayoutBps), CompanyBps: int(r.CompanyBps),
+		CarryBps: BasisPoints - int(r.PayoutBps) - int(r.CompanyBps), Weights: ints(r.Weights), EffectiveFrom: r.EffectiveFrom,
+		Reason: r.Reason, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt}
+}
+
+// PoolRules lists every version of every draw type.
+func (s *Service) PoolRules(ctx context.Context) ([]PoolRule, error) {
+	rows, err := store.New(s.pool).ListPoolRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PoolRule, len(rows))
+	for i, r := range rows {
+		out[i] = toRule(r)
+	}
+	return out, nil
+}
+
+// ErrPoolRule is an invalid pool rule version.
+var ErrPoolRule = errors.New("draws: a pool rule needs a known draw type, payout and company shares of 0 to 10000 basis points " +
+	"that together are at most 10000, 1 to 20 weights of 1 to 1000000, a reason, and a start that is not in the past")
+
+// NewPoolRule adds a version of a draw type's pool rule from effectiveFrom on. Draws already frozen keep theirs.
+func (s *Service) NewPoolRule(ctx context.Context, r PoolRule, operator, reason string, aw *audit.Writer) (PoolRule, error) {
+	reason = strings.TrimSpace(reason)
+	if ledger.PoolAccount(r.DrawType) == "" || r.PayoutBps < 0 || r.CompanyBps < 0 || r.PayoutBps+r.CompanyBps > BasisPoints ||
+		len(r.Weights) == 0 || len(r.Weights) > 20 || reason == "" || len([]rune(reason)) > 500 || strings.TrimSpace(operator) == "" {
+		return PoolRule{}, ErrPoolRule
+	}
+	weights := make([]int32, len(r.Weights))
+	for i, w := range r.Weights {
+		if w < 1 || w > MaxWeight {
+			return PoolRule{}, ErrPoolRule
+		}
+		weights[i] = int32(w) //nolint:gosec // bounded above
+	}
+	var out PoolRule
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		now, err := s.clk.Now(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if r.EffectiveFrom.Before(now) {
+			return ErrPoolRule
+		}
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('draws.pool_rules'))"); err != nil {
+			return err
+		}
+		row, err := store.New(tx).InsertPoolRule(ctx, store.InsertPoolRuleParams{DrawType: r.DrawType, PayoutBps: int32(r.PayoutBps), //nolint:gosec // checked
+			CompanyBps: int32(r.CompanyBps), Weights: weights, EffectiveFrom: r.EffectiveFrom, Reason: reason, CreatedBy: operator, CreatedAt: now}) //nolint:gosec // checked
+		if err != nil {
+			return err
+		}
+		out = toRule(row)
+		return aw.Record(ctx, tx, audit.Event{ActorType: audit.Staff, ActorID: operator, Action: "config.pool_rule", EntityType: "pool_rule",
+			EntityID: out.ID, Details: map[string]any{"draw_type": out.DrawType, "version": out.Version, "payout_bps": out.PayoutBps,
+				"company_bps": out.CompanyBps, "weights": out.Weights, "effective_from": out.EffectiveFrom, "reason": reason}})
+	})
+	return out, err
+}

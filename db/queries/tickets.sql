@@ -1,0 +1,153 @@
+-- name: ConfigAt :one
+-- the ticket configuration version in force at an instant
+SELECT * FROM tickets.ticket_configs WHERE effective_from <= sqlc.arg(at)::timestamptz
+ORDER BY effective_from DESC LIMIT 1;
+
+-- name: ConfigByID :one
+SELECT * FROM tickets.ticket_configs WHERE id = $1;
+
+-- name: ListConfigs :many
+SELECT * FROM tickets.ticket_configs ORDER BY version DESC;
+
+-- name: InsertConfig :one
+INSERT INTO tickets.ticket_configs (version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes,
+                                    max_per_purchase, max_per_day, effective_from, reason, created_by, created_at)
+SELECT coalesce(max(version), 0) + 1, sqlc.arg(price_kes), sqlc.arg(daily_kes), sqlc.arg(weekly_kes), sqlc.arg(monthly_kes),
+       sqlc.arg(quarterly_kes), sqlc.arg(operator_kes), sqlc.arg(max_per_purchase), sqlc.arg(max_per_day),
+       sqlc.arg(effective_from), sqlc.arg(reason), sqlc.arg(created_by), sqlc.arg(created_at)
+FROM tickets.ticket_configs
+RETURNING *;
+
+-- name: PurchaseByKey :one
+SELECT * FROM tickets.purchases WHERE user_id = $1 AND idempotency_key = $2;
+
+-- name: InsertPurchase :one
+INSERT INTO tickets.purchases (user_id, idempotency_key, quantity, unit_price_kes, total_kes, config_id, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id;
+
+-- name: InsertRaffleTicket :one
+-- nothing (no row) when the number is already taken: the caller draws another
+INSERT INTO tickets.tickets (ticket_number, user_id, purchase_id, config_id, price_kes, purchase_date, created_at)
+VALUES (sqlc.arg(ticket_number), sqlc.arg(user_id), sqlc.arg(purchase_id), sqlc.arg(config_id), sqlc.arg(price_kes),
+        sqlc.arg(purchase_date), sqlc.arg(created_at))
+ON CONFLICT (ticket_number) DO NOTHING
+RETURNING id;
+
+-- name: InsertTicketDraw :exec
+INSERT INTO tickets.ticket_draws (ticket_id, draw_type, period_start, period_end) VALUES ($1, $2, $3, $4);
+
+-- name: TicketsBoughtOn :one
+SELECT count(*)::int FROM tickets.tickets WHERE user_id = $1 AND purchase_date = $2 AND status = 'paid';
+
+-- name: EnsureOpenDraw :exec
+INSERT INTO draws.draws (draw_type, period_start, period_end, created_at, updated_at)
+VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(period_end), sqlc.arg(at), sqlc.arg(at))
+ON CONFLICT (draw_type, period_start) WHERE status <> 'voided' DO NOTHING;
+
+-- name: LiveDrawStatus :one
+SELECT id, status FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided';
+
+-- name: TicketRow :one
+SELECT t.id, t.user_id, t.ticket_number, t.purchase_id, t.price_kes, t.status, t.created_at, t.purchase_date,
+       c.version AS config_version, t.config_id, t.refunded_at, t.refunded_by, t.refund_reason
+FROM tickets.tickets t JOIN tickets.ticket_configs c ON c.id = t.config_id
+WHERE t.id::text = sqlc.arg(key)::text OR t.ticket_number = sqlc.arg(key)::text;
+
+-- name: LockTicket :one
+SELECT id FROM tickets.tickets WHERE id = $1 FOR UPDATE;
+
+-- name: PurchaseTickets :many
+SELECT t.id FROM tickets.tickets t WHERE t.purchase_id = $1 ORDER BY t.created_at, t.id;
+
+-- name: ListUserTickets :many
+-- newest first; before (a ticket id) continues a page
+SELECT t.id FROM tickets.tickets t
+WHERE t.user_id = sqlc.arg(user_id)
+  AND (sqlc.narg(before)::uuid IS NULL
+       OR (t.created_at, t.id) < (SELECT b.created_at, b.id FROM tickets.tickets b WHERE b.id = sqlc.narg(before)::uuid))
+ORDER BY t.created_at DESC, t.id DESC
+LIMIT sqlc.arg(max_rows);
+
+-- name: SearchTickets :many
+-- staff search: by number (prefix), by player, newest first
+SELECT t.id FROM tickets.tickets t
+WHERE (sqlc.narg(user_id)::uuid IS NULL OR t.user_id = sqlc.narg(user_id)::uuid)
+  AND (sqlc.narg(number)::text IS NULL OR t.ticket_number LIKE sqlc.narg(number)::text || '%')
+  AND (sqlc.narg(status)::text IS NULL OR t.status = sqlc.narg(status)::text)
+  AND (sqlc.narg(before)::uuid IS NULL
+       OR (t.created_at, t.id) < (SELECT b.created_at, b.id FROM tickets.tickets b WHERE b.id = sqlc.narg(before)::uuid))
+ORDER BY t.created_at DESC, t.id DESC
+LIMIT sqlc.arg(max_rows);
+
+-- name: SetRefunded :exec
+UPDATE tickets.tickets SET status = 'refunded', refunded_at = sqlc.arg(at), refunded_by = sqlc.arg(by), refund_reason = sqlc.arg(reason)
+WHERE id = sqlc.arg(id) AND status = 'paid';
+
+-- name: TicketParticipation :many
+-- a ticket's four draws: the live (or, if every one was voided, the latest) draw of each period, and its prize there
+SELECT p.draw_type, p.period_start, p.period_end,
+       coalesce(d.id::text, '')::text AS draw_id, coalesce(d.status, 'scheduled')::text AS draw_status,
+       coalesce(e.entry_no, 0)::int AS entry_no, coalesce(r.prize_rank, 0)::int AS prize_rank,
+       coalesce(r.amount_kes, 0)::bigint AS prize_kes
+FROM tickets.ticket_draws p
+LEFT JOIN LATERAL (SELECT x.id, x.status FROM draws.draws x
+                   WHERE x.draw_type = p.draw_type AND x.period_start = p.period_start
+                   ORDER BY (x.status = 'voided'), x.created_at DESC LIMIT 1) d ON true
+LEFT JOIN draws.draw_entries e ON e.draw_id = d.id AND e.ticket_id = p.ticket_id
+LEFT JOIN draws.draw_results r ON r.entry_id = e.id
+WHERE p.ticket_id = $1
+ORDER BY array_position(ARRAY['daily','weekly','monthly','quarterly'], p.draw_type);
+
+-- Reconciliation. Each mismatch query returns the ids that break an invariant; each must return nothing.
+
+-- name: RaffleTicketsWithoutJournals :many
+-- every raffle ticket has exactly its purchase and allocation journals
+SELECT t.id FROM tickets.tickets t
+WHERE (SELECT count(*) FROM ledger.ledger_journals j WHERE j.reference_type = 'ticket' AND j.reference_id = t.id
+         AND j.kind IN ('ticket_purchase','ticket_allocation')) <> 2
+ORDER BY t.id;
+
+-- name: RaffleAllocationMismatch :many
+-- what each ticket's allocation credited to each account is what its configuration version says
+SELECT t.id FROM tickets.tickets t
+JOIN tickets.ticket_configs c ON c.id = t.config_id
+JOIN ledger.ledger_journals j ON j.kind = 'ticket_allocation' AND j.reference_type = 'ticket' AND j.reference_id = t.id
+JOIN ledger.ledger_entries e ON e.journal_id = j.id
+JOIN ledger.ledger_accounts a ON a.id = e.account_id
+GROUP BY t.id, t.price_kes, c.daily_kes, c.weekly_kes, c.monthly_kes, c.quarterly_kes, c.operator_kes
+HAVING coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'TICKET_SALES_CLEARING' AND e.direction = 'D'), 0) <> t.price_kes
+    OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_DAILY' AND e.direction = 'C'), 0) <> c.daily_kes
+    OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_WEEKLY' AND e.direction = 'C'), 0) <> c.weekly_kes
+    OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_MONTHLY' AND e.direction = 'C'), 0) <> c.monthly_kes
+    OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_QUARTERLY' AND e.direction = 'C'), 0) <> c.quarterly_kes
+    OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'TICKET_REVENUE' AND e.direction = 'C'), 0) <> c.operator_kes
+ORDER BY t.id;
+
+-- name: RefundedWithoutRefundJournal :many
+SELECT t.id FROM tickets.tickets t
+WHERE (t.status = 'refunded') <> EXISTS (SELECT 1 FROM ledger.ledger_journals j
+      WHERE j.kind = 'ticket_refund' AND j.reference_type = 'ticket' AND j.reference_id = t.id)
+ORDER BY t.id;
+
+-- name: TicketsWithoutFourDraws :many
+SELECT t.id FROM tickets.tickets t
+WHERE (SELECT count(*) FROM tickets.ticket_draws p WHERE p.ticket_id = t.id) <> 4
+ORDER BY t.id;
+
+-- name: PurchaseQuantityMismatch :many
+SELECT p.id FROM tickets.purchases p
+WHERE p.quantity <> (SELECT count(*) FROM tickets.tickets t WHERE t.purchase_id = p.id)
+ORDER BY p.id;
+
+-- name: ClearingBalance :one
+-- TICKET_SALES_CLEARING is emptied by each allocation in the same transaction, so it is always zero
+SELECT coalesce(sum(CASE e.direction WHEN 'C' THEN e.amount_kes ELSE -e.amount_kes END), 0)::bigint
+FROM ledger.ledger_entries e JOIN ledger.ledger_accounts a ON a.id = e.account_id WHERE a.code = 'TICKET_SALES_CLEARING';
+
+-- name: RaffleTotals :one
+SELECT count(*) FILTER (WHERE status = 'paid')::bigint AS paid, count(*) FILTER (WHERE status = 'refunded')::bigint AS refunded,
+       coalesce(sum(price_kes) FILTER (WHERE status = 'paid'), 0)::bigint AS paid_kes
+FROM tickets.tickets;
+
+-- name: InsertReconciliationRun :exec
+INSERT INTO tickets.reconciliation_runs (ran_at, ok, report) VALUES ($1, $2, $3);

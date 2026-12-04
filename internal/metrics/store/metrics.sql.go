@@ -65,8 +65,8 @@ WITH presence AS (
   SELECT DISTINCT ON (s.user_id) s.user_id, coalesce(s.platform, d.platform) AS platform
   FROM identity.sessions s LEFT JOIN identity.devices d ON d.id = s.device_id ORDER BY s.user_id, s.created_at DESC, s.id DESC
 ), events AS (
-  SELECT t.user_id, t.play_date AS day, 'play'::text AS kind, t.price_kes AS kes
-  FROM tickets.tickets t WHERE t.status = 'paid' AND t.play_date BETWEEN $3::date AND $4::date
+  SELECT t.user_id, t.purchase_date AS day, 'ticket'::text AS kind, t.price_kes AS kes
+  FROM tickets.tickets t WHERE t.status = 'paid' AND t.purchase_date BETWEEN $3::date AND $4::date
   UNION ALL
   SELECT w.user_id, (w.created_at AT TIME ZONE 'Africa/Nairobi')::date, CASE w.kind WHEN 'deposit' THEN 'top_up' ELSE 'withdrawal' END, abs(w.amount_kes)
   FROM wallet.wallet_transactions w

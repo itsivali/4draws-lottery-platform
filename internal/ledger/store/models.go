@@ -165,7 +165,10 @@ type DrawsDraw struct {
 	RerunOf         *string
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
-	Basis           string
+	PoolRuleID      *string
+	PoolBaseKes     pgtype.Int8
+	PrizeFundKes    pgtype.Int8
+	CompanyShareKes pgtype.Int8
 }
 
 type DrawsDrawEntry struct {
@@ -173,7 +176,6 @@ type DrawsDrawEntry struct {
 	DrawID   string
 	EntryNo  int32
 	UserID   string
-	PlayDate pgtype.Date
 	TicketID string
 }
 
@@ -196,6 +198,19 @@ type DrawsDrawSignoff struct {
 	SignedAt     pgtype.Timestamptz
 }
 
+type DrawsPoolRule struct {
+	ID            string
+	DrawType      string
+	Version       int32
+	PayoutBps     int32
+	CompanyBps    int32
+	Weights       []int32
+	EffectiveFrom pgtype.Timestamptz
+	Reason        string
+	CreatedBy     string
+	CreatedAt     pgtype.Timestamptz
+}
+
 type DrawsPrizeNotice struct {
 	ResultID  string
 	Outcome   string
@@ -203,74 +218,11 @@ type DrawsPrizeNotice struct {
 	CreatedAt pgtype.Timestamptz
 }
 
-type DrawsPrizeStructure struct {
-	ID            string
-	DrawType      string
-	EffectiveFrom pgtype.Date
-	Kind          string
-	Rounding      string
-	Prizes        []byte
-	CreatedBy     string
-	CreatedAt     pgtype.Timestamptz
-	PoolShare     pgtype.Numeric
-}
-
 type DrawsReconciliationRun struct {
 	ID     string
 	RanAt  pgtype.Timestamptz
 	Ok     bool
 	Report []byte
-}
-
-type GameChanceTier struct {
-	ID            string
-	EffectiveFrom pgtype.Date
-	Plays         int16
-	Chances       int16
-	CreatedBy     string
-	CreatedAt     pgtype.Timestamptz
-}
-
-type GameOddsConfig struct {
-	ID            string
-	SlotCount     int16
-	LuckySlots    int16
-	EffectiveFrom pgtype.Date
-	CreatedBy     string
-	CreatedAt     pgtype.Timestamptz
-	PriceKes      int64
-}
-
-type GameReconciliationRun struct {
-	ID     string
-	RanAt  pgtype.Timestamptz
-	Ok     bool
-	Report []byte
-}
-
-type GameSeedChain struct {
-	ID           string
-	UserID       string
-	SeedEnc      []byte
-	Commitment   string
-	ClientSeed   string
-	NextNonce    int64
-	Status       string
-	CreatedAt    pgtype.Timestamptz
-	RevealedAt   pgtype.Timestamptz
-	RevealedSeed *string
-}
-
-type GameSpin struct {
-	ID           string
-	TicketID     string
-	ChainID      string
-	ClientSeed   string
-	Nonce        int64
-	Slot         int16
-	Lucky        bool
-	OddsConfigID string
-	CreatedAt    pgtype.Timestamptz
 }
 
 type IdentityAuthIdentity struct {
@@ -409,6 +361,33 @@ type KycKycCheck struct {
 	ProviderRef    *string
 	ReviewerID     *string
 	ReviewerReason *string
+	CreatedAt      pgtype.Timestamptz
+}
+
+type LedgerJackpotFunding struct {
+	ID             string
+	Pool           string
+	FundingType    string
+	AmountKes      int64
+	Source         string
+	Reference      *string
+	FundedOn       pgtype.Date
+	Description    *string
+	EntryMethod    string
+	RecordedBy     string
+	RecordedByName string
+	IdempotencyKey string
+	JournalID      string
+	CreatedAt      pgtype.Timestamptz
+}
+
+type LedgerJackpotFundingReversal struct {
+	ID             string
+	FundingID      string
+	Reason         string
+	RecordedBy     string
+	RecordedByName string
+	JournalID      string
 	CreatedAt      pgtype.Timestamptz
 }
 
@@ -691,29 +670,61 @@ type StaffSession struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
-type TicketsPlayerDay struct {
-	UserID    string
-	PlayDate  pgtype.Date
-	PaidPlays int16
-	Lucky     bool
-	UpdatedAt pgtype.Timestamptz
+type TicketsPurchase struct {
+	ID             string
+	UserID         string
+	IdempotencyKey string
+	Quantity       int16
+	UnitPriceKes   int64
+	TotalKes       int64
+	ConfigID       string
+	CreatedAt      pgtype.Timestamptz
 }
 
-type TicketsPlayerStart struct {
-	UserID        string
-	FirstPlayDate pgtype.Date
-	CreatedAt     pgtype.Timestamptz
+type TicketsReconciliationRun struct {
+	ID     string
+	RanAt  pgtype.Timestamptz
+	Ok     bool
+	Report []byte
 }
 
 type TicketsTicket struct {
+	ID           string
+	TicketNumber string
+	UserID       string
+	PurchaseID   string
+	ConfigID     string
+	PriceKes     int64
+	PurchaseDate pgtype.Date
+	Status       string
+	CreatedAt    pgtype.Timestamptz
+	RefundedAt   pgtype.Timestamptz
+	RefundedBy   *string
+	RefundReason *string
+}
+
+type TicketsTicketConfig struct {
 	ID             string
-	UserID         string
-	PlayDate       pgtype.Date
-	Seq            int16
+	Version        int32
 	PriceKes       int64
-	Status         string
-	IdempotencyKey string
+	DailyKes       int64
+	WeeklyKes      int64
+	MonthlyKes     int64
+	QuarterlyKes   int64
+	OperatorKes    int64
+	MaxPerPurchase int16
+	MaxPerDay      int16
+	EffectiveFrom  pgtype.Timestamptz
+	Reason         string
+	CreatedBy      string
 	CreatedAt      pgtype.Timestamptz
+}
+
+type TicketsTicketDraw struct {
+	TicketID    string
+	DrawType    string
+	PeriodStart pgtype.Date
+	PeriodEnd   pgtype.Date
 }
 
 type WalletWallet struct {
@@ -731,4 +742,8 @@ type WalletWalletTransaction struct {
 	ReferenceType *string
 	ReferenceID   *string
 	CreatedAt     pgtype.Timestamptz
+}
+
+type WipedJournal struct {
+	ID string
 }

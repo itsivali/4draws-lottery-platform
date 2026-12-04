@@ -63,7 +63,11 @@ func (s *Store) Post(ctx context.Context, tx pgx.Tx, j Journal) (string, error) 
 		return "", err
 	}
 	q := store.New(tx)
-	id, err := q.InsertJournal(ctx, store.InsertJournalParams{Kind: j.Kind, ReferenceType: j.RefType, ReferenceID: j.RefID})
+	var desc *string
+	if j.Description != "" {
+		desc = &j.Description
+	}
+	id, err := q.InsertJournal(ctx, store.InsertJournalParams{Kind: j.Kind, ReferenceType: j.RefType, ReferenceID: j.RefID, Description: desc})
 	if err != nil {
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == uniqueViolation {

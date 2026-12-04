@@ -78,7 +78,7 @@ WHERE entity_type = 'alert' AND entity_id = $1 ORDER BY at, id;
 -- the last run of each daily reconciliation that has run at least once
 (SELECT 'payments'::text AS source, id, ran_at, ok, report FROM payments.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
 UNION ALL
-(SELECT 'game'::text, id, ran_at, ok, report FROM game.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
+(SELECT 'tickets'::text, id, ran_at, ok, report FROM tickets.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
 UNION ALL
 (SELECT 'draws'::text, id, ran_at, ok, report FROM draws.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
 UNION ALL

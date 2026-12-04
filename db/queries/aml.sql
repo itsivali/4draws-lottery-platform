@@ -27,7 +27,7 @@ d AS (
   WHERE wd.kind = 'deposit' AND wd.created_at >= sqlc.arg(since)::timestamptz GROUP BY wd.user_id),
 s AS (
   SELECT ws.user_id, (-sum(ws.amount_kes))::bigint AS staked FROM wallet.wallet_transactions ws
-  WHERE ws.kind = 'stake' AND ws.created_at >= sqlc.arg(since)::timestamptz GROUP BY ws.user_id)
+  WHERE ws.kind IN ('ticket', 'ticket_refund') AND ws.created_at >= sqlc.arg(since)::timestamptz GROUP BY ws.user_id)
 SELECT w.user_id::text AS user_id, d.deposited AS deposited_kes, coalesce(s.staked, 0)::bigint AS staked_kes, w.withdrawn AS withdrawn_kes
 FROM w JOIN d ON d.user_id = w.user_id LEFT JOIN s ON s.user_id = w.user_id
 WHERE w.withdrawn >= sqlc.arg(min_withdrawal_kes)::bigint

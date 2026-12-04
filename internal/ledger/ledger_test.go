@@ -152,8 +152,10 @@ func TestPostingRules_EveryJournalBalancesAndMatchesTheWallet(t *testing.T) {
 		{"deposit, excise absorbed", func() (ledger.Posting, error) { return ledger.Deposit(ref, user, 1000, excise, false) }, 1000},
 		{"deposit, rounding remainder", func() (ledger.Posting, error) { return ledger.Deposit(ref, user, 33, excise, true) }, 28}, // 4.95 -> 5
 		{"deposit with zero excise", func() (ledger.Posting, error) { return ledger.Deposit(ref, user, 100, none, true) }, 100},
-		{"stake", func() (ledger.Posting, error) { return ledger.Stake(ref, user, 100) }, -100},
-		{"stake refund", func() (ledger.Posting, error) { return ledger.StakeRefund(ref, user, 100) }, 100},
+		{"ticket purchase", func() (ledger.Posting, error) { return ledger.TicketPurchase(ref, user, 100) }, -100},
+		{"ticket refund", func() (ledger.Posting, error) {
+			return ledger.TicketRefund(ref, user, ledger.Split{Daily: 20, Weekly: 20, Monthly: 20, Quarterly: 20, Operator: 20}, "x")
+		}, 100},
 		{"withdrawal untaxed", func() (ledger.Posting, error) { return ledger.Withdrawal(ref, user, 500, none) }, -500},
 		{"withdrawal taxed", func() (ledger.Posting, error) {
 			return ledger.Withdrawal(ref, user, 500, rate(t, "0.2", ledger.HalfUp))
@@ -327,7 +329,7 @@ func TestPrizePayoutWithDebt_RepaysDebtAfterTaxAndReversesExactly(t *testing.T) 
 			t.Fatalf("debt entry for %q", e.UserID)
 		}
 	}
-	want := map[string]int64{"D:PRIZE_POOL_DAILY": 105, "C:" + ledger.PlayerDebt: 30, "C:" + ledger.B2CFloat: 54, "C:" + ledger.TaxPayable: 21}
+	want := map[string]int64{"D:PRIZES_PAYABLE_DAILY": 105, "C:" + ledger.PlayerDebt: 30, "C:" + ledger.B2CFloat: 54, "C:" + ledger.TaxPayable: 21}
 	if len(got) != len(want) {
 		t.Fatalf("entries %v", got)
 	}
@@ -426,40 +428,14 @@ func TestPrizePayout_DoesNotTouchTheWallet(t *testing.T) {
 	}
 }
 
-func TestPrizePoolFunding_MovesStakesIntoTheDrawTypesPool(t *testing.T) {
-	p, err := ledger.PrizePoolFunding(ref, "daily", 3_000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Journal.Validate(); err != nil || len(p.WalletTxs) != 0 || p.Journal.Kind != "prize_pool_funding" || p.Journal.RefType != "draw" {
-		t.Fatalf("posting %+v %v", p, err)
-	}
-	got := map[string]ledger.Direction{}
-	for _, e := range p.Journal.Entries {
-		if e.AmountKES != 3_000 {
-			t.Fatalf("entry %+v", e)
-		}
-		got[e.Account] = e.Dir
-	}
-	if got[ledger.StakesRevenue] != ledger.Debit || got["PRIZE_POOL_DAILY"] != ledger.Credit {
-		t.Fatalf("entries %+v", p.Journal.Entries)
-	}
-	if _, err := ledger.PrizePoolFunding(ref, "yearly", 1); err == nil {
-		t.Fatal("unknown draw type accepted")
-	}
-	if _, err := ledger.PrizePoolFunding(ref, "daily", 0); err == nil {
-		t.Fatal("empty pool accepted")
-	}
-}
-
 func TestPostingRules_RejectNonPositiveAmounts(t *testing.T) {
 	none := rate(t, "0", ledger.HalfUp)
 	for _, amt := range []int64{0, -5} {
 		if _, err := ledger.Deposit(ref, user, amt, none, true); err == nil {
 			t.Errorf("Deposit(%d) accepted", amt)
 		}
-		if _, err := ledger.Stake(ref, user, amt); err == nil {
-			t.Errorf("Stake(%d) accepted", amt)
+		if _, err := ledger.TicketPurchase(ref, user, amt); err == nil {
+			t.Errorf("TicketPurchase(%d) accepted", amt)
 		}
 		if _, err := ledger.Withdrawal(ref, user, amt, none); err == nil {
 			t.Errorf("Withdrawal(%d) accepted", amt)
@@ -541,8 +517,8 @@ func TestPosting_WalletDeltaSumsItsTransactions(t *testing.T) {
 func TestPostingRules_RejectOutOfRangeAmountsAndUnknownRounding(t *testing.T) {
 	none := rate(t, "0", ledger.HalfUp)
 	bad := ledger.TaxRule{Rate: none.Rate, Rounding: "banker"}
-	if _, err := ledger.StakeRefund(ref, user, 0); err == nil {
-		t.Error("StakeRefund(0) accepted")
+	if _, err := ledger.TicketRefund(ref, user, ledger.Split{}, "x"); err == nil {
+		t.Error("TicketRefund of nothing accepted")
 	}
 	if _, err := ledger.WithdrawalFailed(ref, user, 0, none); err == nil {
 		t.Error("WithdrawalFailed(0) accepted")
@@ -574,21 +550,21 @@ func TestPostingRules_RejectOutOfRangeAmountsAndUnknownRounding(t *testing.T) {
 	if _, err := ledger.PrizePayout(ref, "daily", 10, bad); err == nil {
 		t.Error("PrizePayout with unknown rounding accepted")
 	}
-	if _, err := ledger.Stake(ref, user, ledger.MaxAmountKES+1); err == nil {
-		t.Error("oversized stake accepted")
+	if _, err := ledger.TicketPurchase(ref, user, ledger.MaxAmountKES+1); err == nil {
+		t.Error("oversized ticket accepted")
 	}
 }
 
 func TestPostingRules_AcceptExactlyTheMaximumAmountAndNothingAbove(t *testing.T) {
 	none := rate(t, "0", ledger.HalfUp)
-	if _, err := ledger.Stake(ref, user, ledger.MaxAmountKES); err != nil {
-		t.Errorf("Stake(max) refused: %v", err)
+	if _, err := ledger.TicketPurchase(ref, user, ledger.MaxAmountKES); err != nil {
+		t.Errorf("TicketPurchase(max) refused: %v", err)
 	}
 	if _, err := ledger.Withdrawal(ref, user, ledger.MaxAmountKES, none); err != nil {
 		t.Errorf("Withdrawal(max) refused: %v", err)
 	}
-	if _, err := ledger.Stake(ref, user, ledger.MaxAmountKES+1); err == nil {
-		t.Error("Stake(max+1) accepted")
+	if _, err := ledger.TicketPurchase(ref, user, ledger.MaxAmountKES+1); err == nil {
+		t.Error("TicketPurchase(max+1) accepted")
 	}
 	if got, err := ledger.Apply(ledger.MaxAmountKES, ledger.RateFromE5(100000), ledger.HalfUp); err != nil || got != ledger.MaxAmountKES {
 		t.Errorf("Apply(max, 100%%) = %d, %v", got, err)

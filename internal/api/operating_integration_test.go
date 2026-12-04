@@ -20,7 +20,7 @@ func TestAPI_AStopRefusesEveryMoneyPathUntilAnAdminResumes(t *testing.T) {
 		t.Fatalf("status: %d %s", r.Code, r.Raw)
 	}
 	p := e.signIn(t)
-	e.canPlay(t, p, 500)
+	e.canBuy(t, p, 500)
 	// a withdrawal before the stop: its payout waits at Send while operations are stopped
 	before := e.do(t, http.MethodPost, "/v1/payouts/withdrawals", p.access, map[string]any{"amount_kes": 100})
 	if before.Code != http.StatusCreated {
@@ -42,7 +42,7 @@ func TestAPI_AStopRefusesEveryMoneyPathUntilAnAdminResumes(t *testing.T) {
 		"top-up": func() resp {
 			return e.do(t, http.MethodPost, "/v1/payments/topups", p.access, map[string]any{"amount_kes": 50})
 		},
-		"play": func() resp { return e.do(t, http.MethodPost, "/v1/plays", p.access, nil) },
+		"buy tickets": func() resp { return e.do(t, http.MethodPost, "/v1/tickets", p.access, map[string]any{"quantity": 1}) },
 		"withdrawal": func() resp {
 			return e.do(t, http.MethodPost, "/v1/payouts/withdrawals", p.access, map[string]any{"amount_kes": 100})
 		},
@@ -76,43 +76,43 @@ func TestAPI_AStopRefusesEveryMoneyPathUntilAnAdminResumes(t *testing.T) {
 	if r := e.do(t, http.MethodPost, "/v1/staff/operating/resume", admin, map[string]any{"mode": "sandbox", "reason": "a test payment, not fraud"}); r.Code != http.StatusOK {
 		t.Fatalf("admin resume: %d %s", r.Code, r.Raw)
 	}
-	if r := e.do(t, http.MethodPost, "/v1/plays", p.access, nil); r.Code != http.StatusCreated {
+	if r := e.do(t, http.MethodPost, "/v1/tickets", p.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("play after resume: %d %s", r.Code, r.Raw)
 	}
 }
 
-// ADR 0036: a switch pauses one area. Pausing plays refuses plays only; /v1/status lists it; staff pause, an admin
+// ADR 0036: a switch pauses one area. Pausing ticket sales refuses purchases only; /v1/status lists it; staff pause, an admin
 // resumes.
 func TestAPI_ASwitchPausesOneAreaUntilAnAdminResumesIt(t *testing.T) {
 	e := setup(t)
 	p := e.signIn(t)
-	e.canPlay(t, p, 500)
+	e.canBuy(t, p, 500)
 	staffer, admin := e.member(staff.Staff), e.member(staff.Admin)
-	if r := e.do(t, http.MethodPost, "/v1/staff/operating/switches/plays/pause", staffer, map[string]any{"reason": ""}); r.Code != http.StatusBadRequest {
+	if r := e.do(t, http.MethodPost, "/v1/staff/operating/switches/tickets/pause", staffer, map[string]any{"reason": ""}); r.Code != http.StatusBadRequest {
 		t.Fatalf("pause without a reason: %d %s", r.Code, r.Raw)
 	}
-	if r := e.do(t, http.MethodPost, "/v1/staff/operating/switches/plays/pause", staffer, map[string]any{"reason": "wheel odds under review"}); r.Code != http.StatusOK || r.Body["paused"] != true {
+	if r := e.do(t, http.MethodPost, "/v1/staff/operating/switches/tickets/pause", staffer, map[string]any{"reason": "ticket sales under review"}); r.Code != http.StatusOK || r.Body["paused"] != true {
 		t.Fatalf("pause: %d %s", r.Code, r.Raw)
 	}
-	if r := e.do(t, http.MethodGet, "/v1/status", "", nil); r.Body["money_moves"] != true || !strings.Contains(r.Raw, `"paused":["plays"]`) {
+	if r := e.do(t, http.MethodGet, "/v1/status", "", nil); r.Body["money_moves"] != true || !strings.Contains(r.Raw, `"paused":["tickets"]`) {
 		t.Fatalf("status: %s", r.Raw)
 	}
-	if r := e.do(t, http.MethodPost, "/v1/plays", p.access, nil); r.Code != http.StatusServiceUnavailable || !hasType(r, "operations-stopped") {
+	if r := e.do(t, http.MethodPost, "/v1/tickets", p.access, map[string]any{"quantity": 1}); r.Code != http.StatusServiceUnavailable || !hasType(r, "operations-stopped") {
 		t.Fatalf("play while paused: %d %s", r.Code, r.Raw)
 	}
 	if r := e.do(t, http.MethodPost, "/v1/payouts/withdrawals", p.access, map[string]any{"amount_kes": 100}); r.Code != http.StatusCreated {
-		t.Fatalf("a withdrawal is not paused with plays: %d %s", r.Code, r.Raw)
+		t.Fatalf("a withdrawal is not paused with ticket sales: %d %s", r.Code, r.Raw)
 	}
-	if r := e.do(t, http.MethodGet, "/v1/staff/operating/switches", staffer, nil); r.Code != http.StatusOK || !strings.Contains(r.Raw, "wheel odds under review") {
+	if r := e.do(t, http.MethodGet, "/v1/staff/operating/switches", staffer, nil); r.Code != http.StatusOK || !strings.Contains(r.Raw, "ticket sales under review") {
 		t.Fatalf("switches: %d %s", r.Code, r.Raw)
 	}
-	if r := e.do(t, http.MethodPost, "/v1/staff/operating/switches/plays/resume", staffer, map[string]any{"reason": "ok"}); r.Code != http.StatusForbidden {
+	if r := e.do(t, http.MethodPost, "/v1/staff/operating/switches/tickets/resume", staffer, map[string]any{"reason": "ok"}); r.Code != http.StatusForbidden {
 		t.Fatalf("staff resume: %d %s", r.Code, r.Raw)
 	}
-	if r := e.do(t, http.MethodPost, "/v1/staff/operating/switches/plays/resume", admin, map[string]any{"reason": "odds confirmed"}); r.Code != http.StatusOK || r.Body["paused"] != false {
+	if r := e.do(t, http.MethodPost, "/v1/staff/operating/switches/tickets/resume", admin, map[string]any{"reason": "odds confirmed"}); r.Code != http.StatusOK || r.Body["paused"] != false {
 		t.Fatalf("admin resume: %d %s", r.Code, r.Raw)
 	}
-	if r := e.do(t, http.MethodPost, "/v1/plays", p.access, nil); r.Code != http.StatusCreated {
+	if r := e.do(t, http.MethodPost, "/v1/tickets", p.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("play after resume: %d %s", r.Code, r.Raw)
 	}
 }

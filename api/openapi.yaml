@@ -19,7 +19,7 @@ tags:
   - { name: kyc, description: "Identity verification (reviewed by staff)." }
   - { name: responsible-gaming, description: "Deposit limits, time-outs and self-exclusion." }
   - { name: payments, description: "M-Pesa top-ups and their live updates." }
-  - { name: game, description: "Paid plays, tickets and provably fair spins." }
+  - { name: tickets, description: "Numbered raffle tickets: buying, history and details (ADR 0043)." }
   - { name: draws, description: "Daily, weekly, monthly and quarterly draws, their results and certificates." }
   - { name: payouts, description: "Withdrawals and prizes paid through M-Pesa (B2C)." }
   - { name: wallet, description: "The player's balance and its movements." }
@@ -704,77 +704,43 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
   /v1/plays:
     post:
-      operationId: play
-      tags: [game]
-      summary: Buy one play (KES 100) and spin
-      description: |
-        Debits the price of the odds version in force, issues a ticket and spins once with the player's provably fair
-        seed chain, all in one transaction. At most 4 plays per player per Nairobi day (midnight to midnight). A spin
-        on a lucky slot marks the day lucky, which doubles the day's draw chances. Needs a verified ID and a proved
-        phone, no restriction and no debt from a reversed top-up. Replaying the same Idempotency-Key returns the same
-        play (200) and charges nothing.
-      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      operationId: playGone
+      tags: [tickets]
+      summary: Retired — the wheel was replaced by numbered tickets (ADR 0043)
+      description: Answers 410 `replaced-by-tickets` so app builds from before tickets tell the player to update.
       responses:
-        "451": { $ref: "#/components/responses/Problem", description: "`outside-kenya`: with real money only requests the edge places in Kenya are served (ADR 0031)." }
-        "201":
-          description: Played
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/PlayResult" }
-        "200":
-          description: The play already made with this Idempotency-Key
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/PlayResult" }
-        "401": { $ref: "#/components/responses/Problem" }
-        "403":
-          description: KYC (`kyc-required`), phone (`phone-not-verified`), restriction (`restricted`), debt (`in-debt`) or an unverified device (`attestation-required`, by ATTESTATION_MODE)
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "409":
-          description: No plays left today (`daily-limit`) or balance below the price (`insufficient-funds`)
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "429": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
-  /v1/plays/today:
+        "410": { $ref: "#/components/responses/Problem" }
+  /v1/tickets/config:
     get:
-      operationId: playsToday
-      tags: [game]
-      summary: The signed-in player's play day so far (plays, plays left, lucky, chances, price, tickets)
+      operationId: ticketConfig
+      tags: [tickets]
+      summary: The ticket price and limits in force, and how many tickets the player may still buy today
       responses:
         "200":
-          description: Today
+          description: The configuration in force
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Today" }
+              schema:
+                type: object
+                required: [price_kes, max_per_purchase, max_per_day, remaining_today, config_version]
+                properties:
+                  price_kes: { type: integer }
+                  max_per_purchase: { type: integer }
+                  max_per_day: { type: integer }
+                  remaining_today: { type: integer }
+                  config_version: { type: integer }
         "401": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
-  /v1/fairness:
-    get:
-      operationId: fairness
-      tags: [game]
-      summary: The player's provably fair seed chains
-      description: |
-        `active` is the chain the next spins use: its server seed is secret, shown only as `commitment` (hex SHA-256
-        of the seed), created before any spin uses it. `rotated` chains have their `revealed_seed`: with it, the
-        client seed and each spin's nonce, anyone can recompute the slots (`tools/verifier`). Slot = first 32-bit
-        big-endian word w of HMAC-SHA256(seed, "client_seed:nonce:round") with w < 2^32 - (2^32 mod slots), taken mod slots.
-      responses:
-        "200":
-          description: Chains
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Fairness" }
-        "401": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
-  /v1/fairness/rotate:
+  /v1/tickets:
     post:
-      operationId: rotateSeed
-      tags: [game]
-      summary: Reveal the active server seed and start a new chain (optionally with the player's own client seed)
+      operationId: buyTickets
+      tags: [tickets]
+      summary: Buy numbered raffle tickets
+      description: |
+        Buys `quantity` tickets (default 1) at the price in force, in one transaction: the wallet is debited, each
+        ticket gets a random number (XXXX-XXXX-XXXX, Crockford base32) and enters the day's, week's, month's and
+        quarter's draw, and its price is allocated to the four jackpots and the operator. Replaying the same
+        Idempotency-Key returns the same tickets (200) and charges nothing; the same key with another quantity is 422.
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody:
         required: true
@@ -782,18 +748,70 @@ paths:
           application/json:
             schema:
               type: object
-              additionalProperties: false
               properties:
-                client_seed: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$", description: Omit for a random one. }
+                quantity: { type: integer, minimum: 1, maximum: 100 }
       responses:
-        "200":
-          description: The new active chain and the revealed one
+        "201":
+          description: Bought
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Fairness" }
+              schema: { $ref: "#/components/schemas/TicketPurchase" }
+        "200":
+          description: The purchase already made with this Idempotency-Key
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TicketPurchase" }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
+        "403":
+          description: KYC (`kyc-required`), phone (`phone-not-verified`), restriction (`restricted`), debt (`in-debt`) or an unverified device (`attestation-required`)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: Today's limit reached (`daily-limit`), balance too low (`insufficient-funds`) or a draw closing (`draw-closing`)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
+        "451": { $ref: "#/components/responses/Problem", description: "`outside-kenya`: with real money only requests the edge places in Kenya are served (ADR 0031)." }
+        "503": { $ref: "#/components/responses/Problem" }
+    get:
+      operationId: myTickets
+      tags: [tickets]
+      summary: The signed-in player's tickets, newest first, each with its four draws
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: before, in: query, required: false, schema: { type: string }, description: "`next_before` of the previous page." }
+      responses:
+        "200":
+          description: A page of tickets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tickets, next_before]
+                properties:
+                  tickets: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
+                  next_before: { type: [string, "null"] }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/tickets/{ticket}:
+    get:
+      operationId: myTicket
+      tags: [tickets]
+      summary: One of the player's tickets, by id or number, with its four draws and any prize
+      parameters: [{ name: ticket, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: The ticket
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ticket" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /v1/draws:
     get:
@@ -835,6 +853,50 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/draws/upcoming:
+    get:
+      operationId: upcomingDraws
+      tags: [draws]
+      summary: The current period of each draw type, when it closes and is drawn, and its entries so far (public)
+      security: []
+      responses:
+        "200":
+          description: Four draws
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [draws]
+                properties:
+                  draws: { type: array, items: { $ref: "#/components/schemas/UpcomingDraw" } }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/jackpots:
+    get:
+      operationId: publicJackpots
+      tags: [draws]
+      summary: The four jackpots as they stand, with their current draws (public)
+      security: []
+      responses:
+        "200":
+          description: Four jackpots
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jackpots]
+                properties:
+                  jackpots:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/UpcomingDraw" }
+                        - type: object
+                          required: [jackpot_kes]
+                          properties:
+                            jackpot_kes: { type: integer, description: The jackpot's available balance in the ledger. }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/draws/{id}/certificate:
     get:
       operationId: drawCertificate
@@ -842,7 +904,8 @@ paths:
       summary: A conducted draw's certificate, byte for byte as hashed (public)
       description: |
         Everything needed to recompute the winners: the entry-list hash, the revealed seed and its commitment, the drand
-        beacon (round, randomness, signature), the stakes, pool and prizes. The body's SHA-256 is the draw's
+        beacon (round, randomness, signature), the jackpot base, the prize fund and the company share, the weights and
+        each winning ticket. The body's SHA-256 is the draw's
         `certificate_hash` (also sent as `X-Certificate-SHA256`); check it with `tools/verifier draw`. Winners appear
         by entry number only, never by player: the entry list that ties entries to players is held by the regulator.
       security: []
@@ -853,11 +916,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Certificate" }
-        "403":
-          description: Withheld (`certificate-withheld`) — issued before winners were left out of certificates
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "409":
           description: Not conducted yet (`not-conducted`)
@@ -866,45 +924,13 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
-  /v1/draws/periods:
-    get:
-      operationId: myDrawPeriods
-      tags: [draws]
-      summary: The signed-in player's current draw periods, counted from their first play
-      description: |
-        Weekly, monthly and quarterly periods are 7, 30 and 90 days back to back from the player's first play day;
-        each is drawn the day after it ends, with the other players whose period ends that day (ADR 0017). Empty
-        before the first play.
-      responses:
-        "200":
-          description: One period per draw type
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [periods]
-                properties:
-                  periods:
-                    type: array
-                    items:
-                      type: object
-                      required: [draw_type, start, end, drawn_on]
-                      properties:
-                        draw_type: { type: string, enum: [daily, weekly, monthly, quarterly] }
-                        start: { type: string, format: date }
-                        end: { type: string, format: date }
-                        drawn_on: { type: string, format: date }
-        "401": { $ref: "#/components/responses/Problem" }
-        "429": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
   /v1/draws/{id}/entries/mine:
     get:
       operationId: myDrawEntries
       tags: [draws]
       summary: The signed-in player's entries in a draw and any prize
       description: |
-        Each chance a play day earned is one entry in the day's draw and in the player's own weekly, monthly and
-        quarterly draws (ADR 0017). `user_id` is how the player appears in the draw's certificate.
+        Each of the player's tickets bought in the draw's period is one entry (ADR 0043).
       parameters: [{ $ref: "#/components/parameters/DrawId" }]
       responses:
         "200":
@@ -1552,51 +1578,6 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
-  /v1/staff/plays:
-    get:
-      operationId: staffPlays
-      tags: [back-office]
-      summary: Every play, newest first, with the player's name, number and time
-      description: |
-        Role: `staff` (admins too). Narrow with `q` (a fragment of the phone number or a user id) and `day` (a Nairobi
-        play date). Names come from the players' identity submissions; each view is audited as unmasking them.
-      security: [{ staffBearer: [] }]
-      parameters:
-        - { name: q, in: query, required: false, schema: { type: string } }
-        - { name: day, in: query, required: false, schema: { type: string, format: date } }
-        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
-        - { name: before, in: query, required: false, schema: { type: string }, description: "`next_before` of the previous page." }
-      responses:
-        "200":
-          description: The page
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [plays, next_before]
-                properties:
-                  plays:
-                    type: array
-                    items:
-                      type: object
-                      required: [ticket_id, user_id, msisdn, full_name, play_date, seq, price_kes, status, slot, lucky, created_at]
-                      properties:
-                        ticket_id: { type: string }
-                        user_id: { type: string }
-                        msisdn: { type: string }
-                        full_name: { type: [string, "null"] }
-                        play_date: { type: string, format: date }
-                        seq: { type: integer }
-                        price_kes: { type: integer }
-                        status: { type: string, enum: [paid, refunded] }
-                        slot: { type: [integer, "null"] }
-                        lucky: { type: [boolean, "null"] }
-                        created_at: { type: string, format: date-time }
-                  next_before: { type: [string, "null"] }
-        "400": { $ref: "#/components/responses/Problem" }
-        "401": { $ref: "#/components/responses/Problem" }
-        "403": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/topups:
     get:
@@ -3028,27 +3009,278 @@ paths:
         "409": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
-  /v1/staff/game/reconcile:
+  /v1/staff/tickets/reconcile:
     post:
-      operationId: staffGameReconcile
+      operationId: staffTicketsReconcile
       tags: [back-office]
-      summary: Run the game reconciliation now
-      description: "Role: `staff` (admins too)."
+      summary: Run the ticket reconciliation now (purchases, four draws per ticket, journals, the clearing account)
+      security: [{ staffBearer: [] }]
+      responses:
+        "200": { description: The report, content: { application/json: { schema: { type: object } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/tickets:
+    get:
+      operationId: staffTickets
+      tags: [back-office]
+      summary: Tickets, newest first, by number prefix, player or status
       security: [{ staffBearer: [] }]
       parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { name: number, in: query, required: false, schema: { type: string } }
+        - { name: player, in: query, required: false, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [paid, refunded] } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: before, in: query, required: false, schema: { type: string } }
       responses:
         "200":
-          description: Done
+          description: A page of tickets
           content:
             application/json:
-              schema: { type: object }
+              schema:
+                type: object
+                required: [tickets, next_before]
+                properties:
+                  tickets: { type: array, items: { $ref: "#/components/schemas/StaffTicket" } }
+                  next_before: { type: [string, "null"] }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/tickets/{ticket}:
+    get:
+      operationId: staffTicket
+      tags: [back-office]
+      summary: One ticket, by id or number, with its owner and four draws
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: ticket, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: The ticket, content: { application/json: { schema: { $ref: "#/components/schemas/StaffTicket" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/tickets/{ticket}/refund:
+    post:
+      operationId: staffRefundTicket
+      tags: [back-office]
+      summary: Refund a paid ticket to the player's wallet while its four draws are all still open (admin)
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: ticket, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } } } } }
+      responses:
+        "200": { description: The refunded ticket, content: { application/json: { schema: { $ref: "#/components/schemas/StaffTicket" } } } }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
-        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/config/tickets:
+    get:
+      operationId: staffTicketConfigs
+      tags: [back-office]
+      summary: Every ticket configuration version (price, split, caps), newest first
+      security: [{ staffBearer: [] }]
+      responses:
+        "200":
+          description: The versions
+          content:
+            application/json:
+              schema: { type: object, required: [configs], properties: { configs: { type: array, items: { $ref: "#/components/schemas/TicketConfig" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: staffNewTicketConfig
+      tags: [back-office]
+      summary: Add a ticket configuration version from an instant that is not in the past (admin)
+      description: The split must add up to the price. Issued tickets keep the version they were sold under.
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/TicketConfig" }
+                - { type: object, required: [reason], properties: { reason: { type: string } } }
+      responses:
+        "201": { description: The new version, content: { application/json: { schema: { $ref: "#/components/schemas/TicketConfig" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/config/pools:
+    get:
+      operationId: staffPoolRules
+      tags: [back-office]
+      summary: Every pool rule version (payout and company shares, rank weights) of every draw type
+      security: [{ staffBearer: [] }]
+      responses:
+        "200":
+          description: The versions
+          content:
+            application/json:
+              schema: { type: object, required: [rules], properties: { rules: { type: array, items: { $ref: "#/components/schemas/PoolRule" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: staffNewPoolRule
+      tags: [back-office]
+      summary: Add a pool rule version for a draw type from an instant that is not in the past (admin)
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/PoolRule" }
+                - { type: object, required: [reason], properties: { reason: { type: string } } }
+      responses:
+        "201": { description: The new version, content: { application/json: { schema: { $ref: "#/components/schemas/PoolRule" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/jackpots:
+    get:
+      operationId: staffJackpots
+      tags: [back-office]
+      summary: The four jackpots, every figure from the ledger (staff or jackpot manager)
+      security: [{ staffBearer: [] }]
+      responses:
+        "200":
+          description: Four pools
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pools, funding_notice]
+                properties:
+                  pools: { type: array, items: { $ref: "#/components/schemas/JackpotOverview" } }
+                  funding_notice: { type: string }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/jackpots/fundings:
+    get:
+      operationId: staffFundings
+      tags: [back-office]
+      summary: Manually recorded funding entries, newest first (staff or jackpot manager)
+      security: [{ staffBearer: [] }]
+      parameters:
+        - { name: pool, in: query, required: false, schema: { type: string, enum: [daily, weekly, monthly, quarterly] } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: before, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: A page of entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fundings, next_before]
+                properties:
+                  fundings: { type: array, items: { $ref: "#/components/schemas/JackpotFunding" } }
+                  next_before: { type: [string, "null"] }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: staffFund
+      tags: [back-office]
+      summary: Record manual funding of a jackpot (jackpot manager; ADR 0044)
+      description: |
+        Records the entry and its journal (debit JACKPOT_FUNDING, credit the pool) in one transaction. Entries are
+        manually recorded and not verified against M-Pesa or a bank. One live opening funding per pool.
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pool, funding_type, amount_kes, source, funded_on]
+              properties:
+                pool: { type: string, enum: [daily, weekly, monthly, quarterly] }
+                funding_type: { type: string, enum: [opening, additional] }
+                amount_kes: { type: integer, minimum: 1 }
+                source: { type: string, enum: [mpesa, bank, other] }
+                reference: { type: string, maxLength: 100 }
+                funded_on: { type: string, format: date }
+                description: { type: string, maxLength: 500 }
+      responses:
+        "201": { description: Recorded, content: { application/json: { schema: { $ref: "#/components/schemas/JackpotFunding" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/jackpots/fundings/{id}/reverse:
+    post:
+      operationId: staffReverseFunding
+      tags: [back-office]
+      summary: Reverse a funding entry recorded by mistake, with a reason (jackpot manager)
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } } } } }
+      responses:
+        "200": { description: The reversed entry, content: { application/json: { schema: { $ref: "#/components/schemas/JackpotFunding" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/jackpots/{pool}/history:
+    get:
+      operationId: staffJackpotHistory
+      tags: [back-office]
+      summary: One jackpot's movements on its available, reserved and payable accounts, newest first
+      security: [{ staffBearer: [] }]
+      parameters:
+        - { name: pool, in: path, required: true, schema: { type: string, enum: [daily, weekly, monthly, quarterly] } }
+        - { name: kind, in: query, required: false, schema: { type: string }, description: A journal kind. }
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: before, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: A page of movements
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, next_before]
+                properties:
+                  entries: { type: array, items: { type: object } }
+                  next_before: { type: [string, "null"] }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/journals/{id}:
+    get:
+      operationId: staffJournal
+      tags: [back-office]
+      summary: One ledger journal with its lines
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: The journal, content: { application/json: { schema: { type: object } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/payouts:
     get:
@@ -4330,66 +4562,6 @@ components:
         created_at: { type: string, format: date-time, description: When the device signed in. }
         last_used_at: { type: string, format: date-time, description: "When a token was last issued to the session (its start, if never refreshed)." }
         current: { type: boolean, description: The session making the call. }
-    Spin:
-      type: object
-      required: [chain_id, commitment, client_seed, nonce, slot, lucky, slots, lucky_slots]
-      properties:
-        chain_id: { type: string }
-        commitment: { type: string }
-        client_seed: { type: string }
-        nonce: { type: integer }
-        slot: { type: integer, description: "0 to slots-1; slots below lucky_slots are lucky." }
-        lucky: { type: boolean }
-        slots: { type: integer }
-        lucky_slots: { type: integer }
-    Play:
-      type: object
-      required: [ticket_id, play_date, seq, price_kes, status, created_at, spin]
-      properties:
-        ticket_id: { type: string }
-        play_date: { type: string, format: date, description: Nairobi calendar day. }
-        seq: { type: integer, minimum: 1, maximum: 4 }
-        price_kes: { type: integer }
-        status: { type: string, enum: [paid, refunded] }
-        created_at: { type: string, format: date-time }
-        spin: { $ref: "#/components/schemas/Spin" }
-    Today:
-      type: object
-      required: [play_date, plays, plays_left, lucky, chances, price_kes, tickets]
-      properties:
-        play_date: { type: string, format: date }
-        plays: { type: integer }
-        plays_left: { type: integer }
-        lucky: { type: boolean }
-        chances: { type: integer, description: "Draw chances from the tier for today's plays, doubled on a lucky day." }
-        price_kes: { type: integer }
-        slots: { type: integer, description: "Today's wheel: how many slots it has, so the app can number them before the first spin." }
-        lucky_slots: { type: integer, description: "Slots 0 to lucky_slots-1 are lucky." }
-        tickets: { type: array, items: { $ref: "#/components/schemas/Play" } }
-    PlayResult:
-      type: object
-      required: [play, today, balance_kes]
-      properties:
-        play: { $ref: "#/components/schemas/Play" }
-        today: { $ref: "#/components/schemas/Today" }
-        balance_kes: { type: integer }
-    Chain:
-      type: object
-      required: [id, commitment, client_seed, next_nonce, revealed_seed, created_at, revealed_at]
-      properties:
-        id: { type: string }
-        commitment: { type: string }
-        client_seed: { type: string }
-        next_nonce: { type: integer }
-        revealed_seed: { type: [string, "null"] }
-        created_at: { type: string, format: date-time }
-        revealed_at: { type: [string, "null"], format: date-time }
-    Fairness:
-      type: object
-      required: [active, rotated]
-      properties:
-        active: { $ref: "#/components/schemas/Chain" }
-        rotated: { type: array, items: { $ref: "#/components/schemas/Chain" } }
     Beacon:
       type: object
       required: [round, randomness, signature]
@@ -4397,6 +4569,135 @@ components:
         round: { type: integer }
         randomness: { type: string, description: "Hex SHA-256 of the signature." }
         signature: { type: string, description: "Hex BLS signature (quicknet, G1) on SHA-256 of the round as 8 big-endian bytes." }
+    Participation:
+      type: object
+      required: [draw_type, period_start, period_end, draw_status, won]
+      properties:
+        draw_type: { type: string, enum: [daily, weekly, monthly, quarterly] }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        draw_id: { type: string }
+        draw_status: { type: string, enum: [scheduled, open, frozen, signed, conducted, approved, paid, voided] }
+        entry_no: { type: integer }
+        won: { type: boolean }
+        prize_rank: { type: integer }
+        prize_kes: { type: integer }
+    Ticket:
+      type: object
+      required: [id, ticket_number, purchase_id, price_kes, status, purchased_at, purchase_date, config_version, draws]
+      properties:
+        id: { type: string }
+        ticket_number: { type: string, pattern: "^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$" }
+        purchase_id: { type: string }
+        price_kes: { type: integer }
+        status: { type: string, enum: [paid, refunded] }
+        purchased_at: { type: string, format: date-time }
+        purchase_date: { type: string, format: date }
+        config_version: { type: integer }
+        refunded_at: { type: string, format: date-time }
+        refund_reason: { type: string }
+        draws: { type: array, items: { $ref: "#/components/schemas/Participation" } }
+    StaffTicket:
+      allOf:
+        - { $ref: "#/components/schemas/Ticket" }
+        - { type: object, required: [player_id], properties: { player_id: { type: string } } }
+    TicketPurchase:
+      type: object
+      required: [id, quantity, unit_price_kes, total_kes, purchased_at, tickets, balance_kes, replayed]
+      properties:
+        id: { type: string }
+        quantity: { type: integer }
+        unit_price_kes: { type: integer }
+        total_kes: { type: integer }
+        purchased_at: { type: string, format: date-time }
+        tickets: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
+        balance_kes: { type: integer }
+        replayed: { type: boolean }
+    TicketConfig:
+      type: object
+      required: [price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes, max_per_purchase, max_per_day, effective_from]
+      properties:
+        id: { type: string, readOnly: true }
+        version: { type: integer, readOnly: true }
+        price_kes: { type: integer }
+        daily_kes: { type: integer }
+        weekly_kes: { type: integer }
+        monthly_kes: { type: integer }
+        quarterly_kes: { type: integer }
+        operator_kes: { type: integer }
+        max_per_purchase: { type: integer }
+        max_per_day: { type: integer }
+        effective_from: { type: string, format: date-time }
+        reason: { type: string, readOnly: true }
+        created_by: { type: string, readOnly: true }
+        created_at: { type: string, format: date-time, readOnly: true }
+    PoolRule:
+      type: object
+      required: [draw_type, payout_bps, company_bps, weights, effective_from]
+      properties:
+        id: { type: string, readOnly: true }
+        draw_type: { type: string, enum: [daily, weekly, monthly, quarterly] }
+        version: { type: integer, readOnly: true }
+        payout_bps: { type: integer, minimum: 0, maximum: 10000 }
+        company_bps: { type: integer, minimum: 0, maximum: 10000 }
+        carry_forward_bps: { type: integer, readOnly: true }
+        weights: { type: array, items: { type: integer, minimum: 1 } }
+        effective_from: { type: string, format: date-time }
+        reason: { type: string, readOnly: true }
+        created_by: { type: string, readOnly: true }
+        created_at: { type: string, format: date-time, readOnly: true }
+    JackpotOverview:
+      type: object
+      required: [pool, available_kes, reserved_kes, outstanding_kes, net_kes]
+      properties:
+        pool: { type: string, enum: [daily, weekly, monthly, quarterly] }
+        opening_funding_kes: { type: integer }
+        additional_funding_kes: { type: integer }
+        funding_reversed_kes: { type: integer }
+        ticket_contributions_kes: { type: integer }
+        ticket_refunds_kes: { type: integer }
+        carried_forward_kes: { type: integer }
+        reserved_total_kes: { type: integer }
+        awarded_kes: { type: integer }
+        company_share_kes: { type: integer }
+        paid_kes: { type: integer }
+        available_kes: { type: integer }
+        reserved_kes: { type: integer }
+        outstanding_kes: { type: integer }
+        net_kes: { type: integer }
+    JackpotFunding:
+      type: object
+      required: [id, pool, funding_type, amount_kes, source, funded_on, entry_method, independently_verified, recorded_by, recorded_by_name, journal_id, created_at]
+      properties:
+        id: { type: string }
+        pool: { type: string, enum: [daily, weekly, monthly, quarterly] }
+        funding_type: { type: string, enum: [opening, additional] }
+        amount_kes: { type: integer }
+        source: { type: string, enum: [mpesa, bank, other] }
+        reference: { type: string }
+        funded_on: { type: string, format: date }
+        description: { type: string }
+        entry_method: { type: string, enum: [manual] }
+        independently_verified: { type: boolean, enum: [false] }
+        recorded_by: { type: string }
+        recorded_by_name: { type: string }
+        journal_id: { type: string }
+        created_at: { type: string, format: date-time }
+        reversed_at: { type: string, format: date-time }
+        reversal_reason: { type: string }
+        reversed_by_name: { type: string }
+        reversal_journal_id: { type: string }
+    UpcomingDraw:
+      type: object
+      required: [draw_type, period_start, period_end, closes_at, drawn_at, entries]
+      properties:
+        draw_id: { type: [string, "null"] }
+        draw_type: { type: string, enum: [daily, weekly, monthly, quarterly] }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        closes_at: { type: string, format: date-time }
+        drawn_at: { type: string, format: date-time }
+        entries: { type: integer }
     DrawPage:
       type: object
       required: [draws, next_before]
@@ -4405,8 +4706,8 @@ components:
         next_before: { type: [string, "null"], description: Pass as `before` for the next page; null on the last. }
     StaffRole:
       type: string
-      enum: [admin, staff]
-      description: "admin: the whole back office, staff management and app metrics; staff: every operational queue and the finance dashboard (ADR 0019)."
+      enum: [admin, staff, jackpot_manager]
+      description: "admin: the whole back office, staff management and app metrics; staff: every operational queue and the finance dashboard (ADR 0019); jackpot_manager: records and reverses manual jackpot funding (ADR 0044), never held implicitly."
     StaffMe:
       type: object
       required: [id, name, email, roles, must_change_password]
@@ -4431,13 +4732,12 @@ components:
         draw_type: { type: string, enum: [daily, weekly, monthly, quarterly] }
         period_start: { type: string, format: date }
         period_end: { type: string, format: date }
-        basis: { type: string, enum: [calendar, personal], description: "personal: the players whose own period ends on period_end (ADR 0017)" }
         status: { type: string, enum: [open, frozen, signed, conducted, approved, paid, voided] }
         freeze_at: { type: string, format: date-time }
         entries: { type: integer }
         entry_list_hash:
           type: [string, "null"]
-          description: 'Hex SHA-256 over the lines "entry_no|user_id|play_date|ticket_id\n" in entry order.'
+          description: 'Hex SHA-256 over the lines "entry_no|ticket_number|ticket_id|user_id\n" in entry order (ADR 0043).'
         seed_commit: { type: [string, "null"], description: "Hex SHA-256 of the company seed, fixed at freeze." }
         drand_round: { type: [integer, "null"], description: "The quicknet round fixed at freeze (the first at or after 09:00 Nairobi)." }
         drand_round_at: { type: [string, "null"], format: date-time }
@@ -4449,6 +4749,9 @@ components:
         certificate_hash: { type: [string, "null"] }
         voided_reason: { type: [string, "null"] }
         rerun_of: { type: [string, "null"] }
+        pool_base_kes: { type: [integer, "null"], description: "The jackpot's balance taken at the freeze (ADR 0043)." }
+        prize_fund_kes: { type: [integer, "null"], description: "What the winners share: pool_base × payout_bps / 10000, rounded down." }
+        company_share_kes: { type: [integer, "null"], description: "What the company takes: pool_base × company_bps / 10000." }
         signoffs:
           type: array
           items:
@@ -4462,15 +4765,16 @@ components:
           type: array
           items:
             type: object
-            required: [rank, amount_kes, entry_no]
+            required: [rank, amount_kes, entry_no, ticket_number]
             properties:
               rank: { type: integer }
               amount_kes: { type: integer }
               entry_no: { type: integer }
+              ticket_number: { type: string }
     Certificate:
       type: object
       required: [draw_id, draw_type, period_start, period_end, entries, entry_list_hash, seed_commit, revealed_seed, beacon,
-        drand_chain_hash, stakes_kes, pool_share, pool_kes, rounding, prizes, algorithm]
+        drand_chain_hash, pool_rule_version, pool_base_kes, payout_bps, company_bps, prize_fund_kes, company_share_kes, weights, prizes, algorithm]
       properties:
         draw_id: { type: string }
         draw_type: { type: string }
@@ -4482,20 +4786,24 @@ components:
         revealed_seed: { type: string }
         beacon: { $ref: "#/components/schemas/Beacon" }
         drand_chain_hash: { type: string }
-        stakes_kes: { type: integer }
-        pool_share: { type: string }
-        pool_kes: { type: integer }
-        rounding: { type: string, enum: [half_up, down, up] }
+        pool_rule_version: { type: integer }
+        pool_base_kes: { type: integer }
+        payout_bps: { type: integer }
+        company_bps: { type: integer }
+        prize_fund_kes: { type: integer }
+        company_share_kes: { type: integer }
+        weights: { type: array, items: { type: integer } }
         prizes:
           type: array
           items:
             type: object
-            required: [rank, share, amount_kes, entry_no]
+            required: [rank, weight, amount_kes, entry_no, ticket_number]
             properties:
               rank: { type: integer }
-              share: { type: string }
+              weight: { type: integer }
               amount_kes: { type: integer }
               entry_no: { type: integer, description: The winning entry; the regulator's entry list says whose it is. }
+              ticket_number: { type: string }
         algorithm: { type: string }
     MyDrawEntries:
       type: object
@@ -4507,11 +4815,11 @@ components:
           type: array
           items:
             type: object
-            required: [entry_no, play_date, ticket_id]
+            required: [entry_no, ticket_id, ticket_number]
             properties:
               entry_no: { type: integer }
-              play_date: { type: string, format: date }
               ticket_id: { type: string }
+              ticket_number: { type: string }
         prizes:
           type: array
           items:

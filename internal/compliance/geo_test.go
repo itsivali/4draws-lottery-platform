@@ -18,7 +18,7 @@ func TestCountry_IsTwoCharactersOrNothing(t *testing.T) {
 func TestGeo_OnlyTheLivePolicyRefuses(t *testing.T) {
 	sandbox, live := compliance.NewGeo(nil, nil, false), compliance.NewGeo(nil, nil, true)
 	var none *compliance.Geo
-	for _, action := range []string{compliance.GeoSignup, compliance.GeoTopUp, compliance.GeoPlay} {
+	for _, action := range []string{compliance.GeoSignup, compliance.GeoTopUp, compliance.GeoTicket} {
 		if !sandbox.Allowed(action, "UG") || !none.Allowed(action, "UG") {
 			t.Errorf("%s from UG refused outside the live policy", action)
 		}

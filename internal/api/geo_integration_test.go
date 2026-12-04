@@ -12,7 +12,7 @@ import (
 
 // ADR 0031: with real money only requests the edge places in Kenya sign up, top up or play (451 outside-kenya, an
 // unknown country included); a withdrawal is never refused for where the player is. Every decision is recorded.
-func TestAPI_WithRealMoneyOnlyKenyaSignsUpTopsUpAndPlays(t *testing.T) {
+func TestAPI_WithRealMoneyOnlyKenyaSignsUpTopsUpAndBuysTickets(t *testing.T) {
 	e := setupWith(t, func(d *apiDeps) { d.GeoCountryHeader = "CF-IPCountry" })
 	ctx := context.Background()
 
@@ -21,8 +21,11 @@ func TestAPI_WithRealMoneyOnlyKenyaSignsUpTopsUpAndPlays(t *testing.T) {
 
 	for _, country := range []string{"UG", "XX", ""} {
 		e.header = map[string]string{"CF-IPCountry": country}
-		for _, call := range []struct{ path string }{{"/v1/payments/topups"}, {"/v1/plays"}} {
-			if r := e.do(t, http.MethodPost, call.path, s.access, map[string]any{"amount_kes": 100}); r.Code != http.StatusUnavailableForLegalReasons || r.Body["type"] == nil {
+		for _, call := range []struct {
+			path string
+			body map[string]any
+		}{{"/v1/payments/topups", map[string]any{"amount_kes": 100}}, {"/v1/tickets", map[string]any{"quantity": 1}}} {
+			if r := e.do(t, http.MethodPost, call.path, s.access, call.body); r.Code != http.StatusUnavailableForLegalReasons || r.Body["type"] == nil {
 				t.Errorf("%s from %q: %d %s", call.path, country, r.Code, r.Raw)
 			}
 		}

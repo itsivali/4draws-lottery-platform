@@ -97,7 +97,7 @@ var staffRoutes = []staffRoute{
 	{http.MethodPost, "/v1/staff/draws/0192f000-0000-7000-8000-000000000001/sign", staff.Staff},
 	{http.MethodPost, "/v1/staff/draws/0192f000-0000-7000-8000-000000000001/approve", staff.Staff},
 	{http.MethodPost, "/v1/staff/draws/0192f000-0000-7000-8000-000000000001/void", staff.Staff},
-	{http.MethodPost, "/v1/staff/game/reconcile", staff.Staff},
+	{http.MethodPost, "/v1/staff/tickets/reconcile", staff.Staff},
 	{http.MethodGet, "/v1/staff/payouts", staff.Staff},
 	{http.MethodPost, "/v1/staff/payouts/reconcile", staff.Staff},
 	{http.MethodPost, "/v1/staff/payouts/0192f000-0000-7000-8000-000000000001/approve", staff.Staff},
@@ -112,7 +112,7 @@ var staffRoutes = []staffRoute{
 	{http.MethodPost, "/v1/staff/alerts/0192f000-0000-7000-8000-000000000001/acknowledge", staff.Staff},
 	{http.MethodGet, "/v1/staff/closures", staff.Staff},
 	{http.MethodPost, "/v1/staff/closures/0192f000-0000-7000-8000-000000000001/close", staff.Staff},
-	{http.MethodGet, "/v1/staff/plays", staff.Staff},
+	{http.MethodGet, "/v1/staff/tickets", staff.Staff},
 	{http.MethodGet, "/v1/staff/topups", staff.Staff},
 	{http.MethodGet, "/v1/staff/system", staff.Staff},
 	{http.MethodGet, "/v1/staff/activity", staff.Admin},
@@ -140,8 +140,8 @@ var staffRoutes = []staffRoute{
 	{http.MethodPost, "/v1/staff/operating/live-requests", staff.Admin},
 	{http.MethodPost, "/v1/staff/operating/live-requests/0192f000-0000-7000-8000-000000000001/approve", staff.Admin},
 	{http.MethodGet, "/v1/staff/operating/switches", staff.Staff},
-	{http.MethodPost, "/v1/staff/operating/switches/plays/pause", staff.Staff},
-	{http.MethodPost, "/v1/staff/operating/switches/plays/resume", staff.Admin},
+	{http.MethodPost, "/v1/staff/operating/switches/tickets/pause", staff.Staff},
+	{http.MethodPost, "/v1/staff/operating/switches/tickets/resume", staff.Admin},
 	{http.MethodPut, "/v1/staff/aml/rules/deposit_velocity", staff.Admin},
 	{http.MethodPost, "/v1/staff/jobs/1/retry", staff.Admin},
 	{http.MethodPost, "/v1/staff/jobs/1/cancel", staff.Admin},
@@ -306,8 +306,8 @@ func (e *env) freezeDaily(t *testing.T) string {
 func TestStaffAPI_ADrawIsSignedOnlyByTwoDifferentOfficials(t *testing.T) {
 	e := setup(t)
 	p := e.signIn(t)
-	e.canPlay(t, p, 1000)
-	if r := e.do(t, http.MethodPost, "/v1/plays", p.access, nil); r.Code != http.StatusCreated { // a draw with no entries is voided
+	e.canBuy(t, p, 1000)
+	if r := e.do(t, http.MethodPost, "/v1/tickets", p.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated { // a draw with no entries is voided
 		t.Fatalf("play: %d %s", r.Code, r.Raw)
 	}
 	id := e.freezeDaily(t)
@@ -336,7 +336,7 @@ func TestStaffAPI_AnAccountClosesOnlyOnceItsMoneyIsOut(t *testing.T) {
 	if r := e.do(t, http.MethodPost, "/v1/staff/closures/"+user+"/close", support, map[string]any{}); r.Code != http.StatusNotFound {
 		t.Fatalf("close without a request: %d %s", r.Code, r.Raw)
 	}
-	e.canPlay(t, s, 1000) // 950 in the wallet
+	e.canBuy(t, s, 1000) // 950 in the wallet
 	e.do(t, http.MethodPost, "/v1/account/closure", s.access, nil)
 	list := e.do(t, http.MethodGet, "/v1/staff/closures", support, nil)
 	if c, _ := list.Body["closures"].([]any); len(c) != 1 || c[0].(map[string]any)["user_id"] != user {
@@ -450,13 +450,13 @@ func TestStaffAPI_AnAccountWithAStakeInADrawIsNotClosedUntilTheDrawIsSettled(t *
 	e := setup(t)
 	s := e.signIn(t)
 	user := e.userID(t, s)
-	e.canPlay(t, s, 1000)
-	if r := e.do(t, http.MethodPost, "/v1/plays", s.access, nil); r.Code != http.StatusCreated {
+	e.canBuy(t, s, 1000)
+	if r := e.do(t, http.MethodPost, "/v1/tickets", s.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("play: %d %s", r.Code, r.Raw)
 	}
 	e.freezeDaily(t) // the day's draw (frozen) holds this player's chances
 	// pay out the rest of the wallet so only the draw stake remains
-	w := e.do(t, http.MethodPost, "/v1/payouts/withdrawals", s.access, map[string]any{"amount_kes": 850})
+	w := e.do(t, http.MethodPost, "/v1/payouts/withdrawals", s.access, map[string]any{"amount_kes": 900})
 	if w.Code != http.StatusCreated {
 		t.Fatalf("withdraw: %d %s", w.Code, w.Raw)
 	}
@@ -509,7 +509,7 @@ func (e *env) debtFor(t *testing.T, user string, gross int64) {
 func TestStaffAPI_PayoutsPageOldestFirstWithACursor(t *testing.T) {
 	e := setup(t)
 	s := e.signIn(t)
-	e.canPlay(t, s, 1000) // 950 in the wallet, phone proved, ID verified
+	e.canBuy(t, s, 1000) // 950 in the wallet, phone proved, ID verified
 	var ids []string
 	for i := range 3 { // the day's three withdrawals, all waiting for M-Pesa
 		r := e.doKey(t, http.MethodPost, "/v1/payouts/withdrawals", s.access, fmt.Sprintf("w-%d", i), map[string]any{"amount_kes": 100})
@@ -550,8 +550,8 @@ func TestStaffAPI_PlayersAreListedSearchedAndSuspended(t *testing.T) {
 	if r := e.do(t, http.MethodPost, "/v1/kyc", a.access, map[string]any{"national_id": "12345678", "full_name": "Amina Otieno", "date_of_birth": "1992-03-04"}); r.Code != http.StatusAccepted {
 		t.Fatalf("submit identity: %d %s", r.Code, r.Raw)
 	}
-	e.canPlay(t, a, 1000)
-	if r := e.doKey(t, http.MethodPost, "/v1/plays", a.access, "pl-1", nil); r.Code != http.StatusCreated {
+	e.canBuy(t, a, 1000)
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", a.access, "pl-1", map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("play: %d %s", r.Code, r.Raw)
 	}
 	op := e.member(staff.Staff)
@@ -561,12 +561,12 @@ func TestStaffAPI_PlayersAreListedSearchedAndSuspended(t *testing.T) {
 		t.Fatalf("first page: %d %s", list.Code, list.Raw)
 	}
 	newest := players[0].(map[string]any)
-	if newest["msisdn"] != b.msisdn || newest["status"] != "active" || newest["plays"] != float64(0) {
+	if newest["msisdn"] != b.msisdn || newest["status"] != "active" || newest["tickets"] != float64(0) {
 		t.Fatalf("newest first: %v", newest)
 	}
 	second := e.do(t, http.MethodGet, "/v1/staff/players?limit=1&before="+list.Body["next_before"].(string), op, nil)
 	older := second.Body["players"].([]any)[0].(map[string]any)
-	if older["msisdn"] != a.msisdn || older["plays"] != float64(1) || older["balance_kes"] != float64(850) || older["kyc_status"] != "verified" || older["phone_verified"] != true {
+	if older["msisdn"] != a.msisdn || older["tickets"] != float64(1) || older["balance_kes"] != float64(900) || older["kyc_status"] != "verified" || older["phone_verified"] != true {
 		t.Fatalf("second page: %v", older)
 	}
 	// the identity submission once there is one, else what the account gave at sign-up (owner, 2026-10-30)
@@ -619,18 +619,17 @@ func TestStaffAPI_PlayersAreListedSearchedAndSuspended(t *testing.T) {
 	}
 }
 
-// The back office sees every play and top-up by player name and time, the system's state, and (administrators) the
-// audit trail (owner, 2026-10-30).
-func TestStaffAPI_PlaysTopUpsSystemAndActivity(t *testing.T) {
+// The back office sees every ticket and top-up, the system's state, and (administrators) the audit trail.
+func TestStaffAPI_TicketsTopUpsSystemAndActivity(t *testing.T) {
 	e := setup(t)
 	s := e.signIn(t)
 	if r := e.do(t, http.MethodPost, "/v1/kyc", s.access, map[string]any{"national_id": "24681357", "full_name": "Amina Otieno", "date_of_birth": "1992-03-04"}); r.Code != http.StatusAccepted {
 		t.Fatalf("kyc: %d %s", r.Code, r.Raw)
 	}
-	e.canPlay(t, s, 1000)
+	e.canBuy(t, s, 1000)
 	for i := range 2 {
-		if r := e.doKey(t, http.MethodPost, "/v1/plays", s.access, fmt.Sprint("p-", i), nil); r.Code != http.StatusCreated {
-			t.Fatalf("play: %d %s", r.Code, r.Raw)
+		if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, fmt.Sprint("p-", i), map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
+			t.Fatalf("buy: %d %s", r.Code, r.Raw)
 		}
 	}
 	if r := e.do(t, http.MethodPost, "/v1/payments/topups", s.access, map[string]any{"amount_kes": 50}); r.Code != http.StatusAccepted {
@@ -638,24 +637,27 @@ func TestStaffAPI_PlaysTopUpsSystemAndActivity(t *testing.T) {
 	}
 	tok := e.member(staff.Staff)
 
-	r := e.do(t, http.MethodGet, "/v1/staff/plays?limit=1", tok, nil)
-	plays, _ := r.Body["plays"].([]any)
-	if r.Code != http.StatusOK || len(plays) != 1 || r.Body["next_before"] == nil {
-		t.Fatalf("plays page 1: %d %s", r.Code, r.Raw)
+	r := e.do(t, http.MethodGet, "/v1/staff/tickets?limit=1", tok, nil)
+	list, _ := r.Body["tickets"].([]any)
+	if r.Code != http.StatusOK || len(list) != 1 || r.Body["next_before"] == nil {
+		t.Fatalf("tickets page 1: %d %s", r.Code, r.Raw)
 	}
-	first := plays[0].(map[string]any)
-	if first["full_name"] != "Amina Otieno" || first["msisdn"] != s.msisdn || first["seq"] != float64(2) || first["slot"] == nil ||
-		first["created_at"] == nil || first["price_kes"] == nil {
-		t.Fatalf("a play: %v", first)
+	first := list[0].(map[string]any)
+	if first["player_id"] != e.userID(t, s) || first["ticket_number"] == nil || first["price_kes"] != float64(50) || len(first["draws"].([]any)) != 4 {
+		t.Fatalf("a ticket: %v", first)
 	}
-	next := e.do(t, http.MethodGet, "/v1/staff/plays?limit=1&before="+url.QueryEscape(r.Body["next_before"].(string)), tok, nil)
-	if p := next.Body["plays"].([]any); next.Code != http.StatusOK || len(p) != 1 || p[0].(map[string]any)["seq"] != float64(1) {
-		t.Fatalf("plays page 2: %d %s", next.Code, next.Raw)
+	next := e.do(t, http.MethodGet, "/v1/staff/tickets?limit=1&before="+url.QueryEscape(r.Body["next_before"].(string)), tok, nil)
+	if p := next.Body["tickets"].([]any); next.Code != http.StatusOK || len(p) != 1 || p[0].(map[string]any)["id"] == first["id"] {
+		t.Fatalf("tickets page 2: %d %s", next.Code, next.Raw)
 	}
-	if r := e.do(t, http.MethodGet, "/v1/staff/plays?q=0799999999", tok, nil); len(r.Body["plays"].([]any)) != 0 {
-		t.Fatalf("another number: %s", r.Raw)
+	number := first["ticket_number"].(string)
+	if r := e.do(t, http.MethodGet, "/v1/staff/tickets?number="+number[:6], tok, nil); len(r.Body["tickets"].([]any)) != 1 {
+		t.Fatalf("by number: %s", r.Raw)
 	}
-	if r := e.do(t, http.MethodGet, "/v1/staff/plays?before=nonsense", tok, nil); r.Code != http.StatusBadRequest {
+	if r := e.do(t, http.MethodGet, "/v1/staff/tickets/"+number, tok, nil); r.Code != http.StatusOK || r.Body["id"] != first["id"] {
+		t.Fatalf("one ticket: %d %s", r.Code, r.Raw)
+	}
+	if r := e.do(t, http.MethodGet, "/v1/staff/tickets?before=nonsense", tok, nil); r.Code != http.StatusBadRequest {
 		t.Fatalf("bad cursor: %d", r.Code)
 	}
 
@@ -675,7 +677,7 @@ func TestStaffAPI_PlaysTopUpsSystemAndActivity(t *testing.T) {
 	r = e.do(t, http.MethodGet, "/v1/staff/system", tok, nil)
 	settings, _ := r.Body["settings"].(map[string]any)
 	if r.Code != http.StatusOK || settings["daraja"] != "sandbox" || settings["sandbox_settlement"] != true ||
-		r.Body["plays_today"] == nil || len(r.Body["reconciliations"].([]any)) != 4 || settings["play_price_kes"] == nil {
+		r.Body["tickets_today"] == nil || len(r.Body["reconciliations"].([]any)) != 4 || settings["ticket_price_kes"] == nil {
 		t.Fatalf("system: %d %s", r.Code, r.Raw)
 	}
 	if _, ok := r.Body["job_runs"].([]any); !ok { // a list even before any job has run

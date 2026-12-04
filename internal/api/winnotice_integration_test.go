@@ -29,9 +29,9 @@ func TestWinNotice_AWinnerWithAConfirmedAddressIsEmailedOnce(t *testing.T) {
 	ctx := context.Background()
 	a, b := e.signIn(t), e.signIn(t)
 	for _, s := range []session{a, b} {
-		e.canPlay(t, s, 1000)
+		e.canBuy(t, s, 1000)
 		for range 3 {
-			if r := e.do(t, http.MethodPost, "/v1/plays", s.access, nil); r.Code != http.StatusCreated {
+			if r := e.do(t, http.MethodPost, "/v1/tickets", s.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 				t.Fatalf("play: %d %s", r.Code, r.Raw)
 			}
 		}

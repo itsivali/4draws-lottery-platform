@@ -5,6 +5,7 @@ package ledger
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Direction of a ledger entry.
@@ -28,18 +29,54 @@ const (
 	Suspense        = "SUSPENSE"
 	PlayerDebt      = "PLAYER_DEBT"
 	OperatorBank    = "OPERATOR_BANK"
+	// ADR 0043 and 0044 (migration 00062)
+	TicketSalesClearing = "TICKET_SALES_CLEARING"
+	TicketRevenue       = "TICKET_REVENUE"
+	JackpotCompanyShare = "JACKPOT_COMPANY_SHARE"
+	JackpotFundingAcct  = "JACKPOT_FUNDING"
 )
 
-var prizePools = map[string]string{
-	"daily": "PRIZE_POOL_DAILY", "weekly": "PRIZE_POOL_WEEKLY",
-	"monthly": "PRIZE_POOL_MONTHLY", "quarterly": "PRIZE_POOL_QUARTERLY",
+// Pools are the four jackpots, in display order.
+var Pools = []string{"daily", "weekly", "monthly", "quarterly"}
+
+// Each jackpot has three accounts: available (PRIZE_POOL_*), reserved for a frozen draw (PRIZE_RESERVED_*) and awarded
+// but not yet paid (PRIZES_PAYABLE_*).
+var (
+	prizePools    = poolAccounts("PRIZE_POOL_")
+	prizeReserved = poolAccounts("PRIZE_RESERVED_")
+	prizesPayable = poolAccounts("PRIZES_PAYABLE_")
+)
+
+func poolAccounts(prefix string) map[string]string {
+	m := make(map[string]string, len(Pools))
+	for _, p := range Pools {
+		m[p] = prefix + strings.ToUpper(p)
+	}
+	return m
 }
 
-var knownAccounts = map[string]bool{
-	WalletLiability: true, MpesaClearing: true, B2CFloat: true, StakesRevenue: true, ExciseExpense: true,
-	ExcisePayable: true, TaxPayable: true, Suspense: true, PlayerDebt: true, OperatorBank: true, "REFUNDS": true,
-	"PRIZE_POOL_DAILY": true, "PRIZE_POOL_WEEKLY": true, "PRIZE_POOL_MONTHLY": true, "PRIZE_POOL_QUARTERLY": true,
-}
+// PoolAccount is a jackpot's available balance account ("" for an unknown pool).
+func PoolAccount(pool string) string { return prizePools[pool] }
+
+// ReservedAccount holds what a frozen draw reserved from the jackpot ("" for an unknown pool).
+func ReservedAccount(pool string) string { return prizeReserved[pool] }
+
+// PayableAccount holds the jackpot's awarded prizes not yet paid ("" for an unknown pool).
+func PayableAccount(pool string) string { return prizesPayable[pool] }
+
+var knownAccounts = func() map[string]bool {
+	m := map[string]bool{
+		WalletLiability: true, MpesaClearing: true, B2CFloat: true, StakesRevenue: true, ExciseExpense: true,
+		ExcisePayable: true, TaxPayable: true, Suspense: true, PlayerDebt: true, OperatorBank: true, "REFUNDS": true,
+		TicketSalesClearing: true, TicketRevenue: true, JackpotCompanyShare: true, JackpotFundingAcct: true,
+	}
+	for _, accts := range []map[string]string{prizePools, prizeReserved, prizesPayable} {
+		for _, a := range accts {
+			m[a] = true
+		}
+	}
+	return m
+}()
 
 // MaxAmountKES bounds every amount so rate multiplication can never overflow int64 (1e12 * 1e5 < 9.2e18).
 const MaxAmountKES int64 = 1_000_000_000_000
@@ -53,8 +90,10 @@ type Entry struct {
 }
 
 // Journal is one financial event. (Kind, RefType, RefID) is unique: posting the same event twice is impossible.
+// Description is optional free text kept with the journal (a reversal's reason, a funding's note).
 type Journal struct {
 	Kind, RefType, RefID string
+	Description          string
 	Entries              []Entry
 }
 
@@ -169,24 +208,6 @@ func Deposit(paymentID, user string, gross int64, excise TaxRule, deductFromCred
 	return build("deposit", "payment", paymentID, user, txs, entries...)
 }
 
-// Stake posts the KES price of a play.
-func Stake(ticketID, user string, amount int64) (Posting, error) {
-	if err := positive(amount); err != nil {
-		return Posting{}, err
-	}
-	return build("stake", "ticket", ticketID, user, []WalletTx{{Kind: "stake", AmountKES: -amount}},
-		d(WalletLiability, amount, user), c(StakesRevenue, amount, ""))
-}
-
-// StakeRefund returns a stake to the wallet.
-func StakeRefund(ticketID, user string, amount int64) (Posting, error) {
-	if err := positive(amount); err != nil {
-		return Posting{}, err
-	}
-	return build("stake_refund", "ticket", ticketID, user, []WalletTx{{Kind: "refund", AmountKES: amount}},
-		d(StakesRevenue, amount, ""), c(WalletLiability, amount, user))
-}
-
 // Withdrawal debits the wallet and moves cash out of the B2C float, net of tax per the rule in force.
 func Withdrawal(payoutID, user string, amount int64, tax TaxRule) (Posting, error) {
 	if err := positive(amount); err != nil {
@@ -236,25 +257,13 @@ func DepositReversal(paymentID, user string, gross, exciseDeducted, walletBalanc
 		c(MpesaClearing, gross, ""))
 }
 
-// PrizePoolFunding moves a draw's pool (a share of its period's stakes) from stakes revenue to the draw type's prize
-// pool, once per draw, when the result is approved. Prizes are paid out of the pool (PrizePayout).
-func PrizePoolFunding(drawID, drawType string, amount int64) (Posting, error) {
-	pool, ok := prizePools[drawType]
-	if !ok {
-		return Posting{}, fmt.Errorf("ledger: unknown draw type %q", drawType)
-	}
-	if err := positive(amount); err != nil {
-		return Posting{}, err
-	}
-	return build("prize_pool_funding", "draw", drawID, "", nil, d(StakesRevenue, amount, ""), c(pool, amount, ""))
-}
-
-// PrizePayout pays a draw prize out of the prize pool via B2C; it does not pass through the wallet.
+// PrizePayout pays an awarded draw prize via B2C out of what is owed (PRIZES_PAYABLE_*); it does not pass through the
+// wallet.
 func PrizePayout(payoutID, drawType string, gross int64, tax TaxRule) (Posting, error) {
 	return PrizePayoutWithDebt(payoutID, drawType, "", gross, tax, 0)
 }
 
-// PrizePayoutWithDebt pays a draw prize out of the prize pool: the winnings tax is withheld on the whole prize, then
+// PrizePayoutWithDebt pays an awarded draw prize out of PRIZES_PAYABLE_<type>: the winnings tax is withheld on the whole prize, then
 // offset (at most what is left) repays the winner's debt from a reversed top-up, and only the rest leaves through B2C.
 func PrizePayoutWithDebt(payoutID, drawType, user string, gross int64, tax TaxRule, offset int64) (Posting, error) {
 	pool, t, err := prizeParts(drawType, user, gross, tax, offset)
@@ -265,8 +274,8 @@ func PrizePayoutWithDebt(payoutID, drawType, user string, gross int64, tax TaxRu
 		d(pool, gross, ""), c(PlayerDebt, offset, user), c(B2CFloat, gross-t-offset, ""), c(TaxPayable, t, ""))
 }
 
-// PrizePayoutFailed reverses a prize payout whose B2C payment finally failed: the prize goes back to its pool, still
-// owed, and the tax withheld is released.
+// PrizePayoutFailed reverses a prize payout whose B2C payment finally failed: the prize is owed again
+// (PRIZES_PAYABLE_*), never returned to the jackpot, and the tax withheld is released.
 func PrizePayoutFailed(payoutID, drawType string, gross int64, tax TaxRule) (Posting, error) {
 	return PrizePayoutFailedWithDebt(payoutID, drawType, "", gross, tax, 0)
 }
@@ -282,9 +291,9 @@ func PrizePayoutFailedWithDebt(payoutID, drawType, user string, gross int64, tax
 		d(B2CFloat, gross-t-offset, ""), d(TaxPayable, t, ""), d(PlayerDebt, offset, user), c(pool, gross, ""))
 }
 
-// prizeParts checks a prize posting's inputs and returns its pool and the tax withheld.
+// prizeParts checks a prize posting's inputs and returns the account the prize is owed on and the tax withheld.
 func prizeParts(drawType, user string, gross int64, tax TaxRule, offset int64) (string, int64, error) {
-	pool, ok := prizePools[drawType]
+	pool, ok := prizesPayable[drawType]
 	if !ok {
 		return "", 0, fmt.Errorf("ledger: unknown draw type %q", drawType)
 	}

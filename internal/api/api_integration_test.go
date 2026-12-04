@@ -32,8 +32,8 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/dataexport"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/finance"
-	"github.com/itsivali/4draws-lottery-platform/internal/game"
 	"github.com/itsivali/4draws-lottery-platform/internal/identity"
+	"github.com/itsivali/4draws-lottery-platform/internal/jackpots"
 	"github.com/itsivali/4draws-lottery-platform/internal/kyc"
 	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
 	"github.com/itsivali/4draws-lottery-platform/internal/metrics"
@@ -52,6 +52,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/testvalkey"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
+	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
 )
 
@@ -241,7 +242,9 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		Payments:  payments.NewService(staffPool, clk, dc, pay, sIDs, sRG, wallet.NewService(ls), ls, aw, payments.Config{}).WithGate(sGate),
 		Draws:     draws.NewService(staffPool, clk, kr, drawBeacon{}, ls),
 		Payouts:   payouts.NewService(staffPool, clk, dc, payoutQueue{pay}, sIDs, wallet.NewService(ls), ls, aw, payouts.Config{}, wallet.ErrInsufficientFunds).WithGate(sGate),
-		Game:      game.NewService(staffPool, clk, sIDs, sRG, wallet.NewService(ls), kr, wallet.ErrInsufficientFunds).WithGate(sGate),
+		Tickets:   tickets.NewService(staffPool, clk, sIDs, sRG, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(sGate),
+		Jackpots:  jackpots.NewService(staffPool, clk, ls, aw),
+		Audit:     aw,
 		Gate:      sGate,
 		Members:   staff.NewService(staffPool, clk, staffIDTokens{}, aw, []byte("staff-pepper")),
 		Metrics:   metrics.NewService(staffPool, clk),
@@ -266,7 +269,8 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		RG:            rgs,
 		Payments:      payments.NewService(pool, clk, dc, pay, ids, rgs, wallet.NewService(ls), ls, aw, payments.Config{}).WithC2B(dc, payments.C2BConfig{ShortCode: "600982"}).WithGate(gate).WithHolds(monitor),
 		Live:          live,
-		Game:          game.NewService(pool, clk, ids, rgs, wallet.NewService(ls), kr, wallet.ErrInsufficientFunds).WithGate(gate),
+		Tickets:       tickets.NewService(pool, clk, ids, rgs, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(gate),
+		Jackpots:      jackpots.NewService(pool, clk, ls, aw),
 		Draws:         draws.NewService(pool, clk, kr, drawBeacon{}, ls),
 		Payouts: payouts.NewService(pool, clk, dc, payoutQueue{pay}, ids, wallet.NewService(ls), ls, aw, payouts.Config{},
 			wallet.ErrInsufficientFunds).WithGate(gate).WithHolds(monitor),
@@ -395,8 +399,8 @@ var authedRoutes = []route{
 	{http.MethodGet, "/v1/rg/limits"}, {http.MethodPut, "/v1/rg/limits"},
 	{http.MethodPost, "/v1/rg/timeout"}, {http.MethodPost, "/v1/rg/self-exclusion"},
 	{http.MethodPost, "/v1/payments/topups"}, {http.MethodGet, "/v1/payments/0192f000-0000-7000-8000-000000000000"},
-	{http.MethodPost, "/v1/plays"}, {http.MethodGet, "/v1/plays/today"},
-	{http.MethodGet, "/v1/fairness"}, {http.MethodPost, "/v1/fairness/rotate"},
+	{http.MethodPost, "/v1/tickets"}, {http.MethodGet, "/v1/tickets"}, {http.MethodGet, "/v1/tickets/config"},
+	{http.MethodGet, "/v1/tickets/0192f000-0000-7000-8000-000000000000"}, {http.MethodPost, "/v1/plays"},
 	{http.MethodGet, "/v1/draws/0192f000-0000-7000-8000-000000000000/entries/mine"},
 	{http.MethodPost, "/v1/payouts/withdrawals"}, {http.MethodGet, "/v1/payouts"},
 	{http.MethodGet, "/v1/payouts/0192f000-0000-7000-8000-000000000000"},

@@ -18,7 +18,6 @@ type Draw struct {
 	Type            string          `json:"draw_type"`
 	PeriodStart     string          `json:"period_start"`
 	PeriodEnd       string          `json:"period_end"`
-	Basis           string          `json:"basis"` // calendar, or personal: the players whose own period ends on period_end
 	Status          string          `json:"status"`
 	FreezeAt        time.Time       `json:"freeze_at"`
 	EntryListHash   string          `json:"entry_list_hash,omitempty"`
@@ -30,9 +29,13 @@ type Draw struct {
 	CertificateHash string          `json:"certificate_hash,omitempty"`
 	VoidedReason    string          `json:"voided_reason,omitempty"`
 	RerunOf         string          `json:"rerun_of,omitempty"`
-	Entries         int             `json:"entries"`
-	Signoffs        []Signoff       `json:"signoffs"`
-	Results         []Result        `json:"results"`
+	// the jackpot figures fixed at the freeze (ADR 0043)
+	PoolBaseKES     *int64    `json:"pool_base_kes,omitempty"`
+	PrizeFundKES    *int64    `json:"prize_fund_kes,omitempty"`
+	CompanyShareKES *int64    `json:"company_share_kes,omitempty"`
+	Entries         int       `json:"entries"`
+	Signoffs        []Signoff `json:"signoffs"`
+	Results         []Result  `json:"results"`
 }
 
 // Signoff is one official's step.
@@ -43,12 +46,15 @@ type Signoff struct {
 	SignedAt  time.Time `json:"signed_at"`
 }
 
-// Result is one awarded rank.
+// Result is one awarded rank: the winning ticket and its prize.
 type Result struct {
-	Rank      int    `json:"rank"`
-	AmountKES int64  `json:"amount_kes"`
-	EntryNo   int    `json:"entry_no"`
-	UserID    string `json:"user_id"`
+	ID           string `json:"id"`
+	Rank         int    `json:"rank"`
+	AmountKES    int64  `json:"amount_kes"`
+	EntryNo      int    `json:"entry_no"`
+	TicketNumber string `json:"ticket_number"`
+	TicketID     string `json:"ticket_id"`
+	UserID       string `json:"user_id"`
 }
 
 // Get returns one draw with its sign-offs and results.
@@ -62,10 +68,11 @@ func (s *Service) Get(ctx context.Context, id string) (Draw, error) {
 	if err != nil {
 		return Draw{}, err
 	}
-	out := Draw{ID: d.ID, Type: d.DrawType, PeriodStart: d.PeriodStart.Format(time.DateOnly), PeriodEnd: d.PeriodEnd.Format(time.DateOnly), Basis: d.Basis,
+	out := Draw{ID: d.ID, Type: d.DrawType, PeriodStart: d.PeriodStart.Format(time.DateOnly), PeriodEnd: d.PeriodEnd.Format(time.DateOnly),
 		Status: d.Status, FreezeAt: FreezeTime(d.PeriodEnd), EntryListHash: deref(d.EntryListHash), SeedCommit: deref(d.SeedCommit),
 		BeaconRound: derefInt(d.BeaconRound), RevealedSeed: deref(d.RevealedSeed), Certificate: d.CertificateJson,
 		CertificateHash: deref(d.CertificateHash), VoidedReason: deref(d.VoidedReason), RerunOf: deref(d.RerunOf),
+		PoolBaseKES: d.PoolBaseKes, PrizeFundKES: d.PrizeFundKes, CompanyShareKES: d.CompanyShareKes,
 		Signoffs: []Signoff{}, Results: []Result{}}
 	if d.BeaconRound != nil {
 		t := s.roundTime(d)
@@ -88,7 +95,8 @@ func (s *Service) Get(ctx context.Context, id string) (Draw, error) {
 		return Draw{}, err
 	}
 	for _, r := range results {
-		out.Results = append(out.Results, Result{Rank: int(r.PrizeRank), AmountKES: r.AmountKes, EntryNo: int(r.EntryNo), UserID: r.UserID})
+		out.Results = append(out.Results, Result{ID: r.ID, Rank: int(r.PrizeRank), AmountKES: r.AmountKes, EntryNo: int(r.EntryNo),
+			TicketNumber: r.TicketNumber, TicketID: r.TicketID, UserID: r.UserID})
 	}
 	return out, nil
 }
@@ -102,16 +110,19 @@ type Page struct {
 	NextBefore string
 }
 
-// List returns draws, newest period first and the latest draw first within a period. before is the id of the last
-// draw of the previous page, or "". A cursor that is no draw's id gives an empty page.
-func (s *Service) List(ctx context.Context, limit int, before string) (Page, error) {
-	var cursor *string
+// List returns draws, newest period first and the latest draw first within a period, of one type or (drawType "")
+// all. before is the id of the last draw of the previous page, or "". A cursor that is no draw's id gives an empty page.
+func (s *Service) List(ctx context.Context, limit int, before, drawType string) (Page, error) {
+	var cursor, typ *string
 	if before != "" {
 		cursor = &before
 	}
+	if drawType != "" {
+		typ = &drawType
+	}
 	// one extra row tells whether another page exists
-	ids, err := store.New(s.pool).ListDraws(ctx, store.ListDrawsParams{Before: cursor, MaxRows: int32(limit) + 1}) //nolint:gosec // callers pass small limits
-	if pe := (*pgconn.PgError)(nil); errors.As(err, &pe) && pe.Code == "22P02" {                                   // not a uuid
+	ids, err := store.New(s.pool).ListDraws(ctx, store.ListDrawsParams{DrawType: typ, Before: cursor, MaxRows: int32(limit) + 1}) //nolint:gosec // callers pass small limits
+	if pe := (*pgconn.PgError)(nil); errors.As(err, &pe) && pe.Code == "22P02" {                                                  // not a uuid
 		return Page{}, ErrBadCursor
 	}
 	if err != nil {
@@ -135,8 +146,7 @@ func (s *Service) List(ctx context.Context, limit int, before string) (Page, err
 	return page, nil
 }
 
-// CertificateOf returns a conducted draw's certificate exactly as it was hashed, with its hash (ErrWithheld for one
-// that names its winners).
+// CertificateOf returns a conducted draw's certificate exactly as it was hashed, with its hash.
 func (s *Service) CertificateOf(ctx context.Context, id string) ([]byte, string, error) {
 	d, err := store.New(s.pool).GetDraw(ctx, id)
 	var pe *pgconn.PgError
@@ -149,34 +159,14 @@ func (s *Service) CertificateOf(ctx context.Context, id string) ([]byte, string,
 	if d.CertificateJson == nil {
 		return nil, "", ErrState
 	}
-	if namesWinners(d.CertificateJson) {
-		return nil, "", ErrWithheld
-	}
 	return d.CertificateJson, deref(d.CertificateHash), nil
 }
 
-// namesWinners reports a certificate written before winners' ids were left out of it. It cannot be changed (it is
-// hashed and signed off), so it is not published; the regulator reads it from the database.
-func namesWinners(raw []byte) bool {
-	var c struct {
-		Prizes []map[string]json.RawMessage `json:"prizes"`
-	}
-	if json.Unmarshal(raw, &c) != nil {
-		return true
-	}
-	for _, p := range c.Prizes {
-		if _, ok := p["user_id"]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-// MyEntry is one of a player's entries in a draw.
+// MyEntry is one of a player's entries in a draw: one of their tickets.
 type MyEntry struct {
-	EntryNo  int    `json:"entry_no"`
-	PlayDate string `json:"play_date"`
-	TicketID string `json:"ticket_id"`
+	EntryNo      int    `json:"entry_no"`
+	TicketID     string `json:"ticket_id"`
+	TicketNumber string `json:"ticket_number"`
 }
 
 // MyEntries is what a player can see of their part in a draw.
@@ -199,7 +189,7 @@ func (s *Service) EntriesOf(ctx context.Context, drawID, userID string) (MyEntri
 	}
 	out := MyEntries{DrawID: d.ID, UserID: userID, Entries: make([]MyEntry, 0, len(rows)), Prizes: []Result{}}
 	for _, e := range rows {
-		out.Entries = append(out.Entries, MyEntry{EntryNo: int(e.EntryNo), PlayDate: e.PlayDate.Format(time.DateOnly), TicketID: e.TicketID})
+		out.Entries = append(out.Entries, MyEntry{EntryNo: int(e.EntryNo), TicketID: e.TicketID, TicketNumber: e.TicketNumber})
 	}
 	for _, r := range d.Results {
 		if r.UserID == userID {
@@ -211,10 +201,10 @@ func (s *Service) EntriesOf(ctx context.Context, drawID, userID string) (MyEntri
 
 // ListEntry is one line of a draw's full entry list, the input that hashes to entry_list_hash.
 type ListEntry struct {
-	EntryNo  int    `json:"entry_no"`
-	UserID   string `json:"user_id"`
-	PlayDate string `json:"play_date"`
-	TicketID string `json:"ticket_id"`
+	EntryNo      int    `json:"entry_no"`
+	TicketNumber string `json:"ticket_number"`
+	TicketID     string `json:"ticket_id"`
+	UserID       string `json:"user_id"`
 }
 
 // EntryList returns a draw's full entry list in entry order (for the regulator and tools/verifier; never public).
@@ -229,41 +219,46 @@ func (s *Service) EntryList(ctx context.Context, drawID string) ([]ListEntry, er
 	}
 	out := make([]ListEntry, 0, len(rows))
 	for _, e := range rows {
-		out = append(out, ListEntry{EntryNo: int(e.EntryNo), UserID: e.UserID, PlayDate: e.PlayDate.Format(time.DateOnly), TicketID: e.TicketID})
+		out = append(out, ListEntry{EntryNo: int(e.EntryNo), TicketNumber: e.TicketNumber, TicketID: e.TicketID, UserID: e.UserID})
 	}
 	return out, nil
 }
 
-// PlayerPeriod is one of a player's current draw periods and the day it is drawn.
-type PlayerPeriod struct {
-	DrawType string `json:"draw_type"`
-	Start    string `json:"start"`
-	End      string `json:"end"`
-	DrawnOn  string `json:"drawn_on"`
+// Upcoming is a current period's draw as a player sees it before it is drawn.
+type Upcoming struct {
+	DrawID      string    `json:"draw_id"`
+	DrawType    string    `json:"draw_type"`
+	PeriodStart string    `json:"period_start"`
+	PeriodEnd   string    `json:"period_end"`
+	ClosesAt    time.Time `json:"closes_at"`
+	DrawnAt     time.Time `json:"drawn_at"` // the 09:00 drand round after the period, as planned
+	Entries     int       `json:"entries"`
 }
 
-// PeriodsOf returns the player's current period of each draw type, counted from their first play (ADR 0017); none
-// before they have played.
-func (s *Service) PeriodsOf(ctx context.Context, userID string) ([]PlayerPeriod, error) {
+// Upcoming returns the current period of each draw type, with its entries so far.
+func (s *Service) Upcoming(ctx context.Context) ([]Upcoming, error) {
 	now, err := s.clk.Now(ctx, s.pool)
 	if err != nil {
 		return nil, err
 	}
-	first, err := store.New(s.pool).FirstPlay(ctx, userID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return []PlayerPeriod{}, nil
-	} else if err != nil {
-		return nil, err
-	}
-	today := nairobiDate(now)
-	out := make([]PlayerPeriod, 0, len(Types))
+	q := store.New(s.pool)
+	today := NairobiDate(now)
+	out := make([]Upcoming, 0, len(Types))
 	for _, t := range Types {
-		start, end, err := PersonalPeriod(t, first, today)
+		start, end, _ := Period(t, today)
+		u := Upcoming{DrawType: t, PeriodStart: start.Format(time.DateOnly), PeriodEnd: end.Format(time.DateOnly),
+			ClosesAt: Cutoff(end), DrawnAt: at(end.AddDate(0, 0, 1), roundAt)}
+		if d, err := q.LiveDraw(ctx, store.LiveDrawParams{DrawType: t, PeriodStart: start}); err == nil {
+			u.DrawID = d.ID
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		n, err := q.PeriodTicketCount(ctx, store.PeriodTicketCountParams{DrawType: t, PeriodStart: start})
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, PlayerPeriod{DrawType: t, Start: start.Format(time.DateOnly), End: end.Format(time.DateOnly),
-			DrawnOn: end.AddDate(0, 0, 1).Format(time.DateOnly)})
+		u.Entries = int(n)
+		out = append(out, u)
 	}
 	return out, nil
 }

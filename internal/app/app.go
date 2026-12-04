@@ -31,9 +31,9 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws/drand"
 	"github.com/itsivali/4draws-lottery-platform/internal/finance"
-	"github.com/itsivali/4draws-lottery-platform/internal/game"
 	"github.com/itsivali/4draws-lottery-platform/internal/identity"
 	"github.com/itsivali/4draws-lottery-platform/internal/identity/attest"
+	"github.com/itsivali/4draws-lottery-platform/internal/jackpots"
 	"github.com/itsivali/4draws-lottery-platform/internal/kyc"
 	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
 	"github.com/itsivali/4draws-lottery-platform/internal/metrics"
@@ -51,6 +51,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/ratelimit"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
+	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
 	"github.com/itsivali/4draws-lottery-platform/internal/winnotice"
 )
@@ -71,7 +72,8 @@ type App struct {
 	valkey    valkey.Client
 	kyc       *kyc.Service
 	payments  *payments.Service
-	game      *game.Service
+	tickets   *tickets.Service
+	jackpots  *jackpots.Service
 	draws     *draws.Service
 	payouts   *payouts.Service
 	gate      *compliance.Gate
@@ -127,7 +129,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) (*App, erro
 	}
 	svc := buildServices(pool, sh)
 	idSvc, rgSvc := svc.identity, svc.rg
-	a.kyc, a.payments, a.game, a.payouts, a.draws, a.gate, a.aml = svc.kyc, svc.payments, svc.game, svc.payouts, svc.draws, svc.gate, svc.aml
+	a.kyc, a.payments, a.tickets, a.jackpots, a.payouts, a.draws, a.gate, a.aml = svc.kyc, svc.payments, svc.tickets, svc.jackpots, svc.payouts, svc.draws, svc.gate, svc.aml
 
 	if m := cfg.Mail; m.Enabled() { // winners of draw prizes are told by email (ADR 0042)
 		a.winNotice = winnotice.NewService(pool, clk, aw, mailer(m), m.WebAppURL)
@@ -146,7 +148,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) (*App, erro
 	go a.live.Run(liveCtx)
 
 	a.Mount = api.Mount(api.Deps{
-		Identity: idSvc, KYC: a.kyc, RG: rgSvc, Payments: a.payments, Game: a.game, Draws: a.draws, Payouts: a.payouts, Live: a.live, CallbackPath: cfg.Payments.CallbackPath,
+		Identity: idSvc, KYC: a.kyc, RG: rgSvc, Payments: a.payments, Tickets: a.tickets, Jackpots: a.jackpots, Draws: a.draws, Payouts: a.payouts, Live: a.live, CallbackPath: cfg.Payments.CallbackPath,
 		Idem:               idempotency.NewStore(pool),
 		Limiter:            ratelimit.New(vk),
 		TrustedProxyHeader: c.TrustedProxyHeader, TrustedProxyHops: c.TrustedProxyHops,
@@ -189,7 +191,8 @@ type services struct {
 	kyc      *kyc.Service
 	rg       *rg.Service
 	payments *payments.Service
-	game     *game.Service
+	tickets  *tickets.Service
+	jackpots *jackpots.Service
 	payouts  *payouts.Service
 	draws    *draws.Service
 	gate     *compliance.Gate
@@ -235,7 +238,9 @@ func buildServices(pool *pgxpool.Pool, sh shared) services {
 	if p := cfg.Payments; p.C2BEnabled() {
 		s.payments.WithC2B(sh.daraja, payments.C2BConfig{ShortCode: p.C2BShortCode})
 	}
-	s.game = game.NewService(pool, sh.clk, s.identity, s.rg, wallet.NewService(ls), sh.keyring, wallet.ErrInsufficientFunds).WithGate(s.gate)
+	s.tickets = tickets.NewService(pool, sh.clk, s.identity, s.rg, wallet.NewService(ls), ls, sh.aw, wallet.ErrInsufficientFunds).
+		WithGate(s.gate)
+	s.jackpots = jackpots.NewService(pool, sh.clk, ls, sh.aw)
 
 	// Payouts need B2C; without it withdrawals are refused (fail closed).
 	var pd payouts.Daraja
@@ -287,7 +292,7 @@ func (a *App) staff(ctx context.Context, sh shared, base services) (staff.Authen
 		}
 	}
 	return members, api.StaffServices{
-		Identity: svc.identity, KYC: svc.kyc, Payments: svc.payments, Draws: svc.draws, Payouts: svc.payouts, Game: svc.game,
+		Identity: svc.identity, KYC: svc.kyc, Payments: svc.payments, Draws: svc.draws, Payouts: svc.payouts, Tickets: svc.tickets, Jackpots: svc.jackpots, Audit: sh.aw,
 		Alerts: a.alertsOn(pool, svc.draws), Members: members, Finance: finance.NewService(pool, sh.clk, sh.aw), Metrics: metrics.NewService(pool, sh.clk),
 		Oversight: oversight.NewService(pool, sh.clk, oversightSettings(sh.cfg)), Jobs: oversight.NewJobControl(pool, sh.insertOnly, sh.aw), RG: svc.rg, Gate: svc.gate, AML: svc.aml,
 	}, nil
@@ -399,12 +404,12 @@ func (a *App) StartWorkers(ctx context.Context) error {
 	// the worker side needs the verification service without the enqueuer; it shares provider, keys and pool
 	kyc.AddWorkers(workers, a.kyc)
 	payments.AddWorkers(workers, a.payments)
-	game.AddWorkers(workers, a.game)
+	tickets.AddWorkers(workers, a.tickets)
 	draws.AddWorkers(workers, a.draws)
 	payouts.AddWorkers(workers, a.payouts)
 	alerts.AddWorkers(workers, a.alerts())
 	aml.AddWorkers(workers, a.aml)
-	periodic := slices.Concat(payments.PeriodicJobs(), game.PeriodicJobs(), draws.PeriodicJobs(), payouts.PeriodicJobs(), alerts.PeriodicJobs(), aml.PeriodicJobs())
+	periodic := slices.Concat(payments.PeriodicJobs(), tickets.PeriodicJobs(), draws.PeriodicJobs(), payouts.PeriodicJobs(), alerts.PeriodicJobs(), aml.PeriodicJobs())
 	if a.winNotice != nil {
 		winnotice.AddWorkers(workers, a.winNotice)
 		periodic = append(periodic, winnotice.PeriodicJobs()...)

@@ -67,7 +67,7 @@ const (
 	OpTopUp      Op = "top-up"
 	OpPush       Op = "top-up prompt"
 	OpPaybill    Op = "paybill payment"
-	OpPlay       Op = "play"
+	OpBuyTickets Op = "buy_tickets"
 	OpWithdrawal Op = "withdrawal"
 	OpPayout     Op = "payout"
 )

@@ -32,7 +32,7 @@ func TestStaffAPI_FinanceTabGroupsPeriodsAndCarriesTheAuditSections(t *testing.T
 	e := setup(t) // the clock says 21 Oct 2026
 	tok := e.member(staff.Staff)
 	seedJournal(t, e, "deposit", "MPESA_CLEARING", "WALLET_LIABILITY", 500, "2026-10-20 10:00:00+03")
-	seedJournal(t, e, "stake", "WALLET_LIABILITY", "STAKES_REVENUE", 1, "2026-10-02 09:00:00+03")
+	seedJournal(t, e, "ticket_purchase", "WALLET_LIABILITY", "TICKET_SALES_CLEARING", 50, "2026-10-02 09:00:00+03")
 
 	// 1 Oct is a Thursday: four Monday-start weeks, the first and last clipped to the range
 	r := e.do(t, http.MethodGet, "/v1/staff/finance?from=2026-10-01&to=2026-10-21&group=week", tok, nil)
@@ -42,7 +42,7 @@ func TestStaffAPI_FinanceTabGroupsPeriodsAndCarriesTheAuditSections(t *testing.T
 	periods := r.Body["periods"].([]any)
 	first, last := periods[0].(map[string]any), periods[len(periods)-1].(map[string]any)
 	if len(periods) != 4 || first["start"] != "2026-10-01" || first["end"] != "2026-10-04" || last["start"] != "2026-10-19" || last["end"] != "2026-10-21" ||
-		first["stakes_kes"] != float64(1) || last["deposits_kes"] != float64(500) || r.Body["totals"].(map[string]any)["deposits_kes"] != float64(500) {
+		first["ticket_sales_kes"] != float64(50) || last["deposits_kes"] != float64(500) || r.Body["totals"].(map[string]any)["deposits_kes"] != float64(500) {
 		t.Fatalf("weeks: %s", r.Raw)
 	}
 	kinds := map[string]map[string]any{}
@@ -50,11 +50,11 @@ func TestStaffAPI_FinanceTabGroupsPeriodsAndCarriesTheAuditSections(t *testing.T
 		k := k.(map[string]any)
 		kinds[k["kind"].(string)] = k
 	}
-	if kinds["deposit"]["journals"] != float64(1) || kinds["deposit"]["debit_kes"] != float64(500) || kinds["deposit"]["credit_kes"] != float64(500) || kinds["stake"] == nil {
+	if kinds["deposit"]["journals"] != float64(1) || kinds["deposit"]["debit_kes"] != float64(500) || kinds["deposit"]["credit_kes"] != float64(500) || kinds["ticket_purchase"] == nil {
 		t.Fatalf("by kind: %v", kinds)
 	}
 	tb := r.Body["trial_balance"].(map[string]any)
-	if tb["as_at"] != "2026-10-21" || tb["balanced"] != true || tb["debits_kes"] != float64(501) || len(tb["accounts"].([]any)) < 10 {
+	if tb["as_at"] != "2026-10-21" || tb["balanced"] != true || tb["debits_kes"] != float64(550) || len(tb["accounts"].([]any)) < 10 {
 		t.Fatalf("trial balance: %v", tb)
 	}
 	for _, key := range []string{"top_ups", "payouts", "prize_pools"} {
@@ -78,7 +78,7 @@ func TestStaffAPI_FinanceAndLedgerExportsAreHashedCappedAndAudited(t *testing.T)
 	tok := e.member(staff.Staff)
 	me := e.staff.members[tok].ID
 	dep := seedJournal(t, e, "deposit", "MPESA_CLEARING", "WALLET_LIABILITY", 500, "2026-10-20 10:00:00+03")
-	seedJournal(t, e, "stake", "WALLET_LIABILITY", "STAKES_REVENUE", 1, "2026-10-20 11:00:00+03")
+	seedJournal(t, e, "ticket_purchase", "WALLET_LIABILITY", "TICKET_SALES_CLEARING", 50, "2026-10-20 11:00:00+03")
 
 	r := e.do(t, http.MethodGet, "/v1/staff/finance/export?from=2026-10-19&to=2026-10-21&group=day", tok, nil)
 	sum := sha256.Sum256([]byte(r.Raw))
@@ -86,7 +86,7 @@ func TestStaffAPI_FinanceAndLedgerExportsAreHashedCappedAndAudited(t *testing.T)
 		r.Header.Get("X-File-SHA256") != hex.EncodeToString(sum[:]) || r.Header.Get("X-File-Rows") != "3" {
 		t.Fatalf("finance export: %d %v %s", r.Code, r.Header, r.Raw)
 	}
-	if !strings.HasPrefix(r.Raw, "period_start,period_end,deposits_kes,") || !strings.Contains(r.Raw, "\n2026-10-20,2026-10-20,500,1,") ||
+	if !strings.HasPrefix(r.Raw, "period_start,period_end,deposits_kes,") || !strings.Contains(r.Raw, "\n2026-10-20,2026-10-20,500,50,") ||
 		!strings.Contains(r.Raw, "\ntrial_balance_as_at,2026-10-21\n") || !strings.HasSuffix(strings.TrimSpace(r.Raw), ",true") {
 		t.Fatalf("finance csv:\n%s", r.Raw)
 	}
@@ -136,8 +136,8 @@ func TestStaffAPI_ReconciliationRunsAreListedNewestFirst(t *testing.T) {
 		t.Fatalf("reconcile: %d %s", r.Code, r.Raw)
 	}
 	e.clk.Advance(1)
-	if r := e.do(t, http.MethodPost, "/v1/staff/game/reconcile", tok, nil); r.Code != http.StatusOK {
-		t.Fatalf("reconcile game: %d %s", r.Code, r.Raw)
+	if r := e.do(t, http.MethodPost, "/v1/staff/tickets/reconcile", tok, nil); r.Code != http.StatusOK {
+		t.Fatalf("reconcile tickets: %d %s", r.Code, r.Raw)
 	}
 	r := e.do(t, http.MethodGet, "/v1/staff/reconciliations?area=payments", tok, nil)
 	runs := r.Body["runs"].([]any)
@@ -148,8 +148,8 @@ func TestStaffAPI_ReconciliationRunsAreListedNewestFirst(t *testing.T) {
 	if run["area"] != "payments" || run["ok"] != true || run["id"] == "" || run["ran_at"] == nil || run["mismatches"] == nil || run["attention"] == nil || run["totals"] == nil {
 		t.Fatalf("run: %v", run)
 	}
-	if r := e.do(t, http.MethodGet, "/v1/staff/reconciliations?area=game&limit=1", tok, nil); r.Code != http.StatusOK || len(r.Body["runs"].([]any)) != 1 {
-		t.Fatalf("game runs: %d %s", r.Code, r.Raw)
+	if r := e.do(t, http.MethodGet, "/v1/staff/reconciliations?area=tickets&limit=1", tok, nil); r.Code != http.StatusOK || len(r.Body["runs"].([]any)) != 1 {
+		t.Fatalf("ticket runs: %d %s", r.Code, r.Raw)
 	}
 	if r := e.do(t, http.MethodGet, "/v1/staff/reconciliations?area=wallets", tok, nil); r.Code != http.StatusBadRequest || !hasType(r, "invalid-area") {
 		t.Fatalf("bad area: %d %s", r.Code, r.Raw)

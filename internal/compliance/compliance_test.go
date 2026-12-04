@@ -41,7 +41,7 @@ func TestNewGate_AnUnknownConfiguredModeIsDisabled(t *testing.T) {
 
 func TestNilGate_AllowsEverything(t *testing.T) {
 	var g *Gate
-	if err := g.Assert(context.Background(), nil, OpPlay); err != nil {
+	if err := g.Assert(context.Background(), nil, OpBuyTickets); err != nil {
 		t.Fatalf("nil gate refused: %v", err)
 	}
 }

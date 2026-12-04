@@ -19,7 +19,7 @@ var ErrOutsideKenya = errors.New("compliance: this service is only available in 
 const (
 	GeoSignup     = "signup"
 	GeoTopUp      = "topup"
-	GeoPlay       = "play"
+	GeoTicket     = "ticket"
 	GeoWithdrawal = "withdrawal"
 )
 

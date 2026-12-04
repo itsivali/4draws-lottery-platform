@@ -15,8 +15,8 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/compliance"
 	"github.com/itsivali/4draws-lottery-platform/internal/dataexport"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
-	"github.com/itsivali/4draws-lottery-platform/internal/game"
 	"github.com/itsivali/4draws-lottery-platform/internal/identity"
+	"github.com/itsivali/4draws-lottery-platform/internal/jackpots"
 	"github.com/itsivali/4draws-lottery-platform/internal/kyc"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/payouts"
@@ -26,6 +26,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/ratelimit"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
+	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
 )
 
@@ -36,8 +37,10 @@ type Deps struct {
 	RG       *rg.Service
 	// Payments is nil when Daraja is not configured: the routes then answer 503.
 	Payments *payments.Service
-	// Game sells plays; nil answers 503.
-	Game *game.Service
+	// Tickets sells numbered raffle tickets (ADR 0043); nil answers 503.
+	Tickets *tickets.Service
+	// Jackpots reads the four jackpots for the public jackpot route; nil answers 503.
+	Jackpots *jackpots.Service
 	// Draws publishes draws and their results; nil answers 503.
 	Draws *draws.Service
 	// Payouts sends withdrawals through M-Pesa B2C; nil answers 503.
@@ -127,6 +130,8 @@ func Mount(d Deps) func(chi.Router) {
 			r.Post("/auth/sso/{provider}", h.ssoSignIn)
 			r.Post("/auth/sso/{provider}/signup", h.ssoSignup)
 			r.Get("/draws", h.listDraws)
+			r.Get("/draws/upcoming", h.upcomingDraws)
+			r.Get("/jackpots", h.publicJackpots)
 			r.Get("/draws/{id}", h.getDraw)
 			r.Get("/draws/{id}/certificate", h.drawCertificate)
 
@@ -151,11 +156,11 @@ func Mount(d Deps) func(chi.Router) {
 				r.Get("/payments/events", h.paymentEvents)
 				r.Get("/payments/{id}", h.getPayment)
 				r.Post("/payments/{id}/receipt", h.claimReceipt)
-				r.Post("/plays", h.play)
-				r.Get("/plays/today", h.playsToday)
-				r.Get("/fairness", h.fairness)
-				r.Post("/fairness/rotate", h.rotateSeed)
-				r.Get("/draws/periods", h.myDrawPeriods)
+				r.Post("/plays", h.playGone)
+				r.Get("/tickets/config", h.ticketConfig)
+				r.Post("/tickets", h.buyTickets)
+				r.Get("/tickets", h.myTickets)
+				r.Get("/tickets/{ticket}", h.myTicket)
 				r.Get("/draws/{id}/entries/mine", h.myDrawEntries)
 				r.Post("/payouts/withdrawals", h.withdraw)
 				r.Get("/payouts", h.listPayouts)

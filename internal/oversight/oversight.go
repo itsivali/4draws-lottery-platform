@@ -1,5 +1,4 @@
-// Package oversight reads what the back office shows about the system as a whole (owner, 2026-10-30): every play and
-// every top-up with who made it and when, the audit trail, and the system's state (its settings, the job queue and the
+// Package oversight reads what the back office shows about the system as a whole (owner, 2026-10-30): every top-up with who made it and when, the audit trail, and the system's state (its settings, the job queue and the
 // last reconciliation runs). It only reads, on the staff database pool, with fixed SQL; names are added by the API
 // from identity submissions, which audits their unmasking.
 package oversight
@@ -42,9 +41,8 @@ type Settings struct {
 	Workers           string `json:"workers"`            // in-process, or a separate worker
 	StartedAt         string `json:"started_at"`         // when this api process started (RFC 3339)
 	Version           string `json:"version,omitempty"`  // the deployed commit, when the host says
-	PlayPriceKES      *int64 `json:"play_price_kes"`     // today's price of a play
-	WheelSlots        *int   `json:"wheel_slots"`        // today's wheel
-	WheelLuckySlots   *int   `json:"wheel_lucky_slots"`  // today's lucky slots
+	TicketPriceKES    *int64 `json:"ticket_price_kes"`   // the ticket price in force (ADR 0043)
+	TicketConfig      *int   `json:"ticket_config_version"`
 }
 
 // Service reads.
@@ -88,71 +86,6 @@ func like(q string) *string {
 	q = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q)
 	q = "%" + q + "%"
 	return &q
-}
-
-// Play is one paid play: who, when, what it cost and where the wheel stopped.
-type Play struct {
-	TicketID  string    `json:"ticket_id"`
-	UserID    string    `json:"user_id"`
-	MSISDN    string    `json:"msisdn"`
-	FullName  *string   `json:"full_name"` // from the identity submission, added by the API
-	PlayDate  string    `json:"play_date"`
-	Seq       int       `json:"seq"`
-	PriceKES  int64     `json:"price_kes"`
-	Status    string    `json:"status"` // paid or refunded
-	Slot      *int      `json:"slot"`
-	Lucky     *bool     `json:"lucky"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-// PlayFilter narrows the plays: Query matches the player's number or id, Day a Nairobi play date (YYYY-MM-DD).
-type PlayFilter struct {
-	Query string
-	Day   string
-}
-
-const playsSQL = `
-SELECT t.id::text, t.user_id::text, u.msisdn, t.play_date::text, t.seq, t.price_kes, t.status, s.slot, s.lucky, t.created_at
-FROM tickets.tickets t
-JOIN identity.users u ON u.id = t.user_id
-LEFT JOIN game.spins s ON s.ticket_id = t.id
-WHERE ($1::timestamptz IS NULL OR (t.created_at, t.id::text) < ($1, $2::text))
-  AND ($3::text IS NULL OR u.msisdn LIKE $3 OR t.user_id::text LIKE $3)
-  AND ($4::date IS NULL OR t.play_date = $4)
-ORDER BY t.created_at DESC, t.id DESC
-LIMIT $5`
-
-// Plays lists plays, newest first.
-func (s *Service) Plays(ctx context.Context, f PlayFilter, limit int, before string) (Page[Play], error) {
-	at, id, err := parseCursor(before)
-	if err != nil {
-		return Page[Play]{}, err
-	}
-	var day *string
-	if f.Day != "" {
-		if _, err := time.Parse(time.DateOnly, f.Day); err != nil {
-			return Page[Play]{}, ErrCursor
-		}
-		day = &f.Day
-	}
-	rows, err := s.pool.Query(ctx, playsSQL, at, id, like(f.Query), day, limit+1)
-	if err != nil {
-		return Page[Play]{}, err
-	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Play, error) {
-		var p Play
-		var slot *int16
-		err := r.Scan(&p.TicketID, &p.UserID, &p.MSISDN, &p.PlayDate, &p.Seq, &p.PriceKES, &p.Status, &slot, &p.Lucky, &p.CreatedAt)
-		if slot != nil {
-			n := int(*slot)
-			p.Slot = &n
-		}
-		return p, err
-	})
-	if err != nil {
-		return Page[Play]{}, err
-	}
-	return page(out, limit, func(p Play) string { return cursor(p.CreatedAt, p.TicketID) }), nil
 }
 
 func page[T any](rows []T, limit int, key func(T) string) Page[T] {
@@ -285,7 +218,7 @@ type System struct {
 	Reconciliations []Reconciliation `json:"reconciliations"`
 	OpenAlerts      int64            `json:"open_alerts"`
 	Players         int64            `json:"players"`
-	PlaysToday      int64            `json:"plays_today"`
+	TicketsToday    int64            `json:"tickets_today"`
 	TopUpsPending   int64            `json:"top_ups_pending"`
 	// TopUpsUnconfirmed need an operator (settled without M-Pesa's confirmation); ReceiptClaims are receipts players
 	// gave that await M-Pesa or an operator.
@@ -305,18 +238,17 @@ FROM river.river_job GROUP BY kind ORDER BY kind`
 FROM river.river_job WHERE state IN ('discarded', 'retryable') ORDER BY id DESC LIMIT 20`
 	reconSQL = `SELECT area, ran_at, ok FROM (
   (SELECT 'payments' AS area, ran_at, ok FROM payments.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
-  UNION ALL (SELECT 'game', ran_at, ok FROM game.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
+  UNION ALL (SELECT 'tickets', ran_at, ok FROM tickets.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
   UNION ALL (SELECT 'draws', ran_at, ok FROM draws.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)
   UNION ALL (SELECT 'payouts', ran_at, ok FROM payouts.reconciliation_runs ORDER BY ran_at DESC LIMIT 1)) r`
 	countsSQL = `SELECT
   (SELECT count(*) FROM audit.alerts WHERE resolved_at IS NULL),
   (SELECT count(*) FROM identity.users WHERE status <> 'closed'),
-  (SELECT count(*) FROM tickets.tickets WHERE play_date = (now() AT TIME ZONE 'Africa/Nairobi')::date),
+  (SELECT count(*) FROM tickets.tickets WHERE purchase_date = (now() AT TIME ZONE 'Africa/Nairobi')::date AND status = 'paid'),
   (SELECT count(*) FROM payments.payments WHERE status IN ('initiated','stk_sent','callback_received')),
   (SELECT count(*) FROM payments.payments WHERE status = 'unconfirmed'),
   (SELECT count(*) FROM payments.payments WHERE claim_status IN ('claimed','checking','unverified'))`
-	oddsSQL = `SELECT price_kes, slot_count, lucky_slots FROM game.odds_config
-WHERE effective_from <= (now() AT TIME ZONE 'Africa/Nairobi')::date ORDER BY effective_from DESC LIMIT 1`
+	ticketConfigSQL = `SELECT price_kes, version FROM tickets.ticket_configs WHERE effective_from <= now() ORDER BY effective_from DESC LIMIT 1`
 )
 
 // System reads the system's state. A part that cannot be read (River's tables missing in a bare database) is left
@@ -354,21 +286,21 @@ func (s *Service) System(ctx context.Context) (System, error) {
 	for _, r := range recon {
 		seen[r.Area] = r
 	}
-	for _, a := range []string{"payments", "game", "draws", "payouts"} {
+	for _, a := range []string{"payments", "tickets", "draws", "payouts"} {
 		r, ok := seen[a]
 		if !ok {
 			r = Reconciliation{Area: a}
 		}
 		out.Reconciliations = append(out.Reconciliations, r)
 	}
-	if err := s.pool.QueryRow(ctx, countsSQL).Scan(&out.OpenAlerts, &out.Players, &out.PlaysToday, &out.TopUpsPending, &out.TopUpsUnconfirmed, &out.ReceiptClaims); err != nil {
+	if err := s.pool.QueryRow(ctx, countsSQL).Scan(&out.OpenAlerts, &out.Players, &out.TicketsToday, &out.TopUpsPending, &out.TopUpsUnconfirmed, &out.ReceiptClaims); err != nil {
 		return System{}, err
 	}
 	var price int64
-	var slots, lucky int16
-	if err := s.pool.QueryRow(ctx, oddsSQL).Scan(&price, &slots, &lucky); err == nil {
-		sl, lu := int(slots), int(lucky)
-		out.Settings.PlayPriceKES, out.Settings.WheelSlots, out.Settings.WheelLuckySlots = &price, &sl, &lu
+	var version int32
+	if err := s.pool.QueryRow(ctx, ticketConfigSQL).Scan(&price, &version); err == nil {
+		v := int(version)
+		out.Settings.TicketPriceKES, out.Settings.TicketConfig = &price, &v
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return System{}, err
 	}
@@ -382,7 +314,7 @@ func nilIfEmpty(v string) *string {
 	return &v
 }
 
-// ErrArea is a reconciliation area that is not payments, game, draws or payouts.
+// ErrArea is a reconciliation area that is not payments, tickets, draws or payouts.
 var ErrArea = errors.New("oversight: unknown reconciliation area")
 
 // Run is one stored reconciliation run: when it ran, whether the books matched, and how many findings of each kind it
@@ -400,7 +332,7 @@ type Run struct {
 // runsSQL lists one area's runs, newest first; the table is fixed per area (no SQL is built from the area).
 var runsSQL = map[string]string{
 	"payments": runsFrom("payments.reconciliation_runs"),
-	"game":     runsFrom("game.reconciliation_runs"),
+	"tickets":  runsFrom("tickets.reconciliation_runs"),
 	"draws":    runsFrom("draws.reconciliation_runs"),
 	"payouts":  runsFrom("payouts.reconciliation_runs"),
 }

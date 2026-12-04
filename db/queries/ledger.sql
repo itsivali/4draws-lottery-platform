@@ -2,8 +2,8 @@
 SELECT code, id FROM ledger.ledger_accounts;
 
 -- name: InsertJournal :one
-INSERT INTO ledger.ledger_journals (kind, reference_type, reference_id)
-VALUES ($1, $2, $3)
+INSERT INTO ledger.ledger_journals (kind, reference_type, reference_id, description)
+VALUES ($1, $2, $3, $4)
 RETURNING id;
 
 -- name: InsertEntry :exec

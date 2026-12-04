@@ -10,6 +10,20 @@ import (
 	"time"
 )
 
+const accountBalance = `-- name: AccountBalance :one
+SELECT coalesce(sum(CASE e.direction WHEN 'C' THEN e.amount_kes ELSE -e.amount_kes END), 0)::bigint
+FROM ledger.ledger_entries e JOIN ledger.ledger_accounts a ON a.id = e.account_id
+WHERE a.code = $1
+`
+
+// credit-normal balance of an account
+func (q *Queries) AccountBalance(ctx context.Context, code string) (int64, error) {
+	row := q.db.QueryRow(ctx, accountBalance, code)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const approvedDrawsFullyPaid = `-- name: ApprovedDrawsFullyPaid :many
 SELECT d.id FROM draws.draws d
 WHERE d.status = 'approved'
@@ -31,6 +45,38 @@ func (q *Queries) ApprovedDrawsFullyPaid(ctx context.Context) ([]string, error) 
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const awardedByType = `-- name: AwardedByType :many
+SELECT d.draw_type, coalesce(sum(r.amount_kes), 0)::bigint AS awarded_kes
+FROM draws.draw_results r JOIN draws.draws d ON d.id = r.draw_id
+WHERE d.status IN ('approved','paid') GROUP BY d.draw_type
+`
+
+type AwardedByTypeRow struct {
+	DrawType   string
+	AwardedKes int64
+}
+
+// prizes awarded by approved draws, per type
+func (q *Queries) AwardedByType(ctx context.Context) ([]AwardedByTypeRow, error) {
+	rows, err := q.db.Query(ctx, awardedByType)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AwardedByTypeRow
+	for rows.Next() {
+		var i AwardedByTypeRow
+		if err := rows.Scan(&i.DrawType, &i.AwardedKes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -66,8 +112,81 @@ func (q *Queries) Conduct(ctx context.Context, arg ConductParams) error {
 	return err
 }
 
+const creditsSince = `-- name: CreditsSince :one
+SELECT (coalesce((SELECT sum(CASE $1::text WHEN 'daily' THEN c.daily_kes WHEN 'weekly' THEN c.weekly_kes
+                                    WHEN 'monthly' THEN c.monthly_kes ELSE c.quarterly_kes END)
+                  FROM tickets.tickets t JOIN tickets.ticket_configs c ON c.id = t.config_id
+                  WHERE t.status = 'paid' AND t.created_at >= $2::timestamptz), 0)
+      + coalesce((SELECT sum(f.amount_kes) FROM ledger.jackpot_fundings f
+                  WHERE f.pool = $1::text AND f.created_at >= $2::timestamptz
+                    AND NOT EXISTS (SELECT 1 FROM ledger.jackpot_funding_reversals r WHERE r.funding_id = f.id)), 0))::bigint
+`
+
+type CreditsSinceParams struct {
+	DrawType string
+	Since    time.Time
+}
+
+// what tickets still paid and funding not reversed added to a jackpot from an instant on (after a period's cut-off):
+// a draw's base leaves it out, so it stays for the next period
+func (q *Queries) CreditsSince(ctx context.Context, arg CreditsSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, creditsSince, arg.DrawType, arg.Since)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const drawJournals = `-- name: DrawJournals :many
+SELECT j.reference_id::text AS draw_id, j.kind, count(DISTINCT j.id)::int AS journals,
+       coalesce(sum(e.amount_kes) FILTER (WHERE e.direction = 'D'), 0)::bigint AS amount_kes,
+       coalesce(sum(e.amount_kes) FILTER (WHERE e.direction = 'C' AND a.code LIKE 'PRIZES\_PAYABLE\_%'), 0)::bigint AS payable_kes,
+       coalesce(sum(e.amount_kes) FILTER (WHERE e.direction = 'C' AND a.code = 'JACKPOT_COMPANY_SHARE'), 0)::bigint AS company_kes
+FROM ledger.ledger_journals j
+JOIN ledger.ledger_entries e ON e.journal_id = j.id
+JOIN ledger.ledger_accounts a ON a.id = e.account_id
+WHERE j.reference_type = 'draw'
+GROUP BY j.reference_id, j.kind
+`
+
+type DrawJournalsRow struct {
+	DrawID     string
+	Kind       string
+	Journals   int32
+	AmountKes  int64
+	PayableKes int64
+	CompanyKes int64
+}
+
+// the jackpot journals of each draw, by kind: how many, what they debited, what became payable or the company's
+func (q *Queries) DrawJournals(ctx context.Context) ([]DrawJournalsRow, error) {
+	rows, err := q.db.Query(ctx, drawJournals)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DrawJournalsRow
+	for rows.Next() {
+		var i DrawJournalsRow
+		if err := rows.Scan(
+			&i.DrawID,
+			&i.Kind,
+			&i.Journals,
+			&i.AmountKes,
+			&i.PayableKes,
+			&i.CompanyKes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const drawsInStatus = `-- name: DrawsInStatus :many
-SELECT id FROM draws.draws WHERE status = $1 ORDER BY period_end, draw_type
+SELECT id FROM draws.draws WHERE status = $1 ORDER BY period_end, array_position(ARRAY['daily','weekly','monthly','quarterly'], draw_type)
 `
 
 func (q *Queries) DrawsInStatus(ctx context.Context, status string) ([]string, error) {
@@ -91,10 +210,10 @@ func (q *Queries) DrawsInStatus(ctx context.Context, status string) ([]string, e
 }
 
 const drawsToReconcile = `-- name: DrawsToReconcile :many
-SELECT id FROM draws.draws WHERE status IN ('frozen','signed','conducted','approved','paid') ORDER BY period_end, draw_type
+SELECT id FROM draws.draws WHERE frozen_at IS NOT NULL ORDER BY period_end, draw_type, id
 `
 
-// every draw whose entries are fixed and that is not voided
+// every draw whose entries were fixed, voided ones included (a voided draw must have released what it reserved)
 func (q *Queries) DrawsToReconcile(ctx context.Context) ([]string, error) {
 	rows, err := q.db.Query(ctx, drawsToReconcile)
 	if err != nil {
@@ -116,14 +235,13 @@ func (q *Queries) DrawsToReconcile(ctx context.Context) ([]string, error) {
 }
 
 const ensureOpenDraw = `-- name: EnsureOpenDraw :exec
-INSERT INTO draws.draws (draw_type, basis, period_start, period_end, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $5)
-ON CONFLICT (draw_type, basis, period_start) WHERE status <> 'voided' DO NOTHING
+INSERT INTO draws.draws (draw_type, period_start, period_end, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $4)
+ON CONFLICT (draw_type, period_start) WHERE status <> 'voided' DO NOTHING
 `
 
 type EnsureOpenDrawParams struct {
 	DrawType    string
-	Basis       string
 	PeriodStart time.Time
 	PeriodEnd   time.Time
 	At          time.Time
@@ -133,7 +251,6 @@ type EnsureOpenDrawParams struct {
 func (q *Queries) EnsureOpenDraw(ctx context.Context, arg EnsureOpenDrawParams) error {
 	_, err := q.db.Exec(ctx, ensureOpenDraw,
 		arg.DrawType,
-		arg.Basis,
 		arg.PeriodStart,
 		arg.PeriodEnd,
 		arg.At,
@@ -142,15 +259,17 @@ func (q *Queries) EnsureOpenDraw(ctx context.Context, arg EnsureOpenDrawParams) 
 }
 
 const entries = `-- name: Entries :many
-SELECT id, entry_no, user_id, play_date, ticket_id FROM draws.draw_entries WHERE draw_id = $1 ORDER BY entry_no
+SELECT e.id, e.entry_no, e.user_id, e.ticket_id, t.ticket_number
+FROM draws.draw_entries e JOIN tickets.tickets t ON t.id = e.ticket_id
+WHERE e.draw_id = $1 ORDER BY e.entry_no
 `
 
 type EntriesRow struct {
-	ID       string
-	EntryNo  int32
-	UserID   string
-	PlayDate time.Time
-	TicketID string
+	ID           string
+	EntryNo      int32
+	UserID       string
+	TicketID     string
+	TicketNumber string
 }
 
 func (q *Queries) Entries(ctx context.Context, drawID string) ([]EntriesRow, error) {
@@ -166,8 +285,8 @@ func (q *Queries) Entries(ctx context.Context, drawID string) ([]EntriesRow, err
 			&i.ID,
 			&i.EntryNo,
 			&i.UserID,
-			&i.PlayDate,
 			&i.TicketID,
+			&i.TicketNumber,
 		); err != nil {
 			return nil, err
 		}
@@ -180,7 +299,9 @@ func (q *Queries) Entries(ctx context.Context, drawID string) ([]EntriesRow, err
 }
 
 const entriesOf = `-- name: EntriesOf :many
-SELECT id, entry_no, play_date, ticket_id FROM draws.draw_entries WHERE draw_id = $1 AND user_id = $2 ORDER BY entry_no
+SELECT e.id, e.entry_no, e.ticket_id, t.ticket_number
+FROM draws.draw_entries e JOIN tickets.tickets t ON t.id = e.ticket_id
+WHERE e.draw_id = $1 AND e.user_id = $2 ORDER BY e.entry_no
 `
 
 type EntriesOfParams struct {
@@ -189,10 +310,10 @@ type EntriesOfParams struct {
 }
 
 type EntriesOfRow struct {
-	ID       string
-	EntryNo  int32
-	PlayDate time.Time
-	TicketID string
+	ID           string
+	EntryNo      int32
+	TicketID     string
+	TicketNumber string
 }
 
 // one player's entries in a draw
@@ -208,8 +329,8 @@ func (q *Queries) EntriesOf(ctx context.Context, arg EntriesOfParams) ([]Entries
 		if err := rows.Scan(
 			&i.ID,
 			&i.EntryNo,
-			&i.PlayDate,
 			&i.TicketID,
+			&i.TicketNumber,
 		); err != nil {
 			return nil, err
 		}
@@ -232,31 +353,26 @@ func (q *Queries) EntryCount(ctx context.Context, drawID string) (int32, error) 
 	return column_1, err
 }
 
-const firstPlay = `-- name: FirstPlay :one
-SELECT first_play_date FROM tickets.player_starts WHERE user_id = $1
-`
-
-func (q *Queries) FirstPlay(ctx context.Context, userID string) (time.Time, error) {
-	row := q.db.QueryRow(ctx, firstPlay, userID)
-	var first_play_date time.Time
-	err := row.Scan(&first_play_date)
-	return first_play_date, err
-}
-
 const freeze = `-- name: Freeze :exec
 UPDATE draws.draws
    SET status = 'frozen', entry_list_hash = $1, seed_commit = $2,
-       seed_enc = $3, beacon_round = $4, frozen_at = $5, updated_at = $5
- WHERE id = $6 AND status = 'open'
+       seed_enc = $3, beacon_round = $4, frozen_at = $5, updated_at = $5,
+       pool_rule_id = $6, pool_base_kes = $7, prize_fund_kes = $8,
+       company_share_kes = $9
+ WHERE id = $10 AND status = 'open'
 `
 
 type FreezeParams struct {
-	EntryListHash *string
-	SeedCommit    *string
-	SeedEnc       []byte
-	BeaconRound   *int64
-	At            *time.Time
-	ID            string
+	EntryListHash   *string
+	SeedCommit      *string
+	SeedEnc         []byte
+	BeaconRound     *int64
+	At              *time.Time
+	PoolRuleID      *string
+	PoolBaseKes     *int64
+	PrizeFundKes    *int64
+	CompanyShareKes *int64
+	ID              string
 }
 
 func (q *Queries) Freeze(ctx context.Context, arg FreezeParams) error {
@@ -266,51 +382,17 @@ func (q *Queries) Freeze(ctx context.Context, arg FreezeParams) error {
 		arg.SeedEnc,
 		arg.BeaconRound,
 		arg.At,
+		arg.PoolRuleID,
+		arg.PoolBaseKes,
+		arg.PrizeFundKes,
+		arg.CompanyShareKes,
 		arg.ID,
 	)
 	return err
 }
 
-const fundingByDraw = `-- name: FundingByDraw :many
-SELECT j.reference_id::text AS draw_id, count(DISTINCT j.id)::int AS journals, coalesce(sum(e.amount_kes), 0)::bigint AS amount_kes
-FROM ledger.ledger_journals j
-JOIN ledger.ledger_entries e ON e.journal_id = j.id
-JOIN ledger.ledger_accounts a ON a.id = e.account_id
-WHERE j.kind = 'prize_pool_funding' AND a.code = 'STAKES_REVENUE' AND e.direction = 'D'
-GROUP BY j.reference_id
-`
-
-type FundingByDrawRow struct {
-	DrawID    string
-	Journals  int32
-	AmountKes int64
-}
-
-// prize pool funding journals per draw: how many and how much left STAKES_REVENUE
-func (q *Queries) FundingByDraw(ctx context.Context) ([]FundingByDrawRow, error) {
-	rows, err := q.db.Query(ctx, fundingByDraw)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []FundingByDrawRow
-	for rows.Next() {
-		var i FundingByDrawRow
-		if err := rows.Scan(&i.DrawID, &i.Journals, &i.AmountKes); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const getDraw = `-- name: GetDraw :one
-SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value,
-       entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, basis
-FROM draws.draws WHERE id = $1
+SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes FROM draws.draws WHERE id = $1
 `
 
 func (q *Queries) GetDraw(ctx context.Context, id string) (DrawsDraw, error) {
@@ -335,7 +417,10 @@ func (q *Queries) GetDraw(ctx context.Context, id string) (DrawsDraw, error) {
 		&i.RerunOf,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.Basis,
+		&i.PoolRuleID,
+		&i.PoolBaseKes,
+		&i.PrizeFundKes,
+		&i.CompanyShareKes,
 	)
 	return i, err
 }
@@ -344,8 +429,54 @@ type InsertEntriesParams struct {
 	DrawID   string
 	EntryNo  int32
 	UserID   string
-	PlayDate time.Time
 	TicketID string
+}
+
+const insertPoolRule = `-- name: InsertPoolRule :one
+INSERT INTO draws.pool_rules (draw_type, version, payout_bps, company_bps, weights, effective_from, reason, created_by, created_at)
+SELECT $1::text, coalesce(max(version), 0) + 1, $2::int, $3::int,
+       $4::int[], $5::timestamptz, $6::text, $7::text,
+       $8::timestamptz
+FROM draws.pool_rules WHERE draw_type = $1::text
+RETURNING id, draw_type, version, payout_bps, company_bps, weights, effective_from, reason, created_by, created_at
+`
+
+type InsertPoolRuleParams struct {
+	DrawType      string
+	PayoutBps     int32
+	CompanyBps    int32
+	Weights       []int32
+	EffectiveFrom time.Time
+	Reason        string
+	CreatedBy     string
+	CreatedAt     time.Time
+}
+
+func (q *Queries) InsertPoolRule(ctx context.Context, arg InsertPoolRuleParams) (DrawsPoolRule, error) {
+	row := q.db.QueryRow(ctx, insertPoolRule,
+		arg.DrawType,
+		arg.PayoutBps,
+		arg.CompanyBps,
+		arg.Weights,
+		arg.EffectiveFrom,
+		arg.Reason,
+		arg.CreatedBy,
+		arg.CreatedAt,
+	)
+	var i DrawsPoolRule
+	err := row.Scan(
+		&i.ID,
+		&i.DrawType,
+		&i.Version,
+		&i.PayoutBps,
+		&i.CompanyBps,
+		&i.Weights,
+		&i.EffectiveFrom,
+		&i.Reason,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const insertReconciliationRun = `-- name: InsertReconciliationRun :exec
@@ -364,14 +495,13 @@ func (q *Queries) InsertReconciliationRun(ctx context.Context, arg InsertReconci
 }
 
 const insertRerun = `-- name: InsertRerun :one
-INSERT INTO draws.draws (draw_type, basis, period_start, period_end, rerun_of, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6)
+INSERT INTO draws.draws (draw_type, period_start, period_end, rerun_of, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $5)
 RETURNING id
 `
 
 type InsertRerunParams struct {
 	DrawType    string
-	Basis       string
 	PeriodStart time.Time
 	PeriodEnd   time.Time
 	RerunOf     *string
@@ -381,7 +511,6 @@ type InsertRerunParams struct {
 func (q *Queries) InsertRerun(ctx context.Context, arg InsertRerunParams) (string, error) {
 	row := q.db.QueryRow(ctx, insertRerun,
 		arg.DrawType,
-		arg.Basis,
 		arg.PeriodStart,
 		arg.PeriodEnd,
 		arg.RerunOf,
@@ -441,21 +570,23 @@ func (q *Queries) InsertSignoff(ctx context.Context, arg InsertSignoffParams) er
 
 const listDraws = `-- name: ListDraws :many
 SELECT id FROM draws.draws
-WHERE $1::uuid IS NULL
-   OR (period_end, id) < (SELECT b.period_end, b.id FROM draws.draws b WHERE b.id = $1::uuid)
+WHERE ($1::text IS NULL OR draw_type = $1::text)
+  AND ($2::uuid IS NULL
+       OR (period_end, id) < (SELECT b.period_end, b.id FROM draws.draws b WHERE b.id = $2::uuid))
 ORDER BY period_end DESC, id DESC
-LIMIT $2
+LIMIT $3
 `
 
 type ListDrawsParams struct {
-	Before  *string
-	MaxRows int32
+	DrawType *string
+	Before   *string
+	MaxRows  int32
 }
 
 // Newest period first, the latest draw first within it (ids are uuid v7, so ordered by creation); before (a draw id)
 // continues a page from the draw after it.
 func (q *Queries) ListDraws(ctx context.Context, arg ListDrawsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listDraws, arg.Before, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listDraws, arg.DrawType, arg.Before, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -474,10 +605,83 @@ func (q *Queries) ListDraws(ctx context.Context, arg ListDrawsParams) ([]string,
 	return items, nil
 }
 
+const listPoolRules = `-- name: ListPoolRules :many
+SELECT id, draw_type, version, payout_bps, company_bps, weights, effective_from, reason, created_by, created_at FROM draws.pool_rules ORDER BY array_position(ARRAY['daily','weekly','monthly','quarterly'], draw_type), version DESC
+`
+
+func (q *Queries) ListPoolRules(ctx context.Context) ([]DrawsPoolRule, error) {
+	rows, err := q.db.Query(ctx, listPoolRules)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DrawsPoolRule
+	for rows.Next() {
+		var i DrawsPoolRule
+		if err := rows.Scan(
+			&i.ID,
+			&i.DrawType,
+			&i.Version,
+			&i.PayoutBps,
+			&i.CompanyBps,
+			&i.Weights,
+			&i.EffectiveFrom,
+			&i.Reason,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const liveDraw = `-- name: LiveDraw :one
+SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided'
+`
+
+type LiveDrawParams struct {
+	DrawType    string
+	PeriodStart time.Time
+}
+
+// the live (not voided) draw of a period
+func (q *Queries) LiveDraw(ctx context.Context, arg LiveDrawParams) (DrawsDraw, error) {
+	row := q.db.QueryRow(ctx, liveDraw, arg.DrawType, arg.PeriodStart)
+	var i DrawsDraw
+	err := row.Scan(
+		&i.ID,
+		&i.DrawType,
+		&i.PeriodStart,
+		&i.PeriodEnd,
+		&i.Status,
+		&i.SeedCommit,
+		&i.SeedEnc,
+		&i.RevealedSeed,
+		&i.BeaconRound,
+		&i.BeaconValue,
+		&i.EntryListHash,
+		&i.CertificateJson,
+		&i.CertificateHash,
+		&i.FrozenAt,
+		&i.VoidedReason,
+		&i.RerunOf,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PoolRuleID,
+		&i.PoolBaseKes,
+		&i.PrizeFundKes,
+		&i.CompanyShareKes,
+	)
+	return i, err
+}
+
 const lockDraw = `-- name: LockDraw :one
-SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value,
-       entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, basis
-FROM draws.draws WHERE id = $1 FOR UPDATE
+SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes FROM draws.draws WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockDraw(ctx context.Context, id string) (DrawsDraw, error) {
@@ -502,164 +706,60 @@ func (q *Queries) LockDraw(ctx context.Context, id string) (DrawsDraw, error) {
 		&i.RerunOf,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.Basis,
+		&i.PoolRuleID,
+		&i.PoolBaseKes,
+		&i.PrizeFundKes,
+		&i.CompanyShareKes,
 	)
 	return i, err
 }
 
-const periodEndsOn = `-- name: PeriodEndsOn :one
-SELECT EXISTS (SELECT 1 FROM tickets.player_starts s
-               WHERE s.first_play_date <= $1::date
-                 AND ($2::date - s.first_play_date + 1) % $3::int = 0)
+const periodTicketCount = `-- name: PeriodTicketCount :one
+SELECT count(*)::int FROM tickets.ticket_draws p JOIN tickets.tickets t ON t.id = p.ticket_id
+WHERE p.draw_type = $1 AND p.period_start = $2 AND t.status = 'paid'
 `
 
-type PeriodEndsOnParams struct {
-	PeriodStart time.Time
-	PeriodEnd   time.Time
-	Days        int32
-}
-
-// whether any player's own period of sqlc.arg(days) days is exactly period_start..period_end (ADR 0017)
-func (q *Queries) PeriodEndsOn(ctx context.Context, arg PeriodEndsOnParams) (bool, error) {
-	row := q.db.QueryRow(ctx, periodEndsOn, arg.PeriodStart, arg.PeriodEnd, arg.Days)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const personalPlayerDaysIn = `-- name: PersonalPlayerDaysIn :many
-SELECT d.user_id, d.play_date, d.paid_plays, d.lucky,
-       (SELECT t.id FROM tickets.tickets t WHERE t.user_id = d.user_id AND t.play_date = d.play_date ORDER BY t.seq DESC LIMIT 1)::uuid AS ticket_id
-FROM tickets.player_days d
-JOIN tickets.player_starts s ON s.user_id = d.user_id
-WHERE d.play_date BETWEEN $1 AND $2 AND d.paid_plays > 0
-  AND s.first_play_date <= $1::date
-  AND ($2::date - s.first_play_date + 1) % $3::int = 0
-  AND NOT EXISTS (SELECT 1 FROM draws.draw_entries e JOIN draws.draws o ON o.id = e.draw_id
-                  WHERE e.user_id = d.user_id AND e.play_date = d.play_date
-                    AND o.draw_type = $4 AND o.status <> 'voided')
-ORDER BY d.play_date, d.user_id
-`
-
-type PersonalPlayerDaysInParams struct {
-	PeriodStart time.Time
-	PeriodEnd   time.Time
-	Days        int32
+type PeriodTicketCountParams struct {
 	DrawType    string
-}
-
-type PersonalPlayerDaysInRow struct {
-	UserID    string
-	PlayDate  time.Time
-	PaidPlays int16
-	Lucky     bool
-	TicketID  string
-}
-
-// the play days, in the window, of the players whose own period of sqlc.arg(days) days is the window, leaving out days
-// already in a live draw of the same type (one draw of each type per play day), in entry order
-func (q *Queries) PersonalPlayerDaysIn(ctx context.Context, arg PersonalPlayerDaysInParams) ([]PersonalPlayerDaysInRow, error) {
-	rows, err := q.db.Query(ctx, personalPlayerDaysIn,
-		arg.PeriodStart,
-		arg.PeriodEnd,
-		arg.Days,
-		arg.DrawType,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []PersonalPlayerDaysInRow
-	for rows.Next() {
-		var i PersonalPlayerDaysInRow
-		if err := rows.Scan(
-			&i.UserID,
-			&i.PlayDate,
-			&i.PaidPlays,
-			&i.Lucky,
-			&i.TicketID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const playerDaysIn = `-- name: PlayerDaysIn :many
-SELECT d.user_id, d.play_date, d.paid_plays, d.lucky,
-       (SELECT t.id FROM tickets.tickets t WHERE t.user_id = d.user_id AND t.play_date = d.play_date ORDER BY t.seq DESC LIMIT 1)::uuid AS ticket_id
-FROM tickets.player_days d
-WHERE d.play_date BETWEEN $1 AND $2 AND d.paid_plays > 0
-ORDER BY d.play_date, d.user_id
-`
-
-type PlayerDaysInParams struct {
 	PeriodStart time.Time
-	PeriodEnd   time.Time
 }
 
-type PlayerDaysInRow struct {
-	UserID    string
-	PlayDate  time.Time
-	PaidPlays int16
-	Lucky     bool
-	TicketID  string
+func (q *Queries) PeriodTicketCount(ctx context.Context, arg PeriodTicketCountParams) (int32, error) {
+	row := q.db.QueryRow(ctx, periodTicketCount, arg.DrawType, arg.PeriodStart)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
-// every player day with plays in the period, with the ticket of its last play, in entry order
-func (q *Queries) PlayerDaysIn(ctx context.Context, arg PlayerDaysInParams) ([]PlayerDaysInRow, error) {
-	rows, err := q.db.Query(ctx, playerDaysIn, arg.PeriodStart, arg.PeriodEnd)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []PlayerDaysInRow
-	for rows.Next() {
-		var i PlayerDaysInRow
-		if err := rows.Scan(
-			&i.UserID,
-			&i.PlayDate,
-			&i.PaidPlays,
-			&i.Lucky,
-			&i.TicketID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const poolBalances = `-- name: PoolBalances :many
-SELECT a.code, coalesce(sum(CASE e.direction WHEN 'C' THEN e.amount_kes ELSE -e.amount_kes END), 0)::bigint AS balance_kes
-FROM ledger.ledger_accounts a LEFT JOIN ledger.ledger_entries e ON e.account_id = a.id
-WHERE a.code LIKE 'PRIZE\_POOL\_%'
-GROUP BY a.code ORDER BY a.code
+const periodTickets = `-- name: PeriodTickets :many
+SELECT t.id AS ticket_id, t.ticket_number, t.user_id
+FROM tickets.ticket_draws p JOIN tickets.tickets t ON t.id = p.ticket_id
+WHERE p.draw_type = $1 AND p.period_start = $2 AND t.status = 'paid'
+ORDER BY t.created_at, t.id
 `
 
-type PoolBalancesRow struct {
-	Code       string
-	BalanceKes int64
+type PeriodTicketsParams struct {
+	DrawType    string
+	PeriodStart time.Time
 }
 
-// credit-normal balance of each prize pool account
-func (q *Queries) PoolBalances(ctx context.Context) ([]PoolBalancesRow, error) {
-	rows, err := q.db.Query(ctx, poolBalances)
+type PeriodTicketsRow struct {
+	TicketID     string
+	TicketNumber string
+	UserID       string
+}
+
+// the tickets entered in a period, still paid, in entry order (purchase time, then ticket id)
+func (q *Queries) PeriodTickets(ctx context.Context, arg PeriodTicketsParams) ([]PeriodTicketsRow, error) {
+	rows, err := q.db.Query(ctx, periodTickets, arg.DrawType, arg.PeriodStart)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []PoolBalancesRow
+	var items []PeriodTicketsRow
 	for rows.Next() {
-		var i PoolBalancesRow
-		if err := rows.Scan(&i.Code, &i.BalanceKes); err != nil {
+		var i PeriodTicketsRow
+		if err := rows.Scan(&i.TicketID, &i.TicketNumber, &i.UserID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -670,34 +770,53 @@ func (q *Queries) PoolBalances(ctx context.Context) ([]PoolBalancesRow, error) {
 	return items, nil
 }
 
-const prizeStructureFor = `-- name: PrizeStructureFor :one
-SELECT id, kind, rounding, coalesce(pool_share::text, '0')::text AS pool_share, prizes FROM draws.prize_structures
-WHERE draw_type = $1 AND effective_from <= $2::date
+const poolRuleAt = `-- name: PoolRuleAt :one
+SELECT id, draw_type, version, payout_bps, company_bps, weights, effective_from, reason, created_by, created_at FROM draws.pool_rules WHERE draw_type = $1 AND effective_from <= $2::timestamptz
 ORDER BY effective_from DESC LIMIT 1
 `
 
-type PrizeStructureForParams struct {
+type PoolRuleAtParams struct {
 	DrawType string
-	OnDate   time.Time
+	At       time.Time
 }
 
-type PrizeStructureForRow struct {
-	ID        string
-	Kind      string
-	Rounding  string
-	PoolShare string
-	Prizes    []byte
-}
-
-func (q *Queries) PrizeStructureFor(ctx context.Context, arg PrizeStructureForParams) (PrizeStructureForRow, error) {
-	row := q.db.QueryRow(ctx, prizeStructureFor, arg.DrawType, arg.OnDate)
-	var i PrizeStructureForRow
+// the pool rule version in force for a draw type at an instant
+func (q *Queries) PoolRuleAt(ctx context.Context, arg PoolRuleAtParams) (DrawsPoolRule, error) {
+	row := q.db.QueryRow(ctx, poolRuleAt, arg.DrawType, arg.At)
+	var i DrawsPoolRule
 	err := row.Scan(
 		&i.ID,
-		&i.Kind,
-		&i.Rounding,
-		&i.PoolShare,
-		&i.Prizes,
+		&i.DrawType,
+		&i.Version,
+		&i.PayoutBps,
+		&i.CompanyBps,
+		&i.Weights,
+		&i.EffectiveFrom,
+		&i.Reason,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const poolRuleByID = `-- name: PoolRuleByID :one
+SELECT id, draw_type, version, payout_bps, company_bps, weights, effective_from, reason, created_by, created_at FROM draws.pool_rules WHERE id = $1
+`
+
+func (q *Queries) PoolRuleByID(ctx context.Context, id string) (DrawsPoolRule, error) {
+	row := q.db.QueryRow(ctx, poolRuleByID, id)
+	var i DrawsPoolRule
+	err := row.Scan(
+		&i.ID,
+		&i.DrawType,
+		&i.Version,
+		&i.PayoutBps,
+		&i.CompanyBps,
+		&i.Weights,
+		&i.EffectiveFrom,
+		&i.Reason,
+		&i.CreatedBy,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -713,7 +832,7 @@ type PrizesOutByTypeRow struct {
 	GrossKes int64
 }
 
-// what left each pool for prize payouts that have not failed
+// what left each jackpot's payable account for prize payouts that have not failed
 func (q *Queries) PrizesOutByType(ctx context.Context) ([]PrizesOutByTypeRow, error) {
 	rows, err := q.db.Query(ctx, prizesOutByType)
 	if err != nil {
@@ -735,17 +854,20 @@ func (q *Queries) PrizesOutByType(ctx context.Context) ([]PrizesOutByTypeRow, er
 }
 
 const results = `-- name: Results :many
-SELECT r.prize_rank, r.amount_kes, e.entry_no, e.user_id, e.id AS entry_id
-FROM draws.draw_results r JOIN draws.draw_entries e ON e.id = r.entry_id
+SELECT r.id, r.prize_rank, r.amount_kes, e.entry_no, e.user_id, e.id AS entry_id, e.ticket_id, t.ticket_number
+FROM draws.draw_results r JOIN draws.draw_entries e ON e.id = r.entry_id JOIN tickets.tickets t ON t.id = e.ticket_id
 WHERE r.draw_id = $1 ORDER BY r.prize_rank
 `
 
 type ResultsRow struct {
-	PrizeRank int32
-	AmountKes int64
-	EntryNo   int32
-	UserID    string
-	EntryID   string
+	ID           string
+	PrizeRank    int32
+	AmountKes    int64
+	EntryNo      int32
+	UserID       string
+	EntryID      string
+	TicketID     string
+	TicketNumber string
 }
 
 func (q *Queries) Results(ctx context.Context, drawID string) ([]ResultsRow, error) {
@@ -758,11 +880,14 @@ func (q *Queries) Results(ctx context.Context, drawID string) ([]ResultsRow, err
 	for rows.Next() {
 		var i ResultsRow
 		if err := rows.Scan(
+			&i.ID,
 			&i.PrizeRank,
 			&i.AmountKes,
 			&i.EntryNo,
 			&i.UserID,
 			&i.EntryID,
+			&i.TicketID,
+			&i.TicketNumber,
 		); err != nil {
 			return nil, err
 		}
@@ -833,68 +958,6 @@ func (q *Queries) Signoffs(ctx context.Context, drawID string) ([]SignoffsRow, e
 			&i.Signature,
 			&i.SignedAt,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const stakesIn = `-- name: StakesIn :one
-SELECT coalesce(sum(price_kes), 0)::bigint FROM tickets.tickets
-WHERE status = 'paid' AND play_date BETWEEN $1 AND $2
-`
-
-type StakesInParams struct {
-	PeriodStart time.Time
-	PeriodEnd   time.Time
-}
-
-func (q *Queries) StakesIn(ctx context.Context, arg StakesInParams) (int64, error) {
-	row := q.db.QueryRow(ctx, stakesIn, arg.PeriodStart, arg.PeriodEnd)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const stakesOfEntries = `-- name: StakesOfEntries :one
-SELECT coalesce(sum(t.price_kes), 0)::bigint FROM tickets.tickets t
-WHERE t.status = 'paid'
-  AND EXISTS (SELECT 1 FROM draws.draw_entries e WHERE e.draw_id = $1 AND e.user_id = t.user_id AND e.play_date = t.play_date)
-`
-
-// the stakes of the play days entered in a draw (a personal draw's pool is a share of these)
-func (q *Queries) StakesOfEntries(ctx context.Context, drawID string) (int64, error) {
-	row := q.db.QueryRow(ctx, stakesOfEntries, drawID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const tiersOn = `-- name: TiersOn :many
-SELECT t.plays, t.chances FROM game.chance_tiers t
-WHERE t.effective_from = (SELECT max(v.effective_from) FROM game.chance_tiers v WHERE v.effective_from <= $1::date)
-ORDER BY t.plays
-`
-
-type TiersOnRow struct {
-	Plays   int16
-	Chances int16
-}
-
-func (q *Queries) TiersOn(ctx context.Context, playDate time.Time) ([]TiersOnRow, error) {
-	rows, err := q.db.Query(ctx, tiersOn, playDate)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []TiersOnRow
-	for rows.Next() {
-		var i TiersOnRow
-		if err := rows.Scan(&i.Plays, &i.Chances); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

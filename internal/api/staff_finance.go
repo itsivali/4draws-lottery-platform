@@ -69,13 +69,13 @@ func (h *handlers) staffLedgerExport(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var reconciliationAreas = map[string]bool{"payments": true, "game": true, "draws": true, "payouts": true}
+var reconciliationAreas = map[string]bool{"payments": true, "tickets": true, "draws": true, "payouts": true}
 
 // staffReconciliations lists one area's stored reconciliation runs, newest first.
 func (h *handlers) staffReconciliations(w http.ResponseWriter, r *http.Request) {
 	qs := r.URL.Query()
 	if !reconciliationAreas[qs.Get("area")] {
-		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-area", "Invalid area", "use payments, game, draws or payouts")
+		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-area", "Invalid area", "use payments, tickets, draws or payouts")
 		return
 	}
 	limit, ok := pageLimit(w, r)
