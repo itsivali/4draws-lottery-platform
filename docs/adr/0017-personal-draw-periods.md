@@ -1,6 +1,6 @@
 # 0017. Weekly, monthly and quarterly draws follow each player's own periods
 
-Status: accepted
+Status: superseded by 0043 (2026-12-04: shared calendar periods again)
 Date: 2026-10-26
 
 ## Context
