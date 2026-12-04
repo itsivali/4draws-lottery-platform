@@ -33,8 +33,8 @@ const measures = [
   { key: 'active_players', label: 'Players seen', money: false },
   { key: 'signups', label: 'Sign-ups', money: false },
   { key: 'sessions', label: 'Sign-ins', money: false },
-  { key: 'plays', label: 'Plays', money: false },
-  { key: 'stakes_kes', label: 'Stakes (KES)', money: true },
+  { key: 'tickets', label: 'Tickets', money: false },
+  { key: 'tickets_kes', label: 'Ticket sales (KES)', money: true },
   { key: 'top_ups_kes', label: 'Top-ups (KES)', money: true },
   { key: 'withdrawals_kes', label: 'Withdrawals (KES)', money: true },
 ] as const satisfies readonly { key: keyof MetricFigures; label: string; money: boolean }[]
@@ -63,7 +63,7 @@ function PlatformCard({ platform, figures, share }: { platform: string; figures:
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
         <div><dt className="text-xs uppercase tracking-wide text-muted-foreground">Players seen</dt><dd className="font-display text-xl font-bold tracking-tight">{count(figures.active_players)}</dd></div>
         <div><dt className="text-xs uppercase tracking-wide text-muted-foreground">Sign-ups</dt><dd className="font-display text-xl font-bold tracking-tight">{count(figures.signups)}</dd></div>
-        <div><dt className="text-xs uppercase tracking-wide text-muted-foreground">Plays</dt><dd className="font-medium tabular-nums">{count(figures.plays)} <span className="font-normal text-muted-foreground">· {kes(figures.stakes_kes)}</span></dd></div>
+        <div><dt className="text-xs uppercase tracking-wide text-muted-foreground">Tickets</dt><dd className="font-medium tabular-nums">{count(figures.tickets)} <span className="font-normal text-muted-foreground">· {kes(figures.tickets_kes)}</span></dd></div>
         <div><dt className="text-xs uppercase tracking-wide text-muted-foreground">Sign-ins</dt><dd className="font-medium tabular-nums">{count(figures.sessions)}</dd></div>
         <div><dt className="text-xs uppercase tracking-wide text-muted-foreground">Top-ups</dt><dd className="font-medium tabular-nums">{count(figures.top_ups)} <span className="font-normal text-muted-foreground">· {kes(figures.top_ups_kes)}</span></dd></div>
         <div><dt className="text-xs uppercase tracking-wide text-muted-foreground">Withdrawals</dt><dd className="font-medium tabular-nums">{count(figures.withdrawals)} <span className="font-normal text-muted-foreground">· {kes(figures.withdrawals_kes)}</span></dd></div>
@@ -98,7 +98,7 @@ export function MetricsPage() {
           </div>
         }
       >
-        How players use the web app and the Android and iOS apps: sign-ups, sign-ins, players seen, plays and money,
+        How players use the web app and the Android and iOS apps: sign-ups, sign-ins, players seen, tickets and money,
         by the platform of the device they used. Read from the platform’s own records; nothing is tracked elsewhere.
       </PageHeader>
       <Loaded load={load} what="the metrics" skeleton={<div className="grid gap-3 lg:grid-cols-3">{Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-44 rounded-xl" />)}</div>}>
@@ -111,7 +111,7 @@ export function MetricsPage() {
           const seen = Math.max(1, s.all.active_players)
           return (
             <>
-              <SectionTitle className="mt-0">{shortDay(s.from)} – {shortDay(s.to)} · {count(s.all.active_players)} players seen, {count(s.all.signups)} new, {count(s.all.plays)} plays</SectionTitle>
+              <SectionTitle className="mt-0">{shortDay(s.from)} – {shortDay(s.to)} · {count(s.all.active_players)} players seen, {count(s.all.signups)} new, {count(s.all.tickets)} tickets</SectionTitle>
               <div className="grid gap-3 lg:grid-cols-3">
                 {s.totals.map((t) => <PlatformCard key={t.platform} platform={t.platform} figures={t} share={t.active_players / seen} />)}
               </div>

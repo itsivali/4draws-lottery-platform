@@ -9,19 +9,19 @@ import { PlayersPage } from './pages/Players'
 import { problem, renderSignedIn } from './test/render'
 import type { AmlCase, AmlRule, Draw, FinanceSummary, Player, PlayerTimeline, ReconciliationRun, StaffMember } from './types'
 
-const zero = { deposits_kes: 0, stakes_kes: 0, prizes_awarded_kes: 0, prizes_paid_kes: 0, withdrawals_kes: 0, reversals_kes: 0, excise_kes: 0, tax_withheld_kes: 0, tax_remitted_kes: 0, ggr_kes: 0 }
+const zero = { deposits_kes: 0, ticket_sales_kes: 0, jackpot_contributions_kes: 0, ticket_revenue_kes: 0, jackpot_funding_kes: 0, jackpot_company_share_kes: 0, prizes_awarded_kes: 0, prizes_paid_kes: 0, withdrawals_kes: 0, reversals_kes: 0, excise_kes: 0, tax_withheld_kes: 0, tax_remitted_kes: 0, ggr_kes: 0 }
 const none = { count: 0, kes: 0 }
-const dayA = { start: '2026-10-25', end: '2026-10-25', ...zero, deposits_kes: 10000, stakes_kes: 3000, ggr_kes: 2100, plays: 30, players: 7, signups: 8 }
-const dayB = { start: '2026-10-26', end: '2026-10-26', ...zero, deposits_kes: 5000, stakes_kes: 1200, prizes_paid_kes: 900, withdrawals_kes: 2500, ggr_kes: 840, plays: 12, players: 5, signups: 4 }
+const dayA = { start: '2026-10-25', end: '2026-10-25', ...zero, deposits_kes: 10000, ticket_sales_kes: 3000, ggr_kes: 2100, tickets: 60, players: 7, signups: 8 }
+const dayB = { start: '2026-10-26', end: '2026-10-26', ...zero, deposits_kes: 5000, ticket_sales_kes: 1200, prizes_paid_kes: 900, withdrawals_kes: 2500, ggr_kes: 840, tickets: 24, players: 5, signups: 4 }
 const summary: FinanceSummary = {
   from: '2026-10-25',
   to: '2026-10-26',
   group: 'day',
-  totals: { ...zero, deposits_kes: 15000, stakes_kes: 4200, prizes_awarded_kes: 1260, prizes_paid_kes: 900, withdrawals_kes: 2500, excise_kes: 750, tax_withheld_kes: 180, ggr_kes: 2940 },
+  totals: { ...zero, deposits_kes: 15000, ticket_sales_kes: 4200, prizes_awarded_kes: 1260, prizes_paid_kes: 900, withdrawals_kes: 2500, excise_kes: 750, tax_withheld_kes: 180, ggr_kes: 2940 },
   periods: [dayA, dayB],
-  balances: { owed_to_players_kes: 9800, player_debt_kes: 60, excise_owed_kes: 750, tax_owed_kes: 180, prize_pools_kes: 360, suspense_kes: 0, mpesa_clearing_kes: 15000, b2c_float_kes: -3400 },
-  activity: { signups: 12, plays: 42, players: 9 },
-  by_kind: [{ kind: 'deposit', journals: 30, debit_kes: 15750, credit_kes: 15750 }, { kind: 'stake', journals: 42, debit_kes: 4200, credit_kes: 4200 }],
+  balances: { owed_to_players_kes: 9800, player_debt_kes: 60, excise_owed_kes: 750, tax_owed_kes: 180, jackpots_kes: 360, jackpots_reserved_kes: 0, prizes_owed_kes: 0, suspense_kes: 0, mpesa_clearing_kes: 15000, b2c_float_kes: -3400 },
+  activity: { signups: 12, tickets: 84, players: 9 },
+  by_kind: [{ kind: 'deposit', journals: 30, debit_kes: 15750, credit_kes: 15750 }, { kind: 'ticket_purchase', journals: 84, debit_kes: 4200, credit_kes: 4200 }],
   trial_balance: {
     as_at: '2026-10-26',
     accounts: [
@@ -40,7 +40,7 @@ const summary: FinanceSummary = {
     { start: '2026-10-25', end: '2026-10-25', requested: none, paid: none, failed: none, held: none, manual: none, tax_withheld_kes: 0 },
     { start: '2026-10-26', end: '2026-10-26', requested: { count: 3, kes: 3400 }, paid: { count: 2, kes: 2320 }, failed: none, held: { count: 1, kes: 900 }, manual: none, tax_withheld_kes: 180 },
   ],
-  prize_pools: [{ type: 'daily', balance_kes: 360, funded_kes: 1260, paid_kes: 900 }],
+  prize_pools: [{ type: 'daily', balance_kes: 360, contributions_kes: 840, funded_kes: 0, awarded_kes: 1260, paid_kes: 900 }],
   tax: { withheld_kes: 180, remitted_kes: 0, awaiting_remittance: { batches: 1, kes: 120 }, unbatched: { events: 2, kes: 60 }, oldest_unremitted_age_seconds: 3 * 86400 },
 }
 
@@ -66,12 +66,12 @@ describe('finance', () => {
     expect(screen.getByRole('group', { name: 'Gross gaming revenue' })).toHaveTextContent('KES 2,940')
     expect(screen.getByRole('group', { name: 'Owed to players' })).toHaveTextContent('KES 9,800')
     expect(screen.getByRole('group', { name: 'Excise owed to KRA' })).toHaveTextContent('KES 750')
-    expect(screen.getByRole('img', { name: /Deposits, stakes, prizes paid and withdrawals per day/ })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: /Deposits, ticket sales, prizes paid and withdrawals per day/ })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Gross gaming revenue per day/ })).toBeInTheDocument()
     const table = screen.getByRole('table', { name: /^Per day/ })
     expect(within(table).getAllByRole('row')).toHaveLength(4) // header, two days, total
     expect(within(table).getByRole('row', { name: /26 Oct/ })).toHaveTextContent('2,500')
-    expect(within(table).getByRole('row', { name: /Total/ })).toHaveTextContent('42')
+    expect(within(table).getByRole('row', { name: /Total/ })).toHaveTextContent('84')
     // the first request asks for the last 30 days by day; another range asks the server again
     const first = financeCalls(fetch)[0]
     expect(first?.searchParams.get('group')).toBe('day')
@@ -183,7 +183,7 @@ describe('finance', () => {
     const table = screen.getByRole('table', { name: /Trial balance/ })
     expect(within(table).getByRole('row', { name: /WALLET_LIABILITY/ })).toHaveTextContent('9,800')
     expect(within(table).getByRole('row', { name: /Total/ })).toHaveTextContent('off by 10')
-    expect(within(screen.getByRole('table', { name: /by kind/ })).getByRole('row', { name: /stake/ })).toHaveTextContent('42')
+    expect(within(screen.getByRole('table', { name: /by kind/ })).getByRole('row', { name: /ticket_purchase/ })).toHaveTextContent('84')
   })
 
   it('lists the stored reconciliation runs of an area, newest first, with their findings counted', async () => {
@@ -321,7 +321,7 @@ describe('passwords and metrics', () => {
   })
 
   it('app metrics show each platform’s figures, a chart of the chosen measure and the per-day table', async () => {
-    const fig = (n: number) => ({ signups: n, sessions: n * 2, active_players: n * 3, plays: n * 4, stakes_kes: n * 400, top_ups: n, top_ups_kes: n * 1000, withdrawals: 0, withdrawals_kes: 0 })
+    const fig = (n: number) => ({ signups: n, sessions: n * 2, active_players: n * 3, tickets: n * 4, tickets_kes: n * 200, top_ups: n, top_ups_kes: n * 1000, withdrawals: 0, withdrawals_kes: 0 })
     const summary = {
       from: '2026-10-27', to: '2026-10-28', platforms: ['web', 'android', 'ios'],
       days: [
@@ -348,7 +348,7 @@ describe('passwords and metrics', () => {
 
 describe('players', () => {
   const player = (id: string, status: Player['status'], msisdn: string): Player => ({
-    user_id: id, msisdn, email: id === 'u1' ? 'amina@example.com' : null, email_verified: true, kyc_status: 'verified', status, phone_verified: true, balance_kes: 850, plays: 3,
+    user_id: id, msisdn, email: id === 'u1' ? 'amina@example.com' : null, email_verified: true, kyc_status: 'verified', status, phone_verified: true, balance_kes: 850, tickets: 3,
     created_at: '2026-10-27T18:04:26Z', last_sign_in_at: '2026-10-28T09:00:00Z', closure_requested_at: null,
     full_name: id === 'u1' ? 'Amina Otieno' : '', national_id: id === 'u1' ? '12345678' : '',
   })
@@ -402,7 +402,7 @@ describe('players', () => {
 describe('players: temporary passwords', () => {
   it('staff give a player a temporary password with a reason, after being told to check who is asking', async () => {
     const player: Player = {
-      user_id: 'u1', msisdn: '254796992457', email: 'jane@example.com', email_verified: true, kyc_status: 'verified', status: 'active', phone_verified: true, balance_kes: 100, plays: 3,
+      user_id: 'u1', msisdn: '254796992457', email: 'jane@example.com', email_verified: true, kyc_status: 'verified', status: 'active', phone_verified: true, balance_kes: 100, tickets: 3,
       created_at: '2026-10-26T08:00:00Z', last_sign_in_at: '2026-10-28T08:00:00Z', closure_requested_at: null, full_name: 'Amina Otieno', national_id: '12345678',
     }
     const { fetch } = renderSignedIn(<App />, { roles: ['staff'], path: '/players', route: (method, url) => {
@@ -428,25 +428,25 @@ describe('players: temporary passwords', () => {
 
 describe('players: the timeline (owner, 2026-10-31)', () => {
   const amina: Player = {
-    user_id: 'u1', msisdn: '254796992457', email: 'amina@example.com', email_verified: true, kyc_status: 'verified', status: 'active', phone_verified: true, balance_kes: 850, plays: 3,
+    user_id: 'u1', msisdn: '254796992457', email: 'amina@example.com', email_verified: true, kyc_status: 'verified', status: 'active', phone_verified: true, balance_kes: 850, tickets: 3,
     created_at: '2026-10-27T18:04:26Z', last_sign_in_at: '2026-10-28T09:00:00Z', closure_requested_at: null, full_name: 'Amina Otieno', national_id: '12345678',
   }
   const timeline: PlayerTimeline = {
     player: amina,
     wallet: { balance_kes: 850, debt_kes: 0, transactions: [
-      { id: 'w2', kind: 'stake', amount_kes: -100, journal_id: 'j2', reference: 'ticket:t-1', created_at: '2026-10-28T09:05:00Z' },
+      { id: 'w2', kind: 'ticket', amount_kes: -50, journal_id: 'j2', reference: 'ticket:t-1', created_at: '2026-10-28T09:05:00Z' },
       { id: 'w1', kind: 'deposit', amount_kes: 950, journal_id: 'j1', reference: 'payment:p-1', created_at: '2026-10-28T09:00:00Z' },
     ] },
     top_ups: [{ id: 'p-1', channel: 'stk', status: 'credited', amount_requested_kes: 1000, amount_confirmed_kes: 1000, receipt: 'SGH1234567', failure_reason: null, result_code: 0, created_at: '2026-10-28T08:59:00Z' }],
-    plays: { count: 3, last: [{ ticket_id: 't-1', play_date: '2026-10-28', seq: 1, price_kes: 100, status: 'paid', slot: 4, lucky: false, created_at: '2026-10-28T09:05:00Z' }] },
+    tickets: { count: 3, last: [{ ticket_id: 't-1', ticket_number: '4D7K-M2QX-9H3A', purchase_date: '2026-10-28', price_kes: 50, status: 'paid', won_kes: 0, created_at: '2026-10-28T09:05:00Z' }] },
     payouts: [],
     identity: { kyc: [{ id: 'k1', status: 'verified', provider: 'manual', reviewed_by: 'staff:m1', reason: 'ID matches', created_at: '2026-10-27T19:00:00Z' }],
       sessions: [{ id: 's1', platform: 'android', created_at: '2026-10-28T09:00:00Z', revoked_at: null, revoked_reason: null, device_verdict: 'passed' }],
       status_history: [{ id: 2, from: 'active', to: 'suspended', actor_type: 'staff', actor: 'staff:ops-lead', reason: 'chargeback inquiry', at: '2026-10-29T09:00:00Z' }, { id: 1, from: null, to: 'active', actor_type: 'player', actor: 'u1', reason: 'signed up', at: '2026-10-27T09:00:00Z' }],
-      locations: [{ id: 3, action: 'play', country: 'UG', refused: true, at: '2026-10-29T10:00:00Z' }, { id: 1, action: 'signup', country: 'KE', refused: false, at: '2026-10-27T09:00:00Z' }],
+      locations: [{ id: 3, action: 'ticket', country: 'UG', refused: true, at: '2026-10-29T10:00:00Z' }, { id: 1, action: 'signup', country: 'KE', refused: false, at: '2026-10-27T09:00:00Z' }],
       closure_requested_at: null },
     limits: { deposit: [{ period: 'daily', amount_kes: 500, effective_from: '2026-10-27T19:00:00Z', pending: false }], restriction: null },
-    events: [{ id: '7', at: '2026-10-28T09:05:00Z', actor_type: 'player', actor_id: 'u1', action: 'game.play', entity_type: 'ticket', entity_id: 't-1', details: { price_kes: 100 } }],
+    events: [{ id: '7', at: '2026-10-28T09:05:00Z', actor_type: 'player', actor_id: 'u1', action: 'ticket.purchase', entity_type: 'ticket_purchase', entity_id: 't-1', details: { total_kes: 50 } }],
   }
   const server = (asked: URL[]) => (method: string, url: URL) => {
     asked.push(url)
@@ -467,10 +467,10 @@ describe('players: the timeline (owner, 2026-10-31)', () => {
     await user.click(within(await screen.findByRole('row', { name: /0796 992 457/ })).getByRole('button', { name: 'Open 0796 992 457' }))
     const sheet = await screen.findByRole('dialog', { name: 'Amina Otieno' })
     expect(within(sheet).getByText('KES 850')).toBeInTheDocument()
-    expect(within(sheet).getByText('3 plays')).toBeInTheDocument()
+    expect(within(sheet).getByText('3 tickets')).toBeInTheDocument()
     expect(within(sheet).getByText('Top-up')).toBeInTheDocument()
-    expect(within(sheet).getByText('Play')).toBeInTheDocument()
-    expect(within(sheet).getByText('−KES 100')).toBeInTheDocument()
+    expect(within(sheet).getByText('Ticket')).toBeInTheDocument()
+    expect(within(sheet).getByText('−KES 50')).toBeInTheDocument()
     await user.click(within(sheet).getByRole('tab', { name: 'Top-ups' }))
     expect(within(sheet).getByText('SGH1234567')).toBeInTheDocument()
     expect(within(sheet).getByRole('link', { name: 'Open top-up' })).toHaveAttribute('href', '/topups?topup=p-1')
@@ -484,7 +484,7 @@ describe('players: the timeline (owner, 2026-10-31)', () => {
     await user.click(within(sheet).getByRole('tab', { name: 'Limits' }))
     expect(within(sheet).getByText('KES 500')).toBeInTheDocument()
     await user.click(within(sheet).getByRole('tab', { name: 'Activity' }))
-    expect(within(sheet).getByText('game.play')).toBeInTheDocument()
+    expect(within(sheet).getByText('ticket.purchase')).toBeInTheDocument()
     expect(within(sheet).getByRole('link', { name: 'Everything, in the activity log' })).toHaveAttribute('href', '/activity?entity_id=u1')
     expect(within(sheet).getByRole('button', { name: 'Suspend' })).toBeInTheDocument()
     expect(within(sheet).queryByRole('button', { name: 'Refund to source' })).not.toBeInTheDocument() // admins only (ADR 0031)
@@ -543,8 +543,9 @@ describe('players: the timeline (owner, 2026-10-31)', () => {
 })
 
 const draw = (id: string): Draw => ({
-  id, draw_type: 'daily', period_start: '2026-10-25', period_end: '2026-10-25', basis: 'calendar', status: 'frozen', freeze_at: '2026-10-26T00:05:00+03:00',
+  id, draw_type: 'daily', period_start: '2026-10-25', period_end: '2026-10-25', status: 'frozen', freeze_at: '2026-10-26T00:05:00+03:00',
   entries: 42, drand_round_at: '2026-10-26T09:00:00+03:00', voided_reason: null, results: [], signoffs: [],
+  pool_base_kes: 100, prize_fund_kes: 80, company_share_kes: 20, entry_list_hash: null, seed_commit: null, drand_round: null, certificate_hash: null,
 })
 
 describe('paging', () => {

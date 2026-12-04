@@ -1,6 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import { Ticket, TriangleAlert } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { RaffleReveal } from '../components/RaffleReveal'
 import { useSession } from '../context'
 import { Actions, DataTable, Stack } from '../components/DataTable'
 import { useConfirmedAction } from '../components/useConfirmedAction'
@@ -22,8 +23,6 @@ const statusTone: Record<Draw['status'], [Tone, string]> = {
   voided: ['error', 'Voided'],
 }
 
-const period: Record<Draw['draw_type'], string> = { daily: 'day', weekly: 'week', monthly: 'month', quarterly: 'quarter' }
-
 function count(d: Draw, step: 'sign' | 'approve') {
   return d.signoffs.filter((s) => s.step === step).length
 }
@@ -38,6 +37,7 @@ export function DrawsPage() {
   const reload = () => { draws.reload(); overdue.reload() }
   const { ask, busy, view } = useConfirmedAction(reload)
   const official = can(me.roles, 'staff')
+  const [revealing, setRevealing] = useState<Draw | null>(null)
 
   const columns = useMemo<ColumnDef<Draw>[]>(() => [
     {
@@ -48,7 +48,9 @@ export function DrawsPage() {
         const d = row.original
         return (
           <Stack primary={<span className="capitalize">{d.draw_type}</span>} secondary={<span className="tabular-nums">{d.period_start}{d.period_end !== d.period_start ? ` – ${d.period_end}` : ''}</span>}>
-            {d.basis === 'personal' ? <span className="text-sm text-muted-foreground">players whose own {period[d.draw_type]} ends {d.period_end}</span> : null}
+            {d.pool_base_kes !== null ? (
+              <span className="text-sm text-muted-foreground">jackpot {kes(d.pool_base_kes)}: {kes(d.prize_fund_kes ?? 0)} to winners, {kes(d.company_share_kes ?? 0)} to the company</span>
+            ) : null}
           </Stack>
         )
       },
@@ -75,8 +77,8 @@ export function DrawsPage() {
       id: 'results',
       header: 'Results',
       enableSorting: false,
-      accessorFn: (d) => d.results.map((r) => `#${r.rank} entry ${r.entry_no}: ${kes(r.amount_kes)}`).join('; '),
-      cell: ({ row }) => (row.original.results.length === 0 ? '—' : <ul className="m-0 grid list-none gap-0.5 p-0 text-sm">{row.original.results.map((r) => <li key={r.rank} className="tabular-nums">#{r.rank} entry {r.entry_no}: <span className="font-medium">{kes(r.amount_kes)}</span></li>)}</ul>),
+      accessorFn: (d) => d.results.map((r) => `#${r.rank} ${r.ticket_number}: ${kes(r.amount_kes)}`).join('; '),
+      cell: ({ row }) => (row.original.results.length === 0 ? '—' : <ul className="m-0 grid list-none gap-0.5 p-0 text-sm">{row.original.results.map((r) => <li key={r.rank} className="tabular-nums">#{r.rank} <span className="font-mono">{r.ticket_number}</span>: <span className="font-medium">{kes(r.amount_kes)}</span></li>)}</ul>),
     },
     {
       id: 'actions',
@@ -84,14 +86,16 @@ export function DrawsPage() {
       enableSorting: false,
       cell: ({ row }) => {
         const d = row.original
-        if (!official) return null
+        const reveal = d.results.length > 0 ? <Button type="button" size="sm" variant="outline" onClick={() => { setRevealing(d) }}>Reveal</Button> : null
+        if (!official) return reveal ? <Actions>{reveal}</Actions> : null
         return (
           <Actions>
+            {reveal}
             {d.status === 'frozen' ? (
               <Button type="button" size="sm" disabled={busy} onClick={() => {
                 ask({
                   title: `Sign the ${d.draw_type} draw of ${d.period_start}?`,
-                  body: <p>You attest to the entry list hash, the seed commitment and the drand round fixed at freeze. A second official must also sign.</p>,
+                  body: <p>You attest to the entry list hash ({d.entries.toLocaleString('en-KE')} tickets), the jackpot of {kes(d.pool_base_kes ?? 0)} with {kes(d.prize_fund_kes ?? 0)} to winners, the seed commitment and the drand round fixed at freeze. A second official must also sign.</p>,
                   confirmLabel: 'Sign',
                   success: 'Signature recorded.',
                   act: () => api.post(`/v1/staff/draws/${d.id}/sign`),
@@ -102,7 +106,7 @@ export function DrawsPage() {
               <Button type="button" size="sm" disabled={busy} onClick={() => {
                 ask({
                   title: `Approve the results of the ${d.draw_type} draw of ${d.period_start}?`,
-                  body: <p>Approval by two officials makes the results final and funds the prizes.</p>,
+                  body: <p>Approval by two officials makes the results final: the prizes become owed to the winners, the company takes {kes(d.company_share_kes ?? 0)}, and any prize no one could win returns to the jackpot.</p>,
                   confirmLabel: 'Approve',
                   success: 'Approval recorded.',
                   act: () => api.post(`/v1/staff/draws/${d.id}/approve`),
@@ -128,13 +132,16 @@ export function DrawsPage() {
     },
   ], [api, ask, busy, official])
 
+
   return (
     <section>
       <PageHeader title="Draws">
-        A frozen draw needs two different officials to sign before its drand round; a conducted draw needs two to approve.
-        You cannot sign the same step twice.
+        Every ticket is one entry in its day’s, week’s, month’s and quarter’s draw. At the freeze the jackpot’s figures are
+        fixed and reserved; a frozen draw needs two different officials to sign before its drand round, and a conducted
+        draw needs two to approve. Reveal shows the recorded winners to a room; it does not draw them.
       </PageHeader>
       {view}
+      {revealing ? <RaffleReveal draw={revealing} open onOpenChange={(o) => { if (!o) setRevealing(null) }} /> : null}
       <Loaded load={overdue} what="late draws" skeleton={null}>
         {({ overdue: late }) =>
           late.length === 0 ? null : (
@@ -151,7 +158,7 @@ export function DrawsPage() {
       <Loaded load={draws} what="draws">
         {(list) =>
           list.length === 0 ? <Empty icon={Ticket}>No draws yet.</Empty> : (
-            <DataTable columns={columns} data={list} rowId={(d) => d.id} caption="Draws, newest first" description="Daily, weekly and monthly draws with their state. Frozen draws need two officials to sign; conducted ones need approval." filter="Search draws"
+            <DataTable columns={columns} data={list} rowId={(d) => d.id} caption="Draws, newest first" description="Daily, weekly, monthly and quarterly draws with their state, jackpot figures and winning tickets. Frozen draws need two officials to sign; conducted ones need approval." filter="Search draws"
               more={{ has: draws.more, loading: draws.loadingMore, load: draws.loadMore }} />
           )
         }

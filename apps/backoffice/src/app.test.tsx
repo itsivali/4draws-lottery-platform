@@ -10,8 +10,10 @@ const submission = { user_id: 'u1', msisdn: '254712345678', national_id: '123456
 
 describe('roles', () => {
   it('a member sees only the sections their roles open', () => {
-    expect(visibleSections(['staff']).map((s) => s.path)).toEqual(['/finance', '/players', '/plays', '/topups', '/kyc', '/draws', '/payouts', '/payments', '/tax', '/alerts', '/compliance', '/system', '/closures'])
-    expect(visibleSections(['admin']).map((s) => s.path)).toEqual(['/finance', '/metrics', '/players', '/plays', '/topups', '/kyc', '/draws', '/payouts', '/payments', '/tax', '/alerts', '/compliance', '/system', '/activity', '/closures', '/staff'])
+    expect(visibleSections(['staff']).map((s) => s.path)).toEqual(['/finance', '/players', '/tickets', '/jackpots', '/topups', '/kyc', '/draws', '/payouts', '/payments', '/tax', '/alerts', '/compliance', '/system', '/closures'])
+    // a jackpot manager alone sees the jackpots and nothing else; an admin is not a jackpot manager
+    expect(visibleSections(['jackpot_manager']).map((s) => s.path)).toEqual(['/jackpots'])
+    expect(visibleSections(['admin']).map((s) => s.path)).toEqual(['/finance', '/metrics', '/players', '/tickets', '/jackpots', '/topups', '/kyc', '/draws', '/payouts', '/payments', '/tax', '/alerts', '/compliance', '/system', '/activity', '/closures', '/staff'])
   })
 
   it('the navigation and the routes follow the roles', async () => {
@@ -68,8 +70,10 @@ describe('identity review', () => {
 })
 
 const frozen: Draw = {
-  id: 'd1', draw_type: 'daily', period_start: '2026-10-25', period_end: '2026-10-25', basis: 'calendar', status: 'frozen', freeze_at: '2026-10-26T00:05:00+03:00',
+  id: 'd1', draw_type: 'daily', period_start: '2026-10-25', period_end: '2026-10-25', status: 'frozen', freeze_at: '2026-10-26T00:05:00+03:00',
   entries: 42, drand_round_at: '2026-10-26T09:00:00+03:00', voided_reason: null, results: [],
+  pool_base_kes: 10_060, prize_fund_kes: 8_048, company_share_kes: 2_012, entry_list_hash: 'e'.repeat(64), seed_commit: 's'.repeat(64),
+  drand_round: 33368212, certificate_hash: null,
   signoffs: [{ step: 'sign', attestation: 'a', signed_at: '2026-10-26T00:10:00Z' }],
 }
 
@@ -94,14 +98,28 @@ describe('draws', () => {
     expect(alert).toHaveTextContent('Nothing was changed.')
   })
 
-  it("a personal draw says whose period it holds", async () => {
-    const personal: Draw = { ...frozen, id: 'd2', draw_type: 'weekly', period_start: '2026-10-28', period_end: '2026-11-03', basis: 'personal' }
+  it('a draw shows its jackpot figures, and the reveal plays back only the recorded winners', async () => {
+    const conducted: Draw = { ...frozen, id: 'd2', status: 'conducted', certificate_hash: 'c'.repeat(64), results: [
+      { rank: 1, amount_kes: 4_024, entry_no: 3, ticket_number: '4D7K-M2QX-9H3A' },
+      { rank: 2, amount_kes: 2_683, entry_no: 5, ticket_number: '8PRT-Z5WN-0C1E' },
+      { rank: 3, amount_kes: 1_341, entry_no: 1, ticket_number: 'K9VB-3T6Q-W2HN' },
+    ] }
     renderSignedIn(<App />, {
       roles: ['staff'],
       path: '/draws',
-      route: (_m, url) => (url.pathname === '/v1/staff/draws' ? { status: 200, body: { draws: [personal] } } : { status: 200, body: { overdue: [] } }),
+      route: (_m, url) => (url.pathname === '/v1/staff/draws' ? { status: 200, body: { draws: [conducted] } } : { status: 200, body: { overdue: [] } }),
     })
-    expect(await screen.findByText('players whose own week ends 2026-11-03')).toBeInTheDocument()
+    expect(await screen.findByText(/jackpot KES 10,060: KES 8,048 to winners, KES 2,012 to the company/)).toBeInTheDocument()
+    expect(screen.getByText('4D7K-M2QX-9H3A')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Reveal' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/only reveals them/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reveal prize 3' }))
+    expect(await within(dialog).findByText('Ticket K9VB-3T6Q-W2HN wins prize 3, KES 1,341')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reveal prize 2' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reveal prize 1' }))
+    expect(await within(dialog).findByText('Ticket 4D7K-M2QX-9H3A wins prize 1, KES 4,024')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Done' })).toBeInTheDocument()
   })
 })
 

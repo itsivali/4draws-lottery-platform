@@ -1,7 +1,10 @@
 // Shapes of the /v1/staff answers (api/openapi.yaml, back-office tag).
 
-/** The two back-office roles (ADR 0019): an administrator may do everything staff may. */
-export type Role = 'admin' | 'staff'
+/**
+ * The back-office roles (ADR 0019, 0044): an administrator may do everything staff may; the jackpot manager records
+ * manual jackpot funding and is never implied by any other role.
+ */
+export type Role = 'admin' | 'staff' | 'jackpot_manager'
 
 export interface Me {
   id: string
@@ -30,15 +33,155 @@ export interface Draw {
   draw_type: 'daily' | 'weekly' | 'monthly' | 'quarterly'
   period_start: string
   period_end: string
-  /** personal: the players whose own period (counted from their first play) ends on period_end */
-  basis: 'calendar' | 'personal'
   status: 'open' | 'frozen' | 'signed' | 'conducted' | 'approved' | 'paid' | 'voided'
   freeze_at: string
   entries: number
   drand_round_at: string | null
   signoffs: { step: 'sign' | 'approve' | 'void'; attestation: string; signed_at: string }[]
-  results: { rank: number; amount_kes: number; entry_no: number }[]
+  results: { rank: number; amount_kes: number; entry_no: number; ticket_number: string }[]
   voided_reason: string | null
+  /** the jackpot figures fixed at the freeze (ADR 0043) */
+  pool_base_kes: number | null
+  prize_fund_kes: number | null
+  company_share_kes: number | null
+  entry_list_hash: string | null
+  seed_commit: string | null
+  drand_round: number | null
+  certificate_hash: string | null
+}
+
+/** A ticket's place in one of its four draws. */
+export interface Participation {
+  draw_type: Draw['draw_type']
+  period_start: string
+  period_end: string
+  draw_id?: string
+  draw_status: Draw['status'] | 'scheduled'
+  entry_no?: number
+  won: boolean
+  prize_rank?: number
+  prize_kes?: number
+}
+
+/** A numbered ticket (ADR 0043), with its owner for the back office. */
+export interface Ticket {
+  id: string
+  ticket_number: string
+  purchase_id: string
+  player_id: string
+  price_kes: number
+  status: 'paid' | 'refunded'
+  purchased_at: string
+  purchase_date: string
+  config_version: number
+  refunded_at?: string
+  refund_reason?: string
+  draws: Participation[]
+}
+
+export type Pool = 'daily' | 'weekly' | 'monthly' | 'quarterly'
+
+/** One jackpot, every figure from the ledger. */
+export interface JackpotOverview {
+  pool: Pool
+  opening_funding_kes: number
+  additional_funding_kes: number
+  funding_reversed_kes: number
+  ticket_contributions_kes: number
+  ticket_refunds_kes: number
+  carried_forward_kes: number
+  reserved_total_kes: number
+  awarded_kes: number
+  company_share_kes: number
+  paid_kes: number
+  available_kes: number
+  reserved_kes: number
+  outstanding_kes: number
+  net_kes: number
+  current_draw?: { id: string; period_start: string; period_end: string; status: Draw['status'] }
+}
+
+/** A manually recorded funding entry (ADR 0044): never independently verified. */
+export interface JackpotFunding {
+  id: string
+  pool: Pool
+  funding_type: 'opening' | 'additional'
+  amount_kes: number
+  source: 'mpesa' | 'bank' | 'other'
+  reference?: string
+  funded_on: string
+  description?: string
+  entry_method: 'manual'
+  independently_verified: false
+  recorded_by: string
+  recorded_by_name: string
+  journal_id: string
+  created_at: string
+  reversed_at?: string
+  reversal_reason?: string
+  reversed_by_name?: string
+  reversal_journal_id?: string
+}
+
+/** One movement on a jackpot's available, reserved or payable account. */
+export interface JackpotMovement {
+  entry_id: string
+  at: string
+  kind: string
+  account: 'available' | 'reserved' | 'payable'
+  amount_kes: number
+  reference_type: string
+  reference_id: string
+  ticket_number?: string
+  draw_period_start?: string
+  funding_source?: string
+  funding_reference?: string
+  created_by: string
+  description?: string
+  journal_id: string
+}
+
+export interface JournalDetail {
+  id: string
+  kind: string
+  reference_type: string
+  reference_id: string
+  description?: string
+  created_at: string
+  lines: { account: string; account_name: string; account_type: string; direction: 'D' | 'C'; amount_kes: number; player_id?: string }[]
+}
+
+/** A ticket configuration version: the price and its split, the caps. */
+export interface TicketConfig {
+  id: string
+  version: number
+  price_kes: number
+  daily_kes: number
+  weekly_kes: number
+  monthly_kes: number
+  quarterly_kes: number
+  operator_kes: number
+  max_per_purchase: number
+  max_per_day: number
+  effective_from: string
+  reason: string
+  created_by: string
+  created_at: string
+}
+
+/** A pool rule version: what a draw pays out of its jackpot. */
+export interface PoolRule {
+  id: string
+  draw_type: Pool
+  version: number
+  payout_bps: number
+  company_bps: number
+  carry_forward_bps: number
+  weights: number[]
+  effective_from: string
+  reason: string
+  created_by: string
+  created_at: string
 }
 
 export interface Late { draw_id: string; draw_type: string; period_start: string; status: string; due: string; problem: string }
@@ -113,7 +256,7 @@ export interface Player {
   status: 'active' | 'suspended' | 'closed'
   phone_verified: boolean
   balance_kes: number
-  plays: number
+  tickets: number
   created_at: string
   last_sign_in_at: string | null
   closure_requested_at: string | null
@@ -151,8 +294,8 @@ export interface MetricFigures {
   signups: number
   sessions: number
   active_players: number
-  plays: number
-  stakes_kes: number
+  tickets: number
+  tickets_kes: number
   top_ups: number
   top_ups_kes: number
   withdrawals: number
@@ -171,7 +314,11 @@ export interface MetricsSummary {
 /** One period's, or a range's, money movements in whole KES (GET /v1/staff/finance). */
 export interface Figures {
   deposits_kes: number
-  stakes_kes: number
+  ticket_sales_kes: number
+  jackpot_contributions_kes: number
+  ticket_revenue_kes: number
+  jackpot_funding_kes: number
+  jackpot_company_share_kes: number
   prizes_awarded_kes: number
   prizes_paid_kes: number
   withdrawals_kes: number
@@ -189,7 +336,7 @@ export type FinanceGroup = 'day' | 'week' | 'month'
 export interface FinancePeriod extends Figures {
   start: string
   end: string
-  plays: number
+  tickets: number
   players: number
   signups: number
 }
@@ -245,19 +392,21 @@ export interface FinanceSummary {
     player_debt_kes: number
     excise_owed_kes: number
     tax_owed_kes: number
-    prize_pools_kes: number
+    jackpots_kes: number
+    jackpots_reserved_kes: number
+    prizes_owed_kes: number
     suspense_kes: number
     mpesa_clearing_kes: number
     b2c_float_kes: number
   }
-  activity: { signups: number; plays: number; players: number }
+  activity: { signups: number; tickets: number; players: number }
   /** every journal kind posted in the range */
   by_kind: { kind: string; journals: number; debit_kes: number; credit_kes: number }[]
   /** every account as at the end of the range; balanced is false when a posting is broken */
   trial_balance: { as_at: string; accounts: TrialBalanceAccount[]; debits_kes: number; credits_kes: number; balanced: boolean }
   top_ups: TopUpFunnelPeriod[]
   payouts: PayoutFunnelPeriod[]
-  prize_pools: { type: string; balance_kes: number; funded_kes: number; paid_kes: number }[]
+  prize_pools: { type: string; balance_kes: number; contributions_kes: number; funded_kes: number; awarded_kes: number; paid_kes: number }[]
   tax: {
     withheld_kes: number
     remitted_kes: number
@@ -270,27 +419,12 @@ export interface FinanceSummary {
 /** One stored reconciliation run (GET /v1/staff/reconciliations): findings are counted per kind. */
 export interface ReconciliationRun {
   id: string
-  area: 'payments' | 'game' | 'draws' | 'payouts'
+  area: 'payments' | 'tickets' | 'draws' | 'payouts'
   ran_at: string
   ok: boolean
   mismatches: Record<string, number>
   attention: Record<string, number>
   totals: Record<string, number>
-}
-
-/** One paid play (GET /v1/staff/plays). */
-export interface PlayRow {
-  ticket_id: string
-  user_id: string
-  msisdn: string
-  full_name: string | null
-  play_date: string
-  seq: number
-  price_kes: number
-  status: 'paid' | 'refunded'
-  slot: number | null
-  lucky: boolean | null
-  created_at: string
 }
 
 /** One top-up (GET /v1/staff/topups). */
@@ -426,9 +560,8 @@ export interface SystemState {
     workers: string
     started_at: string
     version?: string
-    play_price_kes: number | null
-    wheel_slots: number | null
-    wheel_lucky_slots: number | null
+    ticket_price_kes: number | null
+    ticket_config_version: number | null
   }
   jobs: { kind: string; state: string; count: number }[]
   failed_jobs: { id: number; kind: string; state: string; attempt: number; last_error: string; at: string }[]
@@ -437,7 +570,7 @@ export interface SystemState {
   reconciliations: { area: string; ran_at: string | null; ok: boolean | null }[]
   open_alerts: number
   players: number
-  plays_today: number
+  tickets_today: number
   top_ups_pending: number
   top_ups_unconfirmed: number
   receipt_claims: number
@@ -463,9 +596,9 @@ export interface PlayerTimeline {
     result_code: number | null
     created_at: string
   }[]
-  plays: {
+  tickets: {
     count: number
-    last: { ticket_id: string; play_date: string; seq: number; price_kes: number; status: 'paid' | 'refunded'; slot: number | null; lucky: boolean | null; created_at: string }[]
+    last: { ticket_id: string; ticket_number: string; purchase_date: string; price_kes: number; status: 'paid' | 'refunded'; won_kes: number; created_at: string }[]
   }
   payouts: { id: string; kind: 'prize' | 'withdrawal'; state: string; gross_kes: number; tax_kes: number; net_kes: number; receipt: string | null; created_at: string }[]
   identity: {
@@ -475,7 +608,7 @@ export interface PlayerTimeline {
     /** every change of the account's status, newest first (ADR 0030); from is null for the first */
     status_history: { id: number; from: string | null; to: 'active' | 'suspended' | 'closed'; actor_type: 'player' | 'staff' | 'system' | null; actor: string | null; reason: string | null; at: string }[]
     /** where sign-ups and money moves came from, newest first (ADR 0031); country null when the edge said nothing */
-    locations: { id: number; action: 'signup' | 'topup' | 'play' | 'withdrawal'; country: string | null; refused: boolean; at: string }[]
+    locations: { id: number; action: 'signup' | 'topup' | 'ticket' | 'withdrawal'; country: string | null; refused: boolean; at: string }[]
     closure_requested_at: string | null
   }
   limits: {
@@ -557,7 +690,7 @@ export interface AmlRule {
 
 /** A money area's switch (ADR 0036): running, or paused by a member for a reason. */
 export interface AreaSwitch {
-  area: 'top-ups' | 'plays' | 'withdrawals' | 'payouts'
+  area: 'top-ups' | 'tickets' | 'withdrawals' | 'payouts'
   paused: boolean
   reason?: string
   changed_by?: string

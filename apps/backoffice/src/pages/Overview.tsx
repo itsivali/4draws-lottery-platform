@@ -1,19 +1,20 @@
-import { ArrowRight, Banknote, Bell, ChartSpline, Dices, Gauge, History, IdCard, Landmark, Receipt, ShieldAlert, Smartphone, Ticket, UserRound, UserX, Users, Wallet, type LucideIcon } from 'lucide-react'
+import { ArrowRight, Banknote, Bell, ChartSpline, Coins, Gauge, History, IdCard, Landmark, Receipt, ShieldAlert, Smartphone, Ticket, Trophy, UserRound, UserX, Users, Wallet, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAlertWatch } from '../alertWatch'
 import { useSession } from '../context'
 import { Coin3D, StatCard, Tilt } from '../components/polish'
 import { ReconcileCard } from '../components/Reconcile'
 import { PageHeader, SectionTitle } from '../components/ui'
-import { eat } from '../format'
+import { eat, kes } from '../format'
 import { useLoad } from '../hooks'
 import { useReviewQueue } from '../reviewQueue'
-import { roleLabels, visibleSections } from '../roles'
+import { can, holds as hasRole, roleLabels, visibleSections } from '../roles'
+import type { JackpotOverview } from '../types'
 import { Badge } from '@/components/ui/badge'
 
 const icons: Record<string, LucideIcon> = {
-  '/finance': Landmark, '/metrics': ChartSpline, '/players': UserRound, '/kyc': IdCard, '/draws': Ticket, '/payouts': Banknote, '/payments': Wallet, '/tax': Receipt, '/alerts': Bell, '/closures': UserX, '/staff': Users, '/compliance': ShieldAlert,
-  '/plays': Dices, '/topups': Smartphone, '/system': Gauge, '/activity': History,
+  '/finance': Landmark, '/metrics': ChartSpline, '/players': UserRound, '/kyc': IdCard, '/draws': Trophy, '/payouts': Banknote, '/payments': Wallet, '/tax': Receipt, '/alerts': Bell, '/closures': UserX, '/staff': Users, '/compliance': ShieldAlert,
+  '/tickets': Ticket, '/jackpots': Coins, '/topups': Smartphone, '/system': Gauge, '/activity': History,
 }
 
 const blurbs: Record<string, string> = {
@@ -21,7 +22,7 @@ const blurbs: Record<string, string> = {
   '/metrics': 'How the web and mobile apps are used, per platform.',
   '/players': 'Look any player up; suspend or reinstate an account.',
   '/kyc': 'Compare submissions with the national ID and decide.',
-  '/draws': 'Sign frozen draws and approve conducted ones.',
+  '/draws': 'Sign frozen draws, approve conducted ones and reveal the winning tickets.',
   '/payouts': 'Approve large withdrawals; settle unclear ones.',
   '/payments': 'Reconciliations, reversals and suspense.',
   '/tax': 'Prepare KRA batches and record remittances.',
@@ -29,7 +30,8 @@ const blurbs: Record<string, string> = {
   '/closures': 'Close accounts whose holders asked.',
   '/staff': 'Invite members, set roles and passwords.',
   '/compliance': 'Monitoring cases, holds on players’ money, and the rules.',
-  '/plays': 'Every spin: who played, what the wheel landed on, and the proof it was fair.',
+  '/tickets': 'Every ticket by number: its player, its four draws and what it won.',
+  '/jackpots': 'The four jackpots from the ledger, manual funding, history and configuration.',
   '/topups': 'M-Pesa prompts and their receipts; credit, close or reverse one.',
   '/system': 'Health, background jobs and switches that pause money areas.',
   '/activity': 'Who did what, and when: the audit log of every staff action.',
@@ -54,6 +56,10 @@ export function OverviewPage() {
   const caseRows = Array.isArray(cases.data?.cases) ? cases.data.cases : undefined
   const heldRows = Array.isArray(held.data?.payouts) ? held.data.payouts : undefined
   const holds = caseRows?.filter((c) => c.hold).length ?? 0
+  const seesJackpots = can(me.roles, 'staff') || hasRole(me.roles, 'jackpot_manager')
+  const jackpots = useLoad((signal) => (seesJackpots
+    ? api.get<{ pools: JackpotOverview[] }>('/v1/staff/jackpots', undefined, { signal })
+    : Promise.resolve({ pools: [] as JackpotOverview[] })), [seesJackpots])
   return (
     <section>
       <PageHeader title={`Welcome back, ${first}`}>
@@ -84,6 +90,20 @@ export function OverviewPage() {
         </li>
       </ul>
 
+      {seesJackpots ? (
+        <>
+          <SectionTitle>The raffle now</SectionTitle>
+          <ul className="grid list-none gap-4 p-0 sm:grid-cols-2 xl:grid-cols-4">
+            {(jackpots.data?.pools ?? []).map((o) => (
+              <li key={o.pool}>
+                <StatCard title={`${o.pool.charAt(0).toUpperCase()}${o.pool.slice(1)} jackpot`} to="/jackpots" value={kes(o.available_kes)}
+                  note={o.current_draw ? `Draw ${o.current_draw.period_start}${o.current_draw.period_end !== o.current_draw.period_start ? ` – ${o.current_draw.period_end}` : ''} · ${o.current_draw.status}${o.outstanding_kes > 0 ? ` · ${kes(o.outstanding_kes)} owed to winners` : ''}` : 'No draw open yet'} />
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+
       <SectionTitle>Sections</SectionTitle>
       <p className="-mt-1 mb-4 text-[14px] text-muted-foreground">Where each kind of work is done. Only the sections your roles open are shown.</p>
       <ul className="grid list-none gap-4 p-0 sm:grid-cols-2 xl:grid-cols-3">
@@ -109,7 +129,8 @@ export function OverviewPage() {
       <SectionTitle>Reconciliations</SectionTitle>
       <p className="-mt-1 mb-4 text-[14px] text-muted-foreground">Check the books against M-Pesa and the ledger now, without waiting for the scheduled run.</p>
       <div className="grid gap-4 lg:grid-cols-2">
-        <ReconcileCard path="/v1/staff/draws/reconcile" title="Draws reconciliation" description="Entries, seeds and prize pools against the ledger." />
+        <ReconcileCard path="/v1/staff/tickets/reconcile" title="Tickets reconciliation" description="Every ticket's purchase, allocation and four draws against the ledger." />
+        <ReconcileCard path="/v1/staff/draws/reconcile" title="Draws reconciliation" description="Entries, seeds, jackpot reservations and prizes against the ledger." />
         <ReconcileCard path="/v1/staff/payouts/reconcile" title="Payouts reconciliation" description="Payouts against M-Pesa and the ledger." />
       </div>
     </section>

@@ -263,9 +263,12 @@ function FinanceData({ from, to, group }: { from: string; to: string; group: Fin
               <SectionTitle className="mt-6">{shortDay(s.from)} – {shortDay(s.to)}</SectionTitle>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <Stat label="Deposits" value={s.totals.deposits_kes} note={s.totals.reversals_kes ? `${kes(s.totals.reversals_kes)} reversed` : undefined} />
-                <Stat label="Stakes" value={s.totals.stakes_kes} note={`${count(s.activity.plays)} plays by ${count(s.activity.players)} players`} />
+                <Stat label="Ticket sales" value={s.totals.ticket_sales_kes} note={`${count(s.activity.tickets)} tickets by ${count(s.activity.players)} players`} />
+                <Stat label="To the jackpots" value={s.totals.jackpot_contributions_kes} note={`and ${kes(s.totals.ticket_revenue_kes)} to the operator`} />
+                <Stat label="Jackpot funding" value={s.totals.jackpot_funding_kes} note="manually recorded, not verified" />
                 <Stat label="Prizes awarded" value={s.totals.prizes_awarded_kes} note={`${kes(s.totals.prizes_paid_kes)} paid out`} />
-                <Stat label="Gross gaming revenue" value={s.totals.ggr_kes} note="stakes less prizes awarded" emphasis />
+                <Stat label="Company share of jackpots" value={s.totals.jackpot_company_share_kes} note="at each draw's approval" />
+                <Stat label="Gross gaming revenue" value={s.totals.ggr_kes} note="ticket sales less prizes awarded" emphasis />
                 <Stat label="Withdrawals" value={s.totals.withdrawals_kes} />
                 <Stat label="Excise (operator pays)" value={s.totals.excise_kes} />
                 <Stat label="Tax withheld from prizes" value={s.totals.tax_withheld_kes} note={`${kes(s.totals.tax_remitted_kes)} remitted`} />
@@ -273,13 +276,13 @@ function FinanceData({ from, to, group }: { from: string; to: string; group: Fin
               </div>
 
               <LineChart
-                title={`Deposits, stakes, prizes paid and withdrawals per ${unit} (KES)`}
+                title={`Deposits, ticket sales, prizes paid and withdrawals per ${unit} (KES)`}
                 days={starts}
                 dayLabel={label}
                 format={kes}
                 series={[
                   { key: 'deposits', label: 'Deposits', color: 'var(--chart-1)', values: s.periods.map((d) => d.deposits_kes) },
-                  { key: 'stakes', label: 'Stakes', color: 'var(--chart-2)', values: s.periods.map((d) => d.stakes_kes) },
+                  { key: 'tickets', label: 'Ticket sales', color: 'var(--chart-2)', values: s.periods.map((d) => d.ticket_sales_kes) },
                   { key: 'prizes', label: 'Prizes paid', color: 'var(--chart-3)', values: s.periods.map((d) => d.prizes_paid_kes) },
                   { key: 'withdrawals', label: 'Withdrawals', color: 'var(--chart-4)', values: s.periods.map((d) => d.withdrawals_kes) },
                 ]}
@@ -290,7 +293,7 @@ function FinanceData({ from, to, group }: { from: string; to: string; group: Fin
                 categoryLabel={label}
                 format={kes}
                 series={[{ key: 'ggr', label: 'GGR', color: 'var(--chart-2)', values: s.periods.map((d) => d.ggr_kes) }]}
-                note="Stakes less prizes awarded; a period in which more was awarded than staked goes below the line."
+                note="Ticket sales less prizes awarded; a period in which more was awarded than sold goes below the line."
               />
 
               <SectionTitle>Now</SectionTitle>
@@ -298,26 +301,28 @@ function FinanceData({ from, to, group }: { from: string; to: string; group: Fin
                 <Stat label="Owed to players" value={s.balances.owed_to_players_kes} note="wallet balances" />
                 <Stat label="Excise owed to KRA" value={s.balances.excise_owed_kes} />
                 <Stat label="Withheld tax owed to KRA" value={s.balances.tax_owed_kes} />
-                <Stat label="Prize pools" value={s.balances.prize_pools_kes} note="set aside, not yet paid" />
+                <Stat label="Jackpots" value={s.balances.jackpots_kes} note="available in the four pools" />
+                <Stat label="Reserved for draws" value={s.balances.jackpots_reserved_kes} note="frozen draws not yet approved" />
+                <Stat label="Prizes owed" value={s.balances.prizes_owed_kes} note="awarded, not yet paid" />
                 <Stat label="Player debt" value={s.balances.player_debt_kes} note="from reversed top-ups" />
                 <Stat label="Unmatched paybill" value={s.balances.suspense_kes} note="in suspense" />
                 <Stat label="M-Pesa clearing" value={s.balances.mpesa_clearing_kes} note="confirmed by M-Pesa, not yet settled" />
                 <Stat label="B2C float" value={s.balances.b2c_float_kes} note="negative: paid out beyond what was funded" />
               </div>
 
-              <Frame caption={`Per ${unit}`} description="Money in and out for each period of the range: deposits, stakes, prizes, withdrawals, reversals, tax and what the platform kept.">
-                <Head first="Period" columns={['Deposits', 'Stakes', 'Prizes awarded', 'Prizes paid', 'Withdrawals', 'GGR', 'Plays', 'Players', 'New players']} />
+              <Frame caption={`Per ${unit}`} description="Money in and out for each period of the range: deposits, ticket sales, prizes, withdrawals, reversals, tax and what the platform kept.">
+                <Head first="Period" columns={['Deposits', 'Ticket sales', 'Prizes awarded', 'Prizes paid', 'Withdrawals', 'GGR', 'Tickets', 'Players', 'New players']} />
                 <TableBody>
                   {[...s.periods].reverse().map((d: FinancePeriod) => (
                     <TableRow key={d.start}>
                       <TableHead scope="row" className="font-medium text-foreground">{label(d.start)}</TableHead>
                       <TableCell className={num}>{count(d.deposits_kes)}</TableCell>
-                      <TableCell className={num}>{count(d.stakes_kes)}</TableCell>
+                      <TableCell className={num}>{count(d.ticket_sales_kes)}</TableCell>
                       <TableCell className={num}>{count(d.prizes_awarded_kes)}</TableCell>
                       <TableCell className={num}>{count(d.prizes_paid_kes)}</TableCell>
                       <TableCell className={num}>{count(d.withdrawals_kes)}</TableCell>
                       <TableCell className={cn(num, 'font-medium')}>{count(d.ggr_kes)}</TableCell>
-                      <TableCell className={num}>{count(d.plays)}</TableCell>
+                      <TableCell className={num}>{count(d.tickets)}</TableCell>
                       <TableCell className={num}>{count(d.players)}</TableCell>
                       <TableCell className={num}>{count(d.signups)}</TableCell>
                     </TableRow>
@@ -327,12 +332,12 @@ function FinanceData({ from, to, group }: { from: string; to: string; group: Fin
                   <TableRow>
                     <TableHead scope="row" className="font-semibold text-foreground">Total</TableHead>
                     <TableCell className={num}>{count(s.totals.deposits_kes)}</TableCell>
-                    <TableCell className={num}>{count(s.totals.stakes_kes)}</TableCell>
+                    <TableCell className={num}>{count(s.totals.ticket_sales_kes)}</TableCell>
                     <TableCell className={num}>{count(s.totals.prizes_awarded_kes)}</TableCell>
                     <TableCell className={num}>{count(s.totals.prizes_paid_kes)}</TableCell>
                     <TableCell className={num}>{count(s.totals.withdrawals_kes)}</TableCell>
                     <TableCell className={cn(num, 'font-semibold')}>{count(s.totals.ggr_kes)}</TableCell>
-                    <TableCell className={num}>{count(s.activity.plays)}</TableCell>
+                    <TableCell className={num}>{count(s.activity.tickets)}</TableCell>
                     <TableCell className={num}>{count(s.activity.players)}</TableCell>
                     <TableCell className={num}>{count(s.activity.signups)}</TableCell>
                   </TableRow>
@@ -403,16 +408,18 @@ function FinanceData({ from, to, group }: { from: string; to: string; group: Fin
                 <Stat label="Oldest unremitted" value={s.tax.oldest_unremitted_age_seconds === null ? 'Nothing owed' : duration(s.tax.oldest_unremitted_age_seconds)} note={s.tax.oldest_unremitted_age_seconds === null ? undefined : 'since the prize was paid'} tone={(s.tax.oldest_unremitted_age_seconds ?? 0) > 20 * 86_400 ? 'warning' : undefined} />
               </div>
 
-              <Frame caption="Prize pools" description="What each prize pool holds now: the share of stakes set aside for prizes, less what has been awarded.">
-                <Head first="Pool" columns={['Balance now', 'Funded in the range', 'Paid in the range']} />
+              <Frame caption="Jackpots" description="Each jackpot's available balance now and what moved in the range: ticket contributions, manual funding (not independently verified), prizes awarded and prizes paid. The Jackpots page has every movement.">
+                <Head first="Jackpot" columns={['Available now', 'From tickets', 'Manual funding', 'Awarded', 'Paid']} />
                 <TableBody>
                   {s.prize_pools.length === 0 ? (
-                    <TableRow><TableCell colSpan={4} className="py-8 text-center text-muted-foreground">No prize pool has been funded yet.</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={6} className="py-8 text-center text-muted-foreground">No jackpot has moved yet.</TableCell></TableRow>
                   ) : s.prize_pools.map((p) => (
                     <TableRow key={p.type}>
                       <TableHead scope="row" className="font-medium capitalize text-foreground">{p.type}</TableHead>
                       <TableCell className={num}>{kes(p.balance_kes)}</TableCell>
+                      <TableCell className={num}>{kes(p.contributions_kes)}</TableCell>
                       <TableCell className={num}>{kes(p.funded_kes)}</TableCell>
+                      <TableCell className={num}>{kes(p.awarded_kes)}</TableCell>
                       <TableCell className={num}>{kes(p.paid_kes)}</TableCell>
                     </TableRow>
                   ))}
