@@ -53,6 +53,7 @@ func ticketProblem(w http.ResponseWriter, err error) bool {
 		{tickets.ErrReason, p{http.StatusBadRequest, "reason-required", "A reason of 1 to 500 characters is required"}},
 		{tickets.ErrConfig, p{http.StatusBadRequest, "invalid-config", err.Error()}},
 		{draws.ErrPoolRule, p{http.StatusBadRequest, "invalid-pool-rule", err.Error()}},
+		{tickets.ErrPlan, p{http.StatusBadRequest, "invalid-plan", err.Error()}},
 		{jackpots.ErrPool, p{http.StatusBadRequest, "invalid-pool", "Pool is daily, weekly, monthly or quarterly"}},
 		{jackpots.ErrFundingType, p{http.StatusBadRequest, "invalid-funding-type", "Funding type is opening or additional"}},
 		{jackpots.ErrSource, p{http.StatusBadRequest, "invalid-source", "Source is mpesa, bank or other"}},
@@ -312,6 +313,26 @@ func (h *handlers) staffNewPoolRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, rule)
+}
+
+// staffSavePlan saves what the split calculator shows: the ticket split and every draw type's pool rule, all taking
+// effect from the same instant (now, unless effective_from names a later one).
+func (h *handlers) staffSavePlan(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		tickets.Plan
+		Reason string `json:"reason"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	cfg, rules, err := h.StaffServices.Tickets.SavePlan(r.Context(), in.Plan, member(r).Operator(), in.Reason)
+	if err != nil {
+		if !ticketProblem(w, err) {
+			staffError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"config": cfg, "rules": rules})
 }
 
 func (h *handlers) staffJackpots(w http.ResponseWriter, r *http.Request) {

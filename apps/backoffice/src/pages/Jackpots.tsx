@@ -3,6 +3,7 @@ import { HandCoins, Info, Landmark, ScrollText } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Actions, DataTable, Stack } from '../components/DataTable'
+import { SplitCalculator } from '../components/SplitCalculator'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { Empty, Loaded, Mono, PageHeader, Pill, SectionTitle } from '../components/ui'
 import { useSession } from '../context'
@@ -405,6 +406,7 @@ export function JackpotsPage() {
           <TabsTrigger value="overview" className="cursor-pointer">Overview</TabsTrigger>
           <TabsTrigger value="funding" className="cursor-pointer">Funding</TabsTrigger>
           <TabsTrigger value="history" className="cursor-pointer">History</TabsTrigger>
+          <TabsTrigger value="calculator" className="cursor-pointer">Split calculator</TabsTrigger>
           <TabsTrigger value="configuration" className="cursor-pointer">Configuration</TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="mt-4">
@@ -414,6 +416,7 @@ export function JackpotsPage() {
         </TabsContent>
         <TabsContent value="funding" className="mt-4"><Funding manager={manager} openJournal={setJournal} /></TabsContent>
         <TabsContent value="history" className="mt-4"><History openJournal={setJournal} /></TabsContent>
+        <TabsContent value="calculator" className="mt-4"><SplitCalculator /></TabsContent>
         <TabsContent value="configuration" className="mt-4"><Configuration /></TabsContent>
       </Tabs>
     </section>

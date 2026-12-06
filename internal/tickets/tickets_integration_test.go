@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/itsivali/4draws-lottery-platform/internal/audit"
+	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/clock"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/testpg"
@@ -252,6 +253,87 @@ func TestBuy_TheDailyCapAndTheConfigurationVersionInForce(t *testing.T) {
 	e.clk.Set(time.Date(2030, 1, 8, 21, 0, 0, 0, time.UTC)) // 00:00 EAT on the 9th
 	if _, err := e.svc.Buy(ctx, u, 1, "d"); err != nil {
 		t.Fatalf("next day: %v", err)
+	}
+	if r, err := e.svc.Reconcile(ctx); err != nil || !r.OK {
+		t.Fatalf("reconciliation %+v %v", r, err)
+	}
+}
+
+func middlePlan(from time.Time) tickets.Plan {
+	rules := make([]draws.PoolRule, 0, 4)
+	for _, t := range draws.Types {
+		rules = append(rules, draws.PoolRule{DrawType: t, PayoutBps: 8000, CompanyBps: 2000, Weights: []int{75, 50, 25}})
+	}
+	return tickets.Plan{
+		Config: tickets.Config{PriceKES: 50, DailyKES: 14, WeeklyKES: 11, MonthlyKES: 8, QuarterlyKES: 7, OperatorKES: 10,
+			MaxPerPurchase: 10, MaxPerDay: 50, EffectiveFrom: from},
+		Rules:       rules,
+		Assumptions: map[string]any{"tickets_per_day": 1000, "cost_per_ticket_kes": 5},
+	}
+}
+
+func TestSavePlan_TheSplitAndEveryPoolRuleTakeEffectTogether(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	configs := func() int { return e.count(t, `SELECT count(*) FROM tickets.ticket_configs`) }
+	rules := func() int { return e.count(t, `SELECT count(*) FROM draws.pool_rules`) }
+	c0, r0 := configs(), rules()
+
+	// a plan with one bad rule writes nothing at all: not the split, not the other rules
+	bad := middlePlan(time.Time{})
+	bad.Rules[3].Weights = []int{75, 0}
+	if _, _, err := e.svc.SavePlan(ctx, bad, "staff:admin", "try"); !errors.Is(err, draws.ErrPoolRule) {
+		t.Fatalf("a bad rule: %v", err)
+	}
+	short := middlePlan(time.Time{})
+	short.Rules = short.Rules[:3]
+	if _, _, err := e.svc.SavePlan(ctx, short, "staff:admin", "try"); !errors.Is(err, tickets.ErrPlan) {
+		t.Fatalf("three rules: %v", err)
+	}
+	twice := middlePlan(time.Time{})
+	twice.Rules[3] = twice.Rules[0]
+	if _, _, err := e.svc.SavePlan(ctx, twice, "staff:admin", "try"); !errors.Is(err, tickets.ErrPlan) {
+		t.Fatalf("a draw type twice: %v", err)
+	}
+	wrongSum := middlePlan(time.Time{})
+	wrongSum.Config.OperatorKES = 11
+	if _, _, err := e.svc.SavePlan(ctx, wrongSum, "staff:admin", "try"); !errors.Is(err, tickets.ErrConfig) {
+		t.Fatalf("a split that is not the price: %v", err)
+	}
+	if _, _, err := e.svc.SavePlan(ctx, middlePlan(time.Time{}), "staff:admin", " "); !errors.Is(err, tickets.ErrReason) {
+		t.Fatalf("no reason: %v", err)
+	}
+	if configs() != c0 || rules() != r0 {
+		t.Fatalf("a refused plan left versions behind: %d %d", configs()-c0, rules()-r0)
+	}
+
+	// no start: everything takes effect now, at one instant
+	now, _ := e.clk.Now(ctx, nil)
+	cfg, saved, err := e.svc.SavePlan(ctx, middlePlan(time.Time{}), "staff:admin", "middle ground until the owner decides")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Version != 2 || !cfg.EffectiveFrom.Equal(now) || cfg.DailyKES != 14 || cfg.OperatorKES != 10 || len(saved) != 4 {
+		t.Fatalf("saved %+v %+v", cfg, saved)
+	}
+	for i, r := range saved {
+		if r.DrawType != draws.Types[i] || r.Version != 2 || !r.EffectiveFrom.Equal(now) || r.PayoutBps != 8000 {
+			t.Fatalf("rule %+v", r)
+		}
+	}
+	u := e.player(t, 500)
+	p, err := e.svc.Buy(ctx, u, 1, "after-the-plan")
+	if err != nil || p.Tickets[0].ConfigVersion != 2 {
+		t.Fatalf("a ticket bought after the plan: %+v %v", p, err)
+	}
+
+	// a later start is kept as given and may not be in the past
+	later := now.Add(48 * time.Hour)
+	if cfg, _, err := e.svc.SavePlan(ctx, middlePlan(later), "staff:admin", "from the day after tomorrow"); err != nil || !cfg.EffectiveFrom.Equal(later) {
+		t.Fatalf("a later plan: %+v %v", cfg, err)
+	}
+	if _, _, err := e.svc.SavePlan(ctx, middlePlan(now.Add(-time.Hour)), "staff:admin", "backdated"); !errors.Is(err, tickets.ErrConfig) {
+		t.Fatalf("a backdated plan: %v", err)
 	}
 	if r, err := e.svc.Reconcile(ctx); err != nil || !r.OK {
 		t.Fatalf("reconciliation %+v %v", r, err)

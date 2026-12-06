@@ -109,7 +109,7 @@ func TestAPI_TicketsAreThePlayersOwnAndTheWheelIsGone(t *testing.T) {
 	}
 	jp := e.do(t, http.MethodGet, "/v1/jackpots", "", nil)
 	pools, _ := jp.Body["jackpots"].([]any)
-	if jp.Code != http.StatusOK || len(pools) != 4 || pools[0].(map[string]any)["jackpot_kes"] != float64(20) || pools[1].(map[string]any)["jackpot_kes"] != float64(16) ||
+	if jp.Code != http.StatusOK || len(pools) != 4 || pools[0].(map[string]any)["jackpot_kes"] != float64(28) || pools[1].(map[string]any)["jackpot_kes"] != float64(22) ||
 		pools[0].(map[string]any)["entries"] != float64(2) {
 		t.Fatalf("jackpots: %d %s", jp.Code, jp.Raw)
 	}
@@ -193,6 +193,28 @@ func TestStaffAPI_RefundsAndConfigurationAreForAdmins(t *testing.T) {
 	}
 	if l := e.do(t, http.MethodGet, "/v1/staff/config/pools", e.member(staff.Staff), nil); l.Code != http.StatusOK || len(l.Body["rules"].([]any)) != 4 {
 		t.Fatalf("pool rules: %d %s", l.Code, l.Raw)
+	}
+
+	// the split calculator: the split and the four pool rules in one request, admins only
+	rules := []map[string]any{}
+	for _, dt := range []string{"daily", "weekly", "monthly", "quarterly"} {
+		rules = append(rules, map[string]any{"draw_type": dt, "payout_bps": 8000, "company_bps": 2000, "weights": []int{75, 50, 25}})
+	}
+	plan := map[string]any{
+		"config": map[string]any{"price_kes": 50, "daily_kes": 14, "weekly_kes": 11, "monthly_kes": 8, "quarterly_kes": 7, "operator_kes": 10,
+			"max_per_purchase": 10, "max_per_day": 50, "effective_from": "2030-02-01T00:00:00+03:00"},
+		"rules": rules, "assumptions": map[string]any{"tickets_per_day": 1000}, "reason": "middle ground",
+	}
+	if c := e.do(t, http.MethodPost, "/v1/staff/config/split", e.member(staff.Staff), plan); c.Code != http.StatusForbidden {
+		t.Fatalf("staff saved a split: %d", c.Code)
+	}
+	sp := e.do(t, http.MethodPost, "/v1/staff/config/split", e.member(staff.Admin), plan)
+	if sp.Code != http.StatusCreated || sp.Body["config"].(map[string]any)["version"] != float64(3) || len(sp.Body["rules"].([]any)) != 4 {
+		t.Fatalf("split: %d %s", sp.Code, sp.Raw)
+	}
+	plan["rules"] = rules[:3]
+	if c := e.do(t, http.MethodPost, "/v1/staff/config/split", e.member(staff.Admin), plan); c.Code != http.StatusBadRequest || !hasType(c, "invalid-plan") {
+		t.Fatalf("a plan without the quarterly rule: %d %s", c.Code, c.Raw)
 	}
 }
 

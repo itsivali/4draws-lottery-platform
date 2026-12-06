@@ -53,17 +53,8 @@ var ErrPoolRule = errors.New("draws: a pool rule needs a known draw type, payout
 
 // NewPoolRule adds a version of a draw type's pool rule from effectiveFrom on. Draws already frozen keep theirs.
 func (s *Service) NewPoolRule(ctx context.Context, r PoolRule, operator, reason string, aw *audit.Writer) (PoolRule, error) {
-	reason = strings.TrimSpace(reason)
-	if ledger.PoolAccount(r.DrawType) == "" || r.PayoutBps < 0 || r.CompanyBps < 0 || r.PayoutBps+r.CompanyBps > BasisPoints ||
-		len(r.Weights) == 0 || len(r.Weights) > 20 || reason == "" || len([]rune(reason)) > 500 || strings.TrimSpace(operator) == "" {
-		return PoolRule{}, ErrPoolRule
-	}
-	weights := make([]int32, len(r.Weights))
-	for i, w := range r.Weights {
-		if w < 1 || w > MaxWeight {
-			return PoolRule{}, ErrPoolRule
-		}
-		weights[i] = int32(w) //nolint:gosec // bounded above
+	if err := r.check(operator, reason); err != nil {
+		return PoolRule{}, err
 	}
 	var out PoolRule
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -71,21 +62,53 @@ func (s *Service) NewPoolRule(ctx context.Context, r PoolRule, operator, reason 
 		if err != nil {
 			return err
 		}
-		if r.EffectiveFrom.Before(now) {
+		out, err = InsertPoolRule(ctx, tx, now, r, operator, reason, aw)
+		return err
+	})
+	return out, err
+}
+
+// check validates a pool rule version before it is written.
+func (r PoolRule) check(operator, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if ledger.PoolAccount(r.DrawType) == "" || r.PayoutBps < 0 || r.CompanyBps < 0 || r.PayoutBps+r.CompanyBps > BasisPoints ||
+		len(r.Weights) == 0 || len(r.Weights) > 20 || reason == "" || len([]rune(reason)) > 500 || strings.TrimSpace(operator) == "" {
+		return ErrPoolRule
+	}
+	for _, w := range r.Weights {
+		if w < 1 || w > MaxWeight {
 			return ErrPoolRule
 		}
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('draws.pool_rules'))"); err != nil {
-			return err
-		}
-		row, err := store.New(tx).InsertPoolRule(ctx, store.InsertPoolRuleParams{DrawType: r.DrawType, PayoutBps: int32(r.PayoutBps), //nolint:gosec // checked
-			CompanyBps: int32(r.CompanyBps), Weights: weights, EffectiveFrom: r.EffectiveFrom, Reason: reason, CreatedBy: operator, CreatedAt: now}) //nolint:gosec // checked
-		if err != nil {
-			return err
-		}
-		out = toRule(row)
-		return aw.Record(ctx, tx, audit.Event{ActorType: audit.Staff, ActorID: operator, Action: "config.pool_rule", EntityType: "pool_rule",
-			EntityID: out.ID, Details: map[string]any{"draw_type": out.DrawType, "version": out.Version, "payout_bps": out.PayoutBps,
-				"company_bps": out.CompanyBps, "weights": out.Weights, "effective_from": out.EffectiveFrom, "reason": reason}})
-	})
+	}
+	return nil
+}
+
+// InsertPoolRule writes a pool rule version inside tx (now is the transaction's clock) and records it in the audit
+// trail. It takes the pool rules' lock, so concurrent versions are numbered one after the other. Callers that change
+// the ticket split in the same transaction (tickets.SavePlan) use it so that both take effect together or not at all.
+func InsertPoolRule(ctx context.Context, tx pgx.Tx, now time.Time, r PoolRule, operator, reason string, aw *audit.Writer) (PoolRule, error) {
+	if err := r.check(operator, reason); err != nil {
+		return PoolRule{}, err
+	}
+	reason = strings.TrimSpace(reason)
+	if r.EffectiveFrom.Before(now) {
+		return PoolRule{}, ErrPoolRule
+	}
+	weights := make([]int32, len(r.Weights))
+	for i, w := range r.Weights {
+		weights[i] = int32(w) //nolint:gosec // bounded by check
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('draws.pool_rules'))"); err != nil {
+		return PoolRule{}, err
+	}
+	row, err := store.New(tx).InsertPoolRule(ctx, store.InsertPoolRuleParams{DrawType: r.DrawType, PayoutBps: int32(r.PayoutBps), //nolint:gosec // checked
+		CompanyBps: int32(r.CompanyBps), Weights: weights, EffectiveFrom: r.EffectiveFrom, Reason: reason, CreatedBy: operator, CreatedAt: now}) //nolint:gosec // checked
+	if err != nil {
+		return PoolRule{}, err
+	}
+	out := toRule(row)
+	err = aw.Record(ctx, tx, audit.Event{ActorType: audit.Staff, ActorID: operator, Action: "config.pool_rule", EntityType: "pool_rule",
+		EntityID: out.ID, Details: map[string]any{"draw_type": out.DrawType, "version": out.Version, "payout_bps": out.PayoutBps,
+			"company_bps": out.CompanyBps, "weights": out.Weights, "effective_from": out.EffectiveFrom, "reason": reason}})
 	return out, err
 }

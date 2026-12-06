@@ -348,7 +348,9 @@ func TestLedgerWallet_Property_RandomSequencesKeepEverythingBalanced(t *testing.
 				i := rapid.IntRange(0, len(stakes)-1).Draw(rt, "i")
 				s := stakes[i]
 				stakes = append(stakes[:i], stakes[i+1:]...)
-				step("refund", func() (ledger.Posting, error) { return ledger.TicketRefund(s.ref, s.user, ledger.Split{Operator: s.amount}, "test") }, func(ledger.Posting) {})
+				step("refund", func() (ledger.Posting, error) {
+					return ledger.TicketRefund(s.ref, s.user, ledger.Split{Operator: s.amount}, "test")
+				}, func(ledger.Posting) {})
 			},
 			"withdraw": func(rt *rapid.T) {
 				u := rapid.SampledFrom(users).Draw(rt, "user")

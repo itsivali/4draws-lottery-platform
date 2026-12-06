@@ -30,9 +30,19 @@ change (trigger); only `paid → refunded` is allowed, through a staff refund wh
 monthly, quarterly, operator) whose sum the database requires to equal the price, purchase and daily caps, effective
 from an instant that may not be in the past. A ticket records the version it was sold under, so a new version never
 changes an issued ticket. `draws.pool_rules`: per draw type, the payout share and the company share of the pool (basis
-points, sum at most 10,000), the rank weights, effective from an instant. Version 1 (placeholder split, owner's 80/20):
-price 50 = daily 10 + weekly 8 + monthly 6 + quarterly 6 + operator 20; every draw type pays out 8,000 bp to winners
-with weights 75/50/25 and gives 2,000 bp to the company.
+points, sum at most 10,000), the rank weights, effective from an instant. Version 1 (the middle ground the owner chose
+on 2026-12-06 until a final split is decided, with the owner's 80/20): price 50 = daily 14 + weekly 11 + monthly 8 +
+quarterly 7 + operator 10; every draw type pays out 8,000 bp to winners with weights 75/50/25 and gives 2,000 bp to the
+company. Over time that returns 64% of the price to players (32 of 50) and leaves the company 36% (10 a ticket and 20%
+of the 40 that goes to the jackpots), before running costs.
+
+**The split calculator saves a whole split at once.** The back office's Jackpots → Split calculator shows what a split
+adds up to (return to players, company take, jackpot and prize sizes at a given number of tickets a day, prizes after
+withholding, rounded exactly as the server rounds) and lets an admin save it. `POST /v1/staff/config/split` writes the
+ticket configuration and all four pool rules in one transaction, from the same instant (now unless a later one is
+given): either all take effect or none do. New tickets use the split at once; each draw uses the pool rule in force
+when its entries close, so the draws open at the time follow the new rule. The calculator's assumptions (tickets a day,
+costs, tax) change nothing and are kept only in the audit record of the save.
 
 **Periods are shared calendar periods in Africa/Nairobi** (ADR 0017 superseded): the day; the week Monday 00:00 to
 Sunday 24:00; the calendar month; the calendar quarter. A ticket belongs to the periods containing the Nairobi instant

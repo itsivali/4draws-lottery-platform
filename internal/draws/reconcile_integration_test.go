@@ -70,10 +70,10 @@ func TestReconcile_CleanAtEveryStepOfTheLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// approved: a 120 base gives a fund of 96 and the company 24; one player can win only the first prize (75 of the
-	// 150 weight: 48), so the other 48 returns to the jackpot
+	// approved: a 128 base gives a fund of 102 and the company 25, leaving 1; one player can win only the first prize
+	// (75 of the 150 weight: 51), so the other 51 returns to the jackpot beside that 1
 	r := e.reconcileOK(t)
-	if r.Totals["draws_checked"] != 1 || r.Totals["entries_checked"] != 2 || r.Totals["PRIZES_PAYABLE_DAILY"] != 48 || r.Totals["PRIZE_POOL_DAILY"] != 48 {
+	if r.Totals["draws_checked"] != 1 || r.Totals["entries_checked"] != 2 || r.Totals["PRIZES_PAYABLE_DAILY"] != 51 || r.Totals["PRIZE_POOL_DAILY"] != 52 {
 		t.Fatalf("totals %+v", r.Totals)
 	}
 }

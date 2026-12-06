@@ -238,19 +238,20 @@ func TestDraw_FullLifecycleFromTicketsToAnApprovedResult(t *testing.T) {
 			}
 		}
 	}
-	// six tickets of KES 50: 10, 8, 6 and 6 to the jackpots, 20 to the operator, each counted once
-	if e.account(t, "PRIZE_POOL_DAILY") != 10_060 || e.account(t, "PRIZE_POOL_WEEKLY") != 48 || e.account(t, "PRIZE_POOL_MONTHLY") != 36 ||
-		e.account(t, "PRIZE_POOL_QUARTERLY") != 36 || e.account(t, "TICKET_REVENUE") != 120 || e.account(t, "TICKET_SALES_CLEARING") != 0 {
+	// six tickets of KES 50: 14, 11, 8 and 7 to the jackpots, 10 to the operator, each counted once
+	if e.account(t, "PRIZE_POOL_DAILY") != 10_084 || e.account(t, "PRIZE_POOL_WEEKLY") != 66 || e.account(t, "PRIZE_POOL_MONTHLY") != 48 ||
+		e.account(t, "PRIZE_POOL_QUARTERLY") != 42 || e.account(t, "TICKET_REVENUE") != 60 || e.account(t, "TICKET_SALES_CLEARING") != 0 {
 		t.Fatal("ticket proceeds not allocated exactly once")
 	}
 
 	e.clk.Set(nairobi(2026, 10, 25, 0, 6)) // after 00:05: the day's draw freezes
 	e.schedule(t)
 	d := e.draw(t, "daily", "2026-10-24", "frozen")
-	if d.Entries != 6 || len(d.SeedCommit) != 64 || d.RoundAt == nil || *d.PoolBaseKES != 10_060 || *d.PrizeFundKES != 8_048 || *d.CompanyShareKES != 2_012 {
+	if d.Entries != 6 || len(d.SeedCommit) != 64 || d.RoundAt == nil || *d.PoolBaseKES != 10_084 || *d.PrizeFundKES != 8_067 || *d.CompanyShareKES != 2_016 {
 		t.Fatalf("frozen: %+v", d)
 	}
-	if e.account(t, "PRIZE_POOL_DAILY") != 0 || e.account(t, "PRIZE_RESERVED_DAILY") != 10_060 {
+	// 10,084 x 80% = 8,067.2 and x 20% = 2,016.8 round down: the odd shilling stays in the jackpot
+	if e.account(t, "PRIZE_POOL_DAILY") != 1 || e.account(t, "PRIZE_RESERVED_DAILY") != 10_083 {
 		t.Fatal("the reservation did not move the jackpot")
 	}
 	if want := drand.Quicknet.RoundAt(nairobi(2026, 10, 25, 9, 0)); d.BeaconRound != int64(want) { //nolint:gosec // test round
@@ -287,10 +288,11 @@ func TestDraw_FullLifecycleFromTicketsToAnApprovedResult(t *testing.T) {
 	e.clk.Set(nairobi(2026, 10, 25, 9, 1))
 	e.schedule(t)
 	d = e.draw(t, "daily", "2026-10-24", "conducted")
-	// three different players win; 8,048 split 75/50/25 is 4,024, 2,682.67 and 1,341.33: the spare shilling goes to rank 2
+	// three different players win; 8,067 split 75/50/25 is 4,033.5, 2,689 and 1,344.5: ranks 1 and 3 tie for the spare
+	// shilling and the better rank gets it
 	winners := map[string]bool{}
 	var awarded int64
-	want := []int64{4_024, 2_683, 1_341}
+	want := []int64{4_034, 2_689, 1_344}
 	for i, r := range d.Results {
 		if r.AmountKES != want[i] || winners[r.UserID] || r.TicketNumber == "" {
 			t.Fatalf("results %+v", d.Results)
@@ -298,11 +300,11 @@ func TestDraw_FullLifecycleFromTicketsToAnApprovedResult(t *testing.T) {
 		winners[r.UserID] = true
 		awarded += r.AmountKES
 	}
-	if len(d.Results) != 3 || awarded != 8_048 {
+	if len(d.Results) != 3 || awarded != 8_067 {
 		t.Fatalf("results %+v", d.Results)
 	}
 	var cert draws.Certificate
-	if err := json.Unmarshal(d.Certificate, &cert); err != nil || cert.PrizeFundKES != 8_048 || cert.PoolBaseKES != 10_060 ||
+	if err := json.Unmarshal(d.Certificate, &cert); err != nil || cert.PrizeFundKES != 8_067 || cert.PoolBaseKES != 10_084 ||
 		len(cert.Weights) != 3 || cert.Prizes[0].TicketNumber != d.Results[0].TicketNumber || strings.Contains(string(d.Certificate), `"user_id":`) {
 		t.Fatalf("certificate %s %v", d.Certificate, err)
 	}
@@ -315,8 +317,8 @@ func TestDraw_FullLifecycleFromTicketsToAnApprovedResult(t *testing.T) {
 		}
 	}
 	e.draw(t, "daily", "2026-10-24", "approved")
-	if e.account(t, "PRIZES_PAYABLE_DAILY") != 8_048 || e.account(t, "JACKPOT_COMPANY_SHARE") != 2_012 || e.account(t, "PRIZE_RESERVED_DAILY") != 0 ||
-		e.account(t, "PRIZE_POOL_DAILY") != 0 {
+	if e.account(t, "PRIZES_PAYABLE_DAILY") != 8_067 || e.account(t, "JACKPOT_COMPANY_SHARE") != 2_016 || e.account(t, "PRIZE_RESERVED_DAILY") != 0 ||
+		e.account(t, "PRIZE_POOL_DAILY") != 1 {
 		t.Fatal("approval did not award the prizes and the company's share")
 	}
 	e.reconcileOK(t)
@@ -325,10 +327,10 @@ func TestDraw_FullLifecycleFromTicketsToAnApprovedResult(t *testing.T) {
 	e.clk.Set(nairobi(2026, 10, 26, 0, 6))
 	e.schedule(t)
 	w := e.draw(t, "weekly", "2026-10-19", "frozen")
-	if w.Entries != 6 || *w.PoolBaseKES != 48 || *w.PrizeFundKES != 38 || *w.CompanyShareKES != 9 {
+	if w.Entries != 6 || *w.PoolBaseKES != 66 || *w.PrizeFundKES != 52 || *w.CompanyShareKES != 13 {
 		t.Fatalf("weekly %+v", w)
 	}
-	if e.account(t, "PRIZE_POOL_WEEKLY") != 1 { // 48 - 38 - 9: carried forward to next week
+	if e.account(t, "PRIZE_POOL_WEEKLY") != 1 { // 66 - 52 - 13: carried forward to next week
 		t.Fatalf("weekly jackpot %d", e.account(t, "PRIZE_POOL_WEEKLY"))
 	}
 	e.draw(t, "daily", "2026-10-25", "voided") // nobody bought on Sunday: no entries, nothing reserved
@@ -345,15 +347,17 @@ func TestDraw_FewerPlayersThanPrizesCarryTheRestForward(t *testing.T) {
 	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
 	e.schedule(t)
 	d := e.draw(t, "daily", "2026-10-24", "frozen")
-	if *d.PoolBaseKES != 1_030 || *d.PrizeFundKES != 824 || *d.CompanyShareKES != 206 {
+	if *d.PoolBaseKES != 1_042 || *d.PrizeFundKES != 833 || *d.CompanyShareKES != 208 {
 		t.Fatalf("figures %+v", d)
 	}
 	d = e.signConductApprove(t, d, nairobi(2026, 10, 25, 9, 1))
-	// 824 by 75/50/25 = 412, 275, 137; only two players, so the third prize returns to the jackpot
-	if len(d.Results) != 2 || d.Results[0].AmountKES != 412 || d.Results[1].AmountKES != 275 || d.Results[0].UserID == d.Results[1].UserID {
+	// 833 by 75/50/25 = 416, 278, 139 (416.5, 277.67, 138.83: the two spare shillings go to the largest remainders);
+	// only two players, so the third prize returns to the jackpot
+	if len(d.Results) != 2 || d.Results[0].AmountKES != 416 || d.Results[1].AmountKES != 278 || d.Results[0].UserID == d.Results[1].UserID {
 		t.Fatalf("results %+v", d.Results)
 	}
-	if e.account(t, "PRIZE_POOL_DAILY") != 137 || e.account(t, "PRIZES_PAYABLE_DAILY") != 687 || e.account(t, "JACKPOT_COMPANY_SHARE") != 206 {
+	// 1 shilling left at the freeze (1,042 - 833 - 208) and the unawarded 139
+	if e.account(t, "PRIZE_POOL_DAILY") != 140 || e.account(t, "PRIZES_PAYABLE_DAILY") != 694 || e.account(t, "JACKPOT_COMPANY_SHARE") != 208 {
 		t.Fatal("the unawarded prize was not carried forward")
 	}
 	if n := e.count(t, `SELECT count(*)::int FROM ledger.ledger_journals WHERE kind = 'jackpot_carry_forward' AND reference_id = $1`, d.ID); n != 1 {
@@ -401,7 +405,7 @@ func TestDraw_ARefundedTicketIsNotEnteredAndFrozenTicketsCannotBeRefunded(t *tes
 	if err != nil || refunded.Status != "refunded" {
 		t.Fatalf("refund %+v %v", refunded, err)
 	}
-	if e.account(t, "PRIZE_POOL_DAILY") != 10 || e.account(t, "TICKET_REVENUE") != 20 {
+	if e.account(t, "PRIZE_POOL_DAILY") != 14 || e.account(t, "TICKET_REVENUE") != 10 {
 		t.Fatal("the refund did not take back the allocation")
 	}
 	if _, err := e.tickets.Refund(ctx, ts[0].ID, "staff:x", "again"); !errors.Is(err, tickets.ErrNotRefundable) {
@@ -552,17 +556,17 @@ func TestDraw_UpcomingShowsTheFourCurrentPeriods(t *testing.T) {
 func TestDraw_TicketsAndFundingAfterTheCutOffStayForTheNextDraw(t *testing.T) {
 	e := setup(t, nairobi(2026, 10, 24, 12, 0))
 	u := e.player(t, 1_000)
-	e.buy(t, u, 1) // 10 to the daily jackpot on the 24th
+	e.buy(t, u, 1)                         // 14 to the daily jackpot on the 24th
 	e.clk.Set(nairobi(2026, 10, 25, 0, 1)) // after midnight, before the 00:05 freeze
-	e.buy(t, u, 2) // 20 more: the 25th's
+	e.buy(t, u, 2)                         // 28 more: the 25th's
 	e.fund(t, "daily", 1_000)
 	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
 	e.schedule(t)
 	d := e.draw(t, "daily", "2026-10-24", "frozen")
-	if d.Entries != 1 || *d.PoolBaseKES != 10 || *d.PrizeFundKES != 8 || *d.CompanyShareKES != 2 {
+	if d.Entries != 1 || *d.PoolBaseKES != 14 || *d.PrizeFundKES != 11 || *d.CompanyShareKES != 2 {
 		t.Fatalf("frozen %+v", d)
 	}
-	if e.account(t, "PRIZE_POOL_DAILY") != 1_020 {
+	if e.account(t, "PRIZE_POOL_DAILY") != 1_029 { // 1 left from the 24th's draw, 28 from tickets and 1,000 of funding
 		t.Fatalf("the next day's jackpot holds %d", e.account(t, "PRIZE_POOL_DAILY"))
 	}
 	e.reconcileOK(t)

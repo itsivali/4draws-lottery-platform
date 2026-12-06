@@ -583,16 +583,8 @@ var ErrConfig = errors.New("tickets: the split must add up to the price, every p
 // NewConfig adds a configuration version that takes effect at effectiveFrom (not in the past). Issued tickets keep
 // their version.
 func (s *Service) NewConfig(ctx context.Context, c Config, operator, reason string) (Config, error) {
-	reason = strings.TrimSpace(reason)
-	if strings.TrimSpace(operator) == "" {
-		return Config{}, ErrOperator
-	}
-	if reason == "" || len([]rune(reason)) > 500 {
-		return Config{}, ErrReason
-	}
-	if c.PriceKES <= 0 || c.Split().Validate() != nil || c.Split().Total() != c.PriceKES || c.MaxPerPurchase < 1 || c.MaxPerPurchase > 100 ||
-		c.MaxPerDay < c.MaxPerPurchase || c.MaxPerDay > 1000 {
-		return Config{}, ErrConfig
+	if err := c.check(operator, reason); err != nil {
+		return Config{}, err
 	}
 	var out Config
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -600,28 +592,134 @@ func (s *Service) NewConfig(ctx context.Context, c Config, operator, reason stri
 		if err != nil {
 			return err
 		}
-		if c.EffectiveFrom.Before(now) {
-			return ErrConfig
+		out, err = s.insertConfig(ctx, tx, now, c, operator, reason)
+		return err
+	})
+	return out, configError(err)
+}
+
+// check validates a ticket configuration before it is written.
+func (c Config) check(operator, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if strings.TrimSpace(operator) == "" {
+		return ErrOperator
+	}
+	if reason == "" || len([]rune(reason)) > 500 {
+		return ErrReason
+	}
+	if c.PriceKES <= 0 || c.Split().Validate() != nil || c.Split().Total() != c.PriceKES || c.MaxPerPurchase < 1 || c.MaxPerPurchase > 100 ||
+		c.MaxPerDay < c.MaxPerPurchase || c.MaxPerDay > 1000 {
+		return ErrConfig
+	}
+	return nil
+}
+
+func (s *Service) insertConfig(ctx context.Context, tx pgx.Tx, now time.Time, c Config, operator, reason string) (Config, error) {
+	reason = strings.TrimSpace(reason)
+	if c.EffectiveFrom.Before(now) {
+		return Config{}, ErrConfig
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('tickets.config'))"); err != nil {
+		return Config{}, err
+	}
+	row, err := store.New(tx).InsertConfig(ctx, store.InsertConfigParams{PriceKes: c.PriceKES, DailyKes: c.DailyKES, WeeklyKes: c.WeeklyKES,
+		MonthlyKes: c.MonthlyKES, QuarterlyKes: c.QuarterlyKES, OperatorKes: c.OperatorKES, MaxPerPurchase: int16(c.MaxPerPurchase), //nolint:gosec // checked
+		MaxPerDay: int16(c.MaxPerDay), EffectiveFrom: c.EffectiveFrom, Reason: reason, CreatedBy: operator, CreatedAt: now}) //nolint:gosec // checked
+	if err != nil {
+		return Config{}, err
+	}
+	out := toConfig(row)
+	raw, _ := json.Marshal(out)
+	var details map[string]any
+	_ = json.Unmarshal(raw, &details)
+	return out, s.audit.Record(ctx, tx, audit.Event{ActorType: audit.Staff, ActorID: operator,
+		Action: "config.tickets", EntityType: "ticket_config", EntityID: out.ID, Details: details})
+}
+
+// configError turns a database check failure into ErrConfig with its message.
+func configError(err error) error {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && (pe.Code == "23514" || pe.Code == "23505") {
+		return fmt.Errorf("%w (%s)", ErrConfig, pe.Message)
+	}
+	return err
+}
+
+// Plan is a whole split: the ticket price, what each ticket gives the four jackpots and the operator, and each draw
+// type's pool rule. The back office's split calculator saves one (ADR 0043).
+type Plan struct {
+	Config Config           `json:"config"`
+	Rules  []draws.PoolRule `json:"rules"`
+	// Assumptions are the calculator's own inputs (tickets a day, running costs, ...). They change nothing; they are
+	// kept in the audit record so the reasoning behind a split can be read later.
+	Assumptions map[string]any `json:"assumptions,omitempty"`
+}
+
+// ErrPlan is a plan without exactly one pool rule for each of the four draw types.
+var ErrPlan = errors.New("tickets: a plan needs one pool rule for each of daily, weekly, monthly and quarterly")
+
+// SavePlan writes a new ticket configuration and a new pool rule for every draw type in one transaction, all from the
+// same instant: from now when the plan's start is zero, otherwise from that start, which may not be in the past.
+// Either everything takes effect or nothing does. New tickets use the split at once; each draw uses the pool rule in
+// force when its entries close, so draws still open follow the new rule.
+func (s *Service) SavePlan(ctx context.Context, p Plan, operator, reason string) (Config, []draws.PoolRule, error) {
+	if len(p.Rules) != len(draws.Types) {
+		return Config{}, nil, ErrPlan
+	}
+	seen := map[string]bool{}
+	for _, r := range p.Rules {
+		if seen[r.DrawType] {
+			return Config{}, nil, ErrPlan
 		}
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('tickets.config'))"); err != nil {
-			return err
+		seen[r.DrawType] = true
+	}
+	for _, t := range draws.Types {
+		if !seen[t] {
+			return Config{}, nil, ErrPlan
 		}
-		row, err := store.New(tx).InsertConfig(ctx, store.InsertConfigParams{PriceKes: c.PriceKES, DailyKes: c.DailyKES, WeeklyKes: c.WeeklyKES,
-			MonthlyKes: c.MonthlyKES, QuarterlyKes: c.QuarterlyKES, OperatorKes: c.OperatorKES, MaxPerPurchase: int16(c.MaxPerPurchase), //nolint:gosec // checked
-			MaxPerDay: int16(c.MaxPerDay), EffectiveFrom: c.EffectiveFrom, Reason: reason, CreatedBy: operator, CreatedAt: now}) //nolint:gosec // checked
+	}
+	if err := p.Config.check(operator, reason); err != nil {
+		return Config{}, nil, err
+	}
+	var cfg Config
+	rules := make([]draws.PoolRule, 0, len(p.Rules))
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		now, err := s.clk.Now(ctx, tx)
 		if err != nil {
 			return err
 		}
-		out = toConfig(row)
-		raw, _ := json.Marshal(out)
-		var details map[string]any
-		_ = json.Unmarshal(raw, &details)
-		return s.audit.Record(ctx, tx, audit.Event{ActorType: audit.Staff, ActorID: operator,
-			Action: "config.tickets", EntityType: "ticket_config", EntityID: out.ID, Details: details})
+		from := p.Config.EffectiveFrom
+		if from.IsZero() {
+			from = now
+		}
+		c := p.Config
+		c.EffectiveFrom = from
+		if cfg, err = s.insertConfig(ctx, tx, now, c, operator, reason); err != nil {
+			return err
+		}
+		for _, t := range draws.Types {
+			for _, r := range p.Rules {
+				if r.DrawType != t {
+					continue
+				}
+				r.EffectiveFrom = from
+				out, err := draws.InsertPoolRule(ctx, tx, now, r, operator, reason, s.audit)
+				if err != nil {
+					return err
+				}
+				rules = append(rules, out)
+			}
+		}
+		ruleIDs := make([]string, len(rules))
+		for i, r := range rules {
+			ruleIDs[i] = r.ID
+		}
+		return s.audit.Record(ctx, tx, audit.Event{ActorType: audit.Staff, ActorID: operator, Action: "config.split",
+			EntityType: "ticket_config", EntityID: cfg.ID, Details: map[string]any{"ticket_config_version": cfg.Version,
+				"pool_rule_ids": ruleIDs, "effective_from": from, "reason": strings.TrimSpace(reason), "assumptions": p.Assumptions}})
 	})
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) && (pe.Code == "23514" || pe.Code == "23505") {
-		return Config{}, fmt.Errorf("%w (%s)", ErrConfig, pe.Message)
+	if err != nil {
+		return Config{}, nil, configError(err)
 	}
-	return out, err
+	return cfg, rules, nil
 }

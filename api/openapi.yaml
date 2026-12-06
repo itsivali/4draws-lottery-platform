@@ -3149,6 +3149,46 @@ paths:
         "401": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/config/split:
+    post:
+      operationId: staffSavePlan
+      tags: [back-office]
+      summary: Save a whole split from the split calculator (admin)
+      description: >
+        Writes a new ticket configuration version and a new pool rule version for each of the four draw types in one
+        transaction, all from the same instant: now when config.effective_from is omitted, otherwise that instant, which
+        may not be in the past. Either everything takes effect or nothing does. New tickets use the split at once; each
+        draw uses the pool rule in force when its entries close. The assumptions are the calculator's inputs and are
+        kept in the audit trail only.
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [config, rules, reason]
+              properties:
+                config: { $ref: "#/components/schemas/TicketConfig" }
+                rules: { type: array, minItems: 4, maxItems: 4, items: { $ref: "#/components/schemas/PoolRule" } }
+                assumptions: { type: object, additionalProperties: true }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "201":
+          description: The new versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [config, rules]
+                properties:
+                  config: { $ref: "#/components/schemas/TicketConfig" }
+                  rules: { type: array, items: { $ref: "#/components/schemas/PoolRule" } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/jackpots:
     get:
       operationId: staffJackpots

@@ -142,8 +142,8 @@ CREATE TABLE tickets.ticket_configs (
 -- Version 1. The price is the owner's (KES 50); the split is a PLACEHOLDER until the owner confirms it (2026-12-04).
 INSERT INTO tickets.ticket_configs (version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes,
                                     max_per_purchase, max_per_day, effective_from, reason, created_by)
-VALUES (1, 50, 10, 8, 6, 6, 20, 10, 50, '2026-01-01 00:00+03',
-        'Version 1: KES 50 a ticket (owner 2026-12-04); the split is a placeholder until confirmed', 'migration:00062');
+VALUES (1, 50, 14, 11, 8, 7, 10, 10, 50, '2026-01-01 00:00+03',
+        'Version 1: KES 50 a ticket (owner 2026-12-04); the middle-ground split (owner 2026-12-06) until the final one is chosen in the split calculator', 'migration:00062');
 
 -- Pool rules: what each draw pays out of its jackpot, what the company takes, the rank weights. Versioned.
 CREATE TABLE draws.pool_rules (

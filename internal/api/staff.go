@@ -210,6 +210,8 @@ func (h *handlers) mountStaff(r chi.Router) {
 	r.With(admin).Post("/config/tickets", h.needs(hasTickets, "Ticket configuration", h.staffNewTicketConfig))
 	r.With(anyStaff).Get("/config/pools", h.needs(hasJackpots, "Pool rules", h.staffPoolRules))
 	r.With(admin).Post("/config/pools", h.needs(hasJackpots && h.StaffServices.Audit != nil, "Pool rules", h.staffNewPoolRule))
+	// the split calculator saves the ticket split and the four pool rules together, in one transaction (ADR 0043)
+	r.With(admin).Post("/config/split", h.needs(hasTickets && hasJackpots, "Ticket and prize split", h.staffSavePlan))
 	r.With(requireRole(staff.Staff, staff.JackpotManager)).Get("/jackpots", h.needs(hasJackpots, "Jackpots", h.staffJackpots))
 	r.With(requireRole(staff.Staff, staff.JackpotManager)).Get("/jackpots/fundings", h.needs(hasJackpots, "Jackpots", h.staffFundings))
 	r.With(jackpotManager).Post("/jackpots/fundings", h.needs(hasJackpots, "Jackpots", h.staffFund))
