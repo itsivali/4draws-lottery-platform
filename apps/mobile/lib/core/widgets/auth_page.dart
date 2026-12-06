@@ -56,7 +56,7 @@ class AuthPage extends StatelessWidget {
                     // a faint gold light from the far corner, the logo's fourth segment
                     decoration: BoxDecoration(
                       gradient: Gradients.blob(
-                        c.wheelRimLight,
+                        c.coinRimLight,
                         center: const Alignment(1.1, 1.15),
                         radius: 0.9,
                         alpha: 0.16,

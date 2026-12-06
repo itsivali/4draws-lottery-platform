@@ -56,7 +56,12 @@ void main() {
 
   test('the terms cover eligibility, money, disputes and the governing law', () {
     final html = File('web/terms/index.html').readAsStringSync();
-    for (final part in ['18 years or older', 'The wheel never pays cash', 'Complaints and disputes', 'laws of Kenya']) {
+    for (final part in [
+      '18 years or older',
+      'Each ticket gets its own number',
+      'Complaints and disputes',
+      'laws of Kenya',
+    ]) {
       expect(html, contains(part), reason: part);
     }
   });

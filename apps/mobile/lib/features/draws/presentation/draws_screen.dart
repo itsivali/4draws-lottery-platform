@@ -31,17 +31,13 @@ class _DrawsScreenState extends ConsumerState<DrawsScreen> {
     final t = Theme.of(context).textTheme;
     return PageScaffold(
       title: 'Draws',
-      onRefresh: () {
-        ref.invalidate(myPeriodsProvider);
-        return ref.refresh(drawsProvider.future);
-      },
+      onRefresh: () => ref.refresh(drawsProvider.future),
       children: [
         Text(
-          "Every chance your plays earn on a day is one entry in that day's draw and in your own weekly, monthly and "
-          'quarterly draws. Winners are drawn with a public randomness beacon and approved by two officials.',
+          'Every ticket is one entry in the draw of the day, week, month and quarter it was bought in (Nairobi time). '
+          'Winners are drawn with a public randomness beacon and approved by two officials.',
           style: t.bodyMedium?.copyWith(color: context.colors.inkMuted),
         ),
-        const MyPeriodsCard(),
         // a segmented pill toggle: a white track, the chosen kind dark (redesign 2026-11-11); scrolls on narrow phones
         Align(
           alignment: AlignmentDirectional.centerStart,
@@ -194,68 +190,6 @@ class OpenDrawsCard extends ConsumerWidget {
                   onTap: () => context.go('/draws/${d.id}'),
                 ),
               ],
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// The player's own draw periods: they start on the day of their first play and run back to back.
-class MyPeriodsCard extends ConsumerWidget {
-  const MyPeriodsCard({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = Theme.of(context).textTheme;
-    final c = context.colors;
-    return AppCard(
-      title: 'Your draw periods',
-      icon: Icons.calendar_month_rounded,
-      child: AsyncView(
-        value: ref.watch(myPeriodsProvider),
-        what: 'your draw periods',
-        onRetry: () => ref.invalidate(myPeriodsProvider),
-        data: (periods) {
-          if (periods.isEmpty) {
-            return Text(
-              'Your weekly, monthly and quarterly periods start on the day of your first play and run 7, 30 and 90 '
-              'days back to back.',
-              style: t.bodyMedium,
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (i, p) in periods.indexed)
-                MergeSemantics(
-                  child: Padding(
-                    padding: EdgeInsets.only(bottom: i == periods.length - 1 ? 0 : Space.md),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: Space.xs),
-                          child: ExcludeSemantics(child: Icon(DrawTile._icon(p.type), size: 18, color: c.primary)),
-                        ),
-                        const SizedBox(width: Space.md),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(drawTypeLabel(p.type), style: t.titleSmall),
-                              Text(
-                                '${formatPeriod(p.start, p.end)} · drawn ${formatDay(p.drawnOn)}',
-                                style: t.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
             ],
           );
         },

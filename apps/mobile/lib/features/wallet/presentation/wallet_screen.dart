@@ -97,7 +97,7 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
           InlineBanner(
             tone: StatusTone.warning,
             title: 'Owed after a reversed top-up: ${formatKes(w.debtKes)}',
-            message: 'Play and withdrawals are paused until it is repaid; your next top-up repays it first.',
+            message: 'Tickets and withdrawals are paused until it is repaid; your next top-up repays it first.',
           ),
         Row(
           children: [
@@ -203,7 +203,8 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
 
   static IconData _txIcon(String kind) => switch (kind) {
     'deposit' => Icons.add_rounded,
-    'stake' => Icons.play_arrow_rounded,
+    'ticket' => Icons.confirmation_number_outlined,
+    'ticket_refund' => Icons.undo_rounded,
     'withdrawal' => Icons.arrow_outward_rounded,
     'prize' => Icons.emoji_events_rounded,
     'refund' => Icons.undo_rounded,

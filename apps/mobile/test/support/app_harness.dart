@@ -14,7 +14,7 @@ import 'package:lottery_mobile/core/widgets/policy_pages.dart';
 import 'package:lottery_mobile/features/auth/application/auth_providers.dart';
 import 'package:lottery_mobile/features/auth/data/provider_sign_in.dart';
 import 'package:lottery_mobile/features/auth/data/sign_in_providers.dart';
-import 'package:lottery_mobile/features/play/application/pending_play_store.dart';
+import 'package:lottery_mobile/features/tickets/application/pending_purchase_store.dart';
 
 import 'fake_backend.dart';
 
@@ -56,7 +56,7 @@ class AppHarness {
   final ProviderContainer container;
   final FakeBackend backend;
   final RecordingHaptics haptics;
-  final MemoryPendingPlayStore pending;
+  final MemoryPendingPurchaseStore pending;
   final FakeProviderSignIn providerSignIn;
 }
 
@@ -79,8 +79,8 @@ Future<AppHarness> pumpApp(
   addTearDown(tester.platformDispatcher.clearAllTestValues);
 
   final haptics = RecordingHaptics();
-  final prefs = MemoryPreferenceStore()..values['wheel_haptics'] = hapticsOn;
-  final pending = MemoryPendingPlayStore();
+  final prefs = MemoryPreferenceStore()..values['haptics'] = hapticsOn;
+  final pending = MemoryPendingPurchaseStore();
   final providerSignIn = FakeProviderSignIn();
   late final ProviderContainer container;
   container = ProviderContainer(
@@ -89,7 +89,7 @@ Future<AppHarness> pumpApp(
       httpClientProvider.overrideWithValue(backend.client),
       tokenStoreProvider.overrideWithValue(MemoryTokenStore()..value = storedRefresh),
       deviceIdentityProvider.overrideWithValue(const DeviceIdentity(platform: 'android', fingerprint: 'fp-test')),
-      pendingPlayStoreProvider.overrideWithValue(pending),
+      pendingPurchaseStoreProvider.overrideWithValue(pending),
       providerSignInProvider.overrideWithValue(providerSignIn),
       preferenceStoreProvider.overrideWithValue(prefs),
       storedHapticsPreferenceProvider.overrideWithValue(hapticsOn),
@@ -116,7 +116,7 @@ Future<AppHarness> pumpApp(
   return AppHarness(container, backend, haptics, pending, providerSignIn);
 }
 
-/// Pumps frames until [finder] appears (the wheel's spin takes a few seconds of fake time).
+/// Pumps frames until [finder] appears (a purchase check can take a few seconds of fake time).
 Future<void> pumpUntilFound(
   WidgetTester tester,
   Finder finder, {

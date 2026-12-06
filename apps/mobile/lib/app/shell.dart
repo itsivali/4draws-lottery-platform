@@ -18,7 +18,7 @@ class _Destination {
 // Material's convention: the outlined icon at rest, the filled one when chosen
 const _destinations = [
   _Destination('Home', Icons.home_outlined, Icons.home_rounded),
-  _Destination('Play', Icons.play_circle_outline_rounded, Icons.play_circle_rounded),
+  _Destination('Tickets', Icons.confirmation_number_outlined, Icons.confirmation_number_rounded),
   _Destination('Draws', Icons.emoji_events_outlined, Icons.emoji_events_rounded),
   _Destination('Wallet', Icons.account_balance_wallet_outlined, Icons.account_balance_wallet_rounded),
   _Destination('Account', Icons.person_outline_rounded, Icons.person_rounded),

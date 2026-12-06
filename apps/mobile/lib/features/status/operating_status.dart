@@ -29,7 +29,7 @@ class OperatingModeBanner extends ConsumerWidget {
     'disabled' => const InlineBanner(
       tone: StatusTone.warning,
       icon: Icons.pause_circle_outline_rounded,
-      title: 'Top-ups, plays and withdrawals are paused',
+      title: 'Top-ups, ticket purchases and withdrawals are paused',
       message: 'Your balance is safe. Try again later.',
     ),
     _ => const SizedBox.shrink(),

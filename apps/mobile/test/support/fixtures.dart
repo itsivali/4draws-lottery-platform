@@ -1,59 +1,69 @@
 // JSON shaped exactly like the Go handlers write it (internal/api/*.go), for tests and the fake API.
 
-Map<String, Object?> spinJson({int slot = 6, bool lucky = false, int nonce = 0, int slots = 12, int luckySlots = 1}) =>
-    {
-      'chain_id': 'chain-1',
-      'commitment': 'c' * 64,
-      'client_seed': 'player-seed',
-      'nonce': nonce,
-      'slot': slot,
-      'lucky': lucky,
-      'slots': slots,
-      'lucky_slots': luckySlots,
-    };
+/// A ticket's four draws, all open, for a ticket bought on 26 Oct 2026 (a Monday).
+List<Map<String, Object?>> participationJson() => [
+  for (final (type, start, end) in [
+    ('daily', '2026-10-26', '2026-10-26'),
+    ('weekly', '2026-10-26', '2026-11-01'),
+    ('monthly', '2026-10-01', '2026-10-31'),
+    ('quarterly', '2026-10-01', '2026-12-31'),
+  ])
+    {'draw_type': type, 'period_start': start, 'period_end': end, 'draw_status': 'open', 'won': false},
+];
 
-Map<String, Object?> playJson({String ticket = 'ticket-1', int seq = 1, int slot = 6, bool lucky = false}) => {
-  'ticket_id': ticket,
-  'play_date': '2026-10-26',
-  'seq': seq,
-  'price_kes': 100,
-  'status': 'paid',
-  'created_at': '2026-10-26T10:00:00+03:00',
-  'spin': spinJson(slot: slot, lucky: lucky, nonce: seq - 1),
-};
-
-Map<String, Object?> todayJson({
-  int plays = 0,
-  int chances = 0,
-  bool lucky = false,
-  List<Map<String, Object?>>? tickets,
+Map<String, Object?> ticketJson({
+  String id = 'ticket-1',
+  String number = '4D7K-M2QX-9H3A',
+  String purchase = 'pur-1',
 }) => {
-  'play_date': '2026-10-26',
-  'plays': plays,
-  'plays_left': 4 - plays,
-  'lucky': lucky,
-  'chances': chances,
-  'price_kes': 100,
-  'slots': 12,
-  'lucky_slots': 1,
-  'tickets': tickets ?? <Object>[],
+  'id': id,
+  'ticket_number': number,
+  'purchase_id': purchase,
+  'price_kes': 50,
+  'status': 'paid',
+  'purchased_at': '2026-10-26T10:00:00+03:00',
+  'purchase_date': '2026-10-26',
+  'draws': participationJson(),
 };
 
-Map<String, Object?> playResultJson({
-  String ticket = 'ticket-1',
-  int slot = 6,
-  bool lucky = false,
-  int seq = 1,
-  int chances = 1,
-  int balance = 850,
-}) {
-  final play = playJson(ticket: ticket, seq: seq, slot: slot, lucky: lucky);
+Map<String, Object?> purchaseJson({String id = 'pur-1', List<Map<String, Object?>>? tickets, int balance = 950}) {
+  final list = tickets ?? [ticketJson(purchase: id)];
   return {
-    'play': play,
-    'today': todayJson(plays: seq, chances: chances, lucky: lucky, tickets: [play]),
+    'id': id,
+    'quantity': list.length,
+    'unit_price_kes': 50,
+    'total_kes': 50 * list.length,
+    'purchased_at': '2026-10-26T10:00:00+03:00',
+    'tickets': list,
     'balance_kes': balance,
   };
 }
+
+Map<String, Object?> ticketConfigJson({int remaining = 50}) => {
+  'price_kes': 50,
+  'max_per_purchase': 10,
+  'max_per_day': 50,
+  'remaining_today': remaining,
+};
+
+List<Map<String, Object?>> jackpotsJson() => [
+  for (final (type, kes, start, end, closes) in [
+    ('daily', 12500, '2026-10-26', '2026-10-26', '2026-10-27T00:00:00+03:00'),
+    ('weekly', 48000, '2026-10-26', '2026-11-01', '2026-11-02T00:00:00+03:00'),
+    ('monthly', 150000, '2026-10-01', '2026-10-31', '2026-11-01T00:00:00+03:00'),
+    ('quarterly', 420000, '2026-10-01', '2026-12-31', '2027-01-01T00:00:00+03:00'),
+  ])
+    {
+      'draw_type': type,
+      'jackpot_kes': kes,
+      'period_start': start,
+      'period_end': end,
+      'closes_at': closes,
+      'drawn_at': closes.replaceFirst('00:00:00', '09:00:00'),
+      'entries': 0,
+      'draw_id': 'draw-$type',
+    },
+];
 
 Map<String, Object?> drawJson({
   String id = 'draw-1',
@@ -91,10 +101,10 @@ Map<String, Object?> walletJson({int balance = 850, int debt = 0}) => {
   'transactions': [
     {
       'id': 'tx-3',
-      'kind': 'stake',
+      'kind': 'ticket',
       'amount_kes': -100,
-      'reference_type': 'ticket',
-      'reference_id': 'ticket-1',
+      'reference_type': 'ticket_purchase',
+      'reference_id': 'pur-1',
       'created_at': '2026-10-26T10:00:00+03:00',
     },
     {

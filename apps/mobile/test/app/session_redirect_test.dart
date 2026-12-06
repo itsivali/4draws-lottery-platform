@@ -46,7 +46,7 @@ void main() {
 
   group('a temporary password holds the player on the password screen', () {
     test('every destination becomes the required password screen', () {
-      for (final where in ['/home', '/play', '/wallet/top-up', '/account', '/']) {
+      for (final where in ['/home', '/tickets', '/wallet/top-up', '/account', '/']) {
         expect(
           sessionRedirect(SessionStatus.signedIn, Uri.parse(where), mustChangePassword: true),
           requiredPasswordRoute,
@@ -63,7 +63,7 @@ void main() {
     });
 
     test('without the flag nothing changes', () {
-      expect(sessionRedirect(SessionStatus.signedIn, Uri.parse('/play')), isNull);
+      expect(sessionRedirect(SessionStatus.signedIn, Uri.parse('/tickets')), isNull);
       expect(sessionRedirect(SessionStatus.signedIn, Uri.parse('/')), '/home');
     });
 

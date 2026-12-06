@@ -185,8 +185,8 @@ class _EdgePainter extends CustomPainter {
       r * 0.985,
       Paint()
         ..color = ridge
-            ? Color.lerp(c.wheelRimDark, c.wheelRimLight, 0.3)!
-            : Color.lerp(c.wheelRimDark, Colors.black, 0.12)!,
+            ? Color.lerp(c.coinRimDark, c.coinRimLight, 0.3)!
+            : Color.lerp(c.coinRimDark, Colors.black, 0.12)!,
     );
   }
 
@@ -208,10 +208,10 @@ class _FacePainter extends CustomPainter {
     final o = size.center(Offset.zero);
     final r = size.shortestSide / 2;
     final face = Rect.fromCircle(center: o, radius: r);
-    // the bright rim gold of the wheel, not the darker text gold
-    final light = Color.lerp(c.wheelRimLight, Colors.white, 0.35)!;
-    final mid = Color.lerp(c.wheelRimLight, c.wheelRimDark, 0.4)!;
-    final deep = c.wheelRimDark;
+    // the bright rim gold, not the darker text gold
+    final light = Color.lerp(c.coinRimLight, Colors.white, 0.35)!;
+    final mid = Color.lerp(c.coinRimLight, c.coinRimDark, 0.4)!;
+    final deep = c.coinRimDark;
 
     canvas.drawCircle(
       o,
@@ -240,7 +240,7 @@ class _FacePainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color.lerp(c.wheelRimLight, Colors.white, 0.15)!, Color.lerp(mid, deep, 0.25)!],
+          colors: [Color.lerp(c.coinRimLight, Colors.white, 0.15)!, Color.lerp(mid, deep, 0.25)!],
         ).createShader(face),
     );
     // a ring of beads

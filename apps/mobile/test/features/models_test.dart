@@ -4,8 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lottery_mobile/core/api/json.dart';
 import 'package:lottery_mobile/features/account/domain/account_models.dart';
 import 'package:lottery_mobile/features/draws/domain/draw_models.dart';
-import 'package:lottery_mobile/features/fairness/domain/fairness_models.dart';
-import 'package:lottery_mobile/features/play/domain/play_models.dart';
+import 'package:lottery_mobile/features/tickets/domain/ticket_models.dart';
 import 'package:lottery_mobile/features/wallet/domain/wallet_models.dart';
 
 import '../support/fixtures.dart';
@@ -13,25 +12,53 @@ import '../support/fixtures.dart';
 JsonObject j(String s) => JsonObject(jsonDecode(s) as Map<String, Object?>);
 
 void main() {
-  test('a play result as POST /v1/plays sends it', () {
-    final r = PlayResult.fromJson(JsonObject(playResultJson(slot: 0, lucky: true, seq: 2, chances: 4, balance: 850)));
-    expect(r.play.seq, 2);
-    expect(r.play.spin.slot, 0);
-    expect(r.play.spin.lucky, isTrue);
-    expect(r.play.spin.slots, 12);
-    expect(r.play.spin.luckySlots, 1);
-    expect(r.play.playDate, DateTime.utc(2026, 10, 26));
-    expect(r.today.chances, 4);
-    expect(r.today.lucky, isTrue);
-    expect(r.today.playsLeft, 2);
-    expect(r.balanceKes, 850);
+  test('a purchase as POST /v1/tickets sends it: numbered tickets, each in four draws', () {
+    final r = TicketPurchase.fromJson(JsonObject(purchaseJson(balance: 950)));
+    expect(r.quantity, 1);
+    expect(r.totalKes, 50);
+    expect(r.balanceKes, 950);
+    final t = r.tickets.single;
+    expect(t.number, '4D7K-M2QX-9H3A');
+    expect(t.purchaseDate, DateTime.utc(2026, 10, 26));
+    expect(t.draws.map((d) => d.type), DrawType.values);
+    expect(t.draws[1].periodStart, DateTime.utc(2026, 10, 26), reason: 'weeks run Monday to Sunday');
+    expect(t.wonKes, 0);
+    expect(r.replayed, isFalse);
   });
 
   test('a missing required field is refused, never guessed', () {
-    final bad = playResultJson()..remove('balance_kes');
-    expect(() => PlayResult.fromJson(JsonObject(bad)), throwsFormatException);
-    final wrongType = playResultJson()..['balance_kes'] = '850';
-    expect(() => PlayResult.fromJson(JsonObject(wrongType)), throwsFormatException);
+    final bad = purchaseJson()..remove('balance_kes');
+    expect(() => TicketPurchase.fromJson(JsonObject(bad)), throwsFormatException);
+    final wrongType = purchaseJson()..['balance_kes'] = '950';
+    expect(() => TicketPurchase.fromJson(JsonObject(wrongType)), throwsFormatException);
+    final noNumber = ticketJson()..remove('ticket_number');
+    expect(() => Ticket.fromJson(JsonObject(noNumber)), throwsFormatException);
+  });
+
+  test('the price, the limits and the four jackpots', () {
+    final c = TicketConfig.fromJson(JsonObject(ticketConfigJson(remaining: 7)));
+    expect((c.priceKes, c.maxPerPurchase, c.maxPerDay, c.remainingToday), (50, 10, 50, 7));
+    final js = [for (final j in jackpotsJson()) Jackpot.fromJson(JsonObject(j))];
+    expect(js.map((j) => j.type), DrawType.values);
+    expect(js.last.jackpotKes, 420000);
+  });
+
+  test('a won draw counts toward what the ticket has won', () {
+    final json = ticketJson();
+    (json['draws']! as List<Map<String, Object?>>)[0] = {
+      'draw_type': 'daily',
+      'period_start': '2026-10-26',
+      'period_end': '2026-10-26',
+      'draw_status': 'approved',
+      'won': true,
+      'draw_id': 'd1',
+      'entry_no': 4,
+      'prize_rank': 1,
+      'prize_kes': 7500,
+    };
+    final t = Ticket.fromJson(JsonObject(json));
+    expect(t.draws.first.drawn, isTrue);
+    expect(t.wonKes, 7500);
   });
 
   test('draws, including nulls before the freeze and results after', () {
@@ -47,13 +74,14 @@ void main() {
         drawJson(
           status: 'approved',
           results: [
-            {'rank': 1, 'amount_kes': 5000, 'entry_no': 17},
+            {'rank': 1, 'amount_kes': 5000, 'entry_no': 17, 'ticket_number': 'QX7M-2D4K-9H3A'},
           ],
         ),
       ),
     );
     expect(done.hasResults, isTrue);
     expect(done.results.single.entryNo, 17);
+    expect(done.results.single.ticketNumber, 'QX7M-2D4K-9H3A');
     expect(done.beacon!.round, 123456);
     expect(() => Draw.fromJson(JsonObject(drawJson(status: 'mystery'))), throwsArgumentError);
   });
@@ -61,17 +89,18 @@ void main() {
   test('my entries and prizes', () {
     final m = MyDrawEntries.fromJson(
       j('''{"draw_id":"d1","user_id":"u1",
-      "entries":[{"entry_no":3,"play_date":"2026-10-25","ticket_id":"t1"}],
-      "prizes":[{"rank":2,"amount_kes":1000,"entry_no":3,"user_id":"u1"}]}'''),
+      "entries":[{"entry_no":3,"ticket_id":"t1","ticket_number":"4D7K-M2QX-9H3A"}],
+      "prizes":[{"rank":2,"amount_kes":1000,"entry_no":3,"ticket_number":"4D7K-M2QX-9H3A","user_id":"u1"}]}'''),
     );
     expect(m.entries.single.entryNo, 3);
+    expect(m.entries.single.ticketNumber, '4D7K-M2QX-9H3A');
     expect(m.prizes.single.amountKes, 1000);
   });
 
   test('wallet statement', () {
     final w = WalletStatement.fromJson(JsonObject(walletJson(balance: 850, debt: 0)));
     expect(w.balanceKes, 850);
-    expect(w.transactions.first.kind, 'stake');
+    expect(w.transactions.first.kind, 'ticket');
     expect(w.transactions.first.amountKes, -100);
     expect(w.nextBefore, isNull);
     expect(w.topUp, isNull, reason: 'no bounds when top-ups are unavailable');
@@ -160,16 +189,5 @@ void main() {
     expect(l['daily']!.current!.amountKes, 500);
     expect(l['daily']!.pending!.amountKes, 1000);
     expect(l['weekly']!.current, isNull);
-  });
-
-  test('fairness chains', () {
-    final f = Fairness.fromJson(
-      j('''{"active":{"id":"c2","commitment":"ab","client_seed":"s","next_nonce":3,
-      "revealed_seed":null,"created_at":"2026-10-26T08:00:00Z","revealed_at":null},
-      "rotated":[{"id":"c1","commitment":"cd","client_seed":"s","next_nonce":5,"revealed_seed":"ef",
-      "created_at":"2026-10-20T08:00:00Z","revealed_at":"2026-10-26T08:00:00Z"}]}'''),
-    );
-    expect(f.active.revealedSeed, isNull);
-    expect(f.rotated.single.revealedSeed, 'ef');
   });
 }

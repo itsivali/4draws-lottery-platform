@@ -1,0 +1,191 @@
+import '../../../core/api/json.dart';
+import '../../draws/domain/draw_models.dart';
+
+/// A ticket's place in one of its four draws (ADR 0043). The server decides everything here.
+class Participation {
+  const Participation({
+    required this.type,
+    required this.periodStart,
+    required this.periodEnd,
+    required this.drawStatus,
+    required this.won,
+    this.drawId,
+    this.entryNo,
+    this.prizeRank,
+    this.prizeKes,
+  });
+
+  factory Participation.fromJson(JsonObject j) => Participation(
+    type: DrawType.values.byName(j.str('draw_type')),
+    periodStart: j.date('period_start'),
+    periodEnd: j.date('period_end'),
+    drawStatus: j.str('draw_status'),
+    won: j.boolean('won'),
+    drawId: j.strOrNull('draw_id'),
+    entryNo: j.intOrNull('entry_no'),
+    prizeRank: j.intOrNull('prize_rank'),
+    prizeKes: j.intOrNull('prize_kes'),
+  );
+
+  final DrawType type;
+  final DateTime periodStart;
+  final DateTime periodEnd;
+
+  /// scheduled, open, frozen, signed, conducted, approved, paid or voided.
+  final String drawStatus;
+  final bool won;
+  final String? drawId;
+  final int? entryNo;
+  final int? prizeRank;
+  final int? prizeKes;
+
+  /// Winners are drawn for this period.
+  bool get drawn => drawStatus == 'conducted' || drawStatus == 'approved' || drawStatus == 'paid';
+}
+
+/// A numbered ticket: its number was drawn at random by the server and never changes.
+class Ticket {
+  const Ticket({
+    required this.id,
+    required this.number,
+    required this.purchaseId,
+    required this.priceKes,
+    required this.status,
+    required this.purchasedAt,
+    required this.purchaseDate,
+    required this.draws,
+    this.refundedAt,
+  });
+
+  factory Ticket.fromJson(JsonObject j) => Ticket(
+    id: j.str('id'),
+    number: j.str('ticket_number'),
+    purchaseId: j.str('purchase_id'),
+    priceKes: j.integer('price_kes'),
+    status: j.str('status'),
+    purchasedAt: j.instant('purchased_at'),
+    purchaseDate: j.date('purchase_date'),
+    draws: j.list('draws', Participation.fromJson),
+    refundedAt: j.instantOrNull('refunded_at'),
+  );
+
+  final String id;
+  final String number;
+  final String purchaseId;
+  final int priceKes;
+
+  /// paid or refunded.
+  final String status;
+  final DateTime purchasedAt;
+  final DateTime purchaseDate;
+  final List<Participation> draws;
+  final DateTime? refundedAt;
+
+  bool get refunded => status == 'refunded';
+
+  /// What the ticket has won in all its draws so far.
+  int get wonKes => draws.fold(0, (a, d) => a + (d.won ? d.prizeKes ?? 0 : 0));
+}
+
+/// One purchase of one or more tickets, as the server answered it.
+class TicketPurchase {
+  const TicketPurchase({
+    required this.id,
+    required this.quantity,
+    required this.unitPriceKes,
+    required this.totalKes,
+    required this.purchasedAt,
+    required this.tickets,
+    required this.balanceKes,
+    this.replayed = false,
+  });
+
+  factory TicketPurchase.fromJson(JsonObject j, {bool replayed = false}) => TicketPurchase(
+    id: j.str('id'),
+    quantity: j.integer('quantity'),
+    unitPriceKes: j.integer('unit_price_kes'),
+    totalKes: j.integer('total_kes'),
+    purchasedAt: j.instant('purchased_at'),
+    tickets: j.list('tickets', Ticket.fromJson),
+    balanceKes: j.integer('balance_kes'),
+    replayed: replayed,
+  );
+
+  final String id;
+  final int quantity;
+  final int unitPriceKes;
+  final int totalKes;
+  final DateTime purchasedAt;
+  final List<Ticket> tickets;
+  final int balanceKes;
+
+  /// The same purchase answered again (a retry with its key): nothing new was charged.
+  final bool replayed;
+}
+
+/// The price and limits in force, and how many tickets the player may still buy today.
+class TicketConfig {
+  const TicketConfig({
+    required this.priceKes,
+    required this.maxPerPurchase,
+    required this.maxPerDay,
+    required this.remainingToday,
+  });
+
+  factory TicketConfig.fromJson(JsonObject j) => TicketConfig(
+    priceKes: j.integer('price_kes'),
+    maxPerPurchase: j.integer('max_per_purchase'),
+    maxPerDay: j.integer('max_per_day'),
+    remainingToday: j.integer('remaining_today'),
+  );
+
+  final int priceKes;
+  final int maxPerPurchase;
+  final int maxPerDay;
+  final int remainingToday;
+}
+
+/// One of the four jackpots as it stands, with its current draw.
+class Jackpot {
+  const Jackpot({
+    required this.type,
+    required this.jackpotKes,
+    required this.periodStart,
+    required this.periodEnd,
+    required this.closesAt,
+    required this.drawnAt,
+    required this.entries,
+    this.drawId,
+  });
+
+  factory Jackpot.fromJson(JsonObject j) => Jackpot(
+    type: DrawType.values.byName(j.str('draw_type')),
+    jackpotKes: j.integer('jackpot_kes'),
+    periodStart: j.date('period_start'),
+    periodEnd: j.date('period_end'),
+    closesAt: j.instant('closes_at'),
+    drawnAt: j.instant('drawn_at'),
+    entries: j.integer('entries'),
+    drawId: j.strOrNull('draw_id'),
+  );
+
+  final DrawType type;
+  final int jackpotKes;
+  final DateTime periodStart;
+  final DateTime periodEnd;
+  final DateTime closesAt;
+  final DateTime drawnAt;
+  final int entries;
+  final String? drawId;
+}
+
+/// A page of the player's tickets, newest first.
+class TicketPage {
+  const TicketPage({required this.tickets, this.nextBefore});
+
+  factory TicketPage.fromJson(JsonObject j) =>
+      TicketPage(tickets: j.list('tickets', Ticket.fromJson), nextBefore: j.strOrNull('next_before'));
+
+  final List<Ticket> tickets;
+  final String? nextBefore;
+}

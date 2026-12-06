@@ -21,9 +21,9 @@ import '../../account/application/account_providers.dart';
 import '../../account/domain/account_models.dart';
 import '../../draws/application/draws_providers.dart';
 import '../../draws/presentation/draws_screen.dart';
-import '../../play/application/play_providers.dart';
-import '../../play/domain/play_models.dart';
 import '../../status/operating_status.dart';
+import '../../tickets/application/tickets_providers.dart';
+import '../../tickets/presentation/ticket_copy.dart';
 import '../../wallet/application/wallet_providers.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -52,7 +52,7 @@ class HomeScreen extends ConsumerWidget {
         ),
       if (account.value case final a?) ?_nextStep(context, a, wallet.value?.debtKes ?? 0),
       const _BalanceHero(),
-      const _TodayCard(),
+      const _TicketsCard(),
     ];
     final side = const <Widget>[OpenDrawsCard()];
     return Scaffold(
@@ -64,7 +64,8 @@ class HomeScreen extends ConsumerWidget {
             ref
               ..invalidate(accountProvider)
               ..invalidate(walletStatementProvider)
-              ..invalidate(todayProvider);
+              ..invalidate(ticketConfigProvider)
+              ..invalidate(jackpotsProvider);
             ref.invalidate(drawsProvider);
             await ref.read(drawsProvider.future);
           },
@@ -92,42 +93,44 @@ class HomeScreen extends ConsumerWidget {
   }
 
   /// The one thing to do next, if there is one: confirm the number, wait out a pause, repay, or verify the ID that
-  /// withdrawals will need (ADR 0022: identity is checked before the first withdrawal, not before a play).
+  /// withdrawals will need (ADR 0022: identity is checked before the first withdrawal, not before buying tickets).
   Widget? _nextStep(BuildContext context, Account a, int debtKes) {
     final paused = a.restriction;
     final (tone, title, body, action, route) = switch (a) {
       Account(status: 'suspended') => (
         StatusTone.error,
         'Your account is suspended',
-        'Play, top-ups and withdrawals are paused. Contact support from your account.',
+        'Tickets, top-ups and withdrawals are paused. Contact support from your account.',
         null,
         null,
       ),
       Account(phoneVerified: false) => (
         StatusTone.pending,
         'Confirm your number',
-        'Your first M-Pesa top-up proves the number is yours, and lets you play.',
+        'Your first M-Pesa top-up proves the number is yours, and lets you buy tickets.',
         'Top up',
         '/wallet/top-up',
       ),
       _ when paused != null => (
         StatusTone.warning,
         paused.kind == 'self_exclusion' ? 'You are self-excluded' : 'You are taking a break',
-        paused.until == null ? 'Play is paused.' : 'Play is paused until ${formatEat(paused.until!)}.',
+        paused.until == null
+            ? 'Buying tickets is paused.'
+            : 'Buying tickets is paused until ${formatEat(paused.until!)}.',
         null,
         null,
       ),
       _ when debtKes > 0 => (
         StatusTone.warning,
         'Repay a reversed top-up',
-        '${formatKes(debtKes)} is owed; your next top-up repays it first, then play and withdrawals resume.',
+        '${formatKes(debtKes)} is owed; your next top-up repays it first, then tickets and withdrawals resume.',
         'Top up',
         '/wallet/top-up',
       ),
       Account(kycStatus: KycStatus.none) => (
         StatusTone.neutral,
         'Verify your identity before you withdraw',
-        'Winnings are paid out once staff have checked your national ID. You can play in the meantime.',
+        'Winnings are paid out once staff have checked your national ID. You can buy tickets in the meantime.',
         'Verify my ID',
         '/account/verify',
       ),
@@ -214,7 +217,7 @@ class _BalanceHero extends ConsumerWidget {
             GlassChipRow(
               chips: [
                 (Icons.add_rounded, 'Top up', () => context.go('/wallet/top-up')),
-                (Icons.play_arrow_rounded, 'Play', () => context.go('/play')),
+                (Icons.confirmation_number_outlined, 'Tickets', () => context.go('/tickets')),
                 (Icons.arrow_outward_rounded, 'Withdraw', () => context.go('/wallet/withdraw')),
               ],
             ),
@@ -242,129 +245,70 @@ class _Greeting extends StatelessWidget {
         children: [
           Semantics(header: true, child: Text(name == null ? 'Karibu' : 'Karibu, $name', style: t.headlineLarge)),
           const SizedBox(height: Space.xs),
-          Text('Your wallet, today\'s plays and the open draws.', style: t.bodyMedium?.copyWith(color: c.inkMuted)),
+          Text('Your wallet, the jackpots and the open draws.', style: t.bodyMedium?.copyWith(color: c.inkMuted)),
         ],
       ),
     );
   }
 }
 
-class _TodayCard extends ConsumerWidget {
-  const _TodayCard();
+/// The four jackpots as they stand and how many tickets the player can still buy today.
+class _TicketsCard extends ConsumerWidget {
+  const _TicketsCard();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final today = ref.watch(todayProvider);
+    final jackpots = ref.watch(jackpotsProvider);
+    final config = ref.watch(ticketConfigProvider).value;
     final t = Theme.of(context).textTheme;
     final c = context.colors;
     return AppCard(
-      title: 'Today',
-      icon: Icons.today_rounded,
+      title: 'Jackpots',
+      icon: Icons.savings_outlined,
       child: AsyncView(
-        value: today,
-        what: "today's plays",
-        onRetry: () => ref.invalidate(todayProvider),
-        data: (d) {
-          final total = d.plays + d.playsLeft;
-          final chances = '${d.chances} draw ${d.chances == 1 ? 'chance' : 'chances'}';
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+        value: jackpots,
+        what: 'the jackpots',
+        onRetry: () => ref.invalidate(jackpotsProvider),
+        data: (list) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final j in list)
               MergeSemantics(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      d.plays == 0 ? 'No plays yet today' : '${d.plays} ${d.plays == 1 ? 'play' : 'plays'} today',
-                      style: t.titleMedium,
-                    ),
-                    const SizedBox(height: Space.xxs),
-                    Text(
-                      d.plays == 0 ? '${d.playsLeft} of $total left · $chances' : '${d.playsLeft} left · $chances',
-                      style: t.bodySmall,
-                    ),
-                    if (d.lucky) ...[
-                      const SizedBox(height: Space.sm),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: Space.sm),
+                  // the name and amount share a line while they fit and wrap at large text sizes
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: Space.md,
                         children: [
-                          ExcludeSemantics(child: Icon(Icons.star_rounded, size: 18, color: c.gold)),
-                          const SizedBox(width: Space.xs),
-                          Flexible(
-                            child: Text(
-                              'Lucky day · chances doubled',
-                              style: t.labelMedium?.copyWith(color: c.goldText),
-                            ),
-                          ),
+                          Text(drawTypeShort(j.type), style: t.bodyLarge),
+                          Text(formatKes(j.jackpotKes), style: t.titleMedium),
                         ],
                       ),
+                      Text('closes ${formatEat(j.closesAt)}', style: t.bodySmall?.copyWith(color: c.inkMuted)),
                     ],
-                  ],
+                  ),
                 ),
               ),
-              if (total > 0) ...[
-                const SizedBox(height: Space.md),
-                _PlaysChart(plays: d.tickets, done: d.plays, total: total),
-              ],
-              const SizedBox(height: Space.lg),
-              FilledButton.icon(
-                onPressed: () => context.go('/play'),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: Text(d.playsLeft > 0 ? 'Go to Play · ${formatKes(d.priceKes)} a play' : 'See your plays'),
+            const SizedBox(height: Space.md),
+            FilledButton.icon(
+              onPressed: () => context.go('/tickets'),
+              icon: const Icon(Icons.confirmation_number_rounded),
+              label: Text(
+                config == null
+                    ? 'Buy tickets'
+                    : config.remainingToday > 0
+                    ? 'Buy tickets · ${formatKes(config.priceKes)} each'
+                    : 'See your tickets',
               ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// Today's plays as bars, one per play the day allows: a filled bar is a play made, a pale one a play left, the latest
-/// play glows and a lucky one carries the star. It shows only what the server reported, nothing estimated; a day
-/// allowing more plays than fit falls back to a ring.
-class _PlaysChart extends StatelessWidget {
-  const _PlaysChart({required this.plays, required this.done, required this.total});
-
-  final List<Play> plays;
-  final int done;
-  final int total;
-
-  static const _maxBars = 12;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final t = Theme.of(context).textTheme;
-    final label = '$done of $total plays made today';
-    if (total > _maxBars) {
-      return Semantics(
-        label: label,
-        excludeSemantics: true,
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: RingGauge(
-            value: done / total,
-            child: Text('$done/$total', style: t.titleSmall),
-          ),
+            ),
+          ],
         ),
-      );
-    }
-    final lucky = {
-      for (final p in plays)
-        if (p.spin.lucky) p.seq,
-    };
-    return GlowBars(
-      semanticsLabel: label,
-      bars: [
-        for (var i = 1; i <= total; i++)
-          GlowBar(
-            value: i <= done ? 1 : 0,
-            label: '$i',
-            selected: i == done,
-            mark: lucky.contains(i) ? Icon(Icons.star_rounded, size: 16, color: c.gold) : null,
-          ),
-      ],
+      ),
     );
   }
 }
