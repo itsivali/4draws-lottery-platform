@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input'
 /** The form's own text, so a half-typed number never jumps. */
 type Draft = Record<string, string>
 
-const ASSUMPTIONS_KEY = '4draws-split-assumptions'
+const ASSUMPTIONS_STORAGE = '4draws-split-assumptions'
 const poolColor: Record<Pool, string> = { daily: 'bg-primary', weekly: 'bg-violet-400', monthly: 'bg-teal-500', quarterly: 'bg-amber-400' }
 
 /** The version in force now: the newest that has started (a later one may be scheduled). */
@@ -27,7 +27,7 @@ function inForce<T extends { effective_from: string }>(list: T[]): T | undefined
 
 function loadAssumptions(): Draft {
   try {
-    const raw = localStorage.getItem(ASSUMPTIONS_KEY)
+    const raw = localStorage.getItem(ASSUMPTIONS_STORAGE)
     const v: unknown = raw ? JSON.parse(raw) : null
     if (v && typeof v === 'object') return v as Draft
   } catch { /* storage unavailable */ }
@@ -142,7 +142,7 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
     setDraft((d) => {
       const next = { ...d, [k]: v }
       if (['ticketsPerDay', 'costPerTicket', 'taxPercent'].includes(k)) {
-        try { localStorage.setItem(ASSUMPTIONS_KEY, JSON.stringify({ ticketsPerDay: next.ticketsPerDay, costPerTicket: next.costPerTicket, taxPercent: next.taxPercent })) } catch { /* not kept */ }
+        try { localStorage.setItem(ASSUMPTIONS_STORAGE, JSON.stringify({ ticketsPerDay: next.ticketsPerDay, costPerTicket: next.costPerTicket, taxPercent: next.taxPercent })) } catch { /* not kept */ }
       }
       return next
     })
