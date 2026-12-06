@@ -4,7 +4,8 @@ import '../domain/wallet_models.dart';
 String txLabel(String kind) => switch (kind) {
   'deposit' => 'M-Pesa top-up',
   'deposit_excise' => 'Excise duty on top-up',
-  'stake' => 'Play',
+  'ticket' => 'Ticket',
+  'ticket_refund' => 'Ticket refunded',
   'withdrawal' => 'Withdrawal to M-Pesa',
   'prize' => 'Prize',
   'refund' => 'Refund',

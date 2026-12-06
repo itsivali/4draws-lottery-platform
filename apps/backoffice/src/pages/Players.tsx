@@ -180,7 +180,7 @@ export function PlayersPage() {
     },
     { id: 'status', header: 'Status', accessorFn: (p) => `${p.status} ${p.kyc_status}`, cell: ({ row }) => <StatusPills p={row.original} /> },
     { id: 'balance', header: 'Balance', accessorFn: (p) => p.balance_kes, meta: { className: 'text-right tabular-nums' }, cell: ({ row }) => kes(row.original.balance_kes) },
-    { id: 'plays', header: 'Plays', accessorFn: (p) => p.plays, meta: { className: 'text-right tabular-nums' }, cell: ({ row }) => row.original.plays.toLocaleString('en-KE') },
+    { id: 'tickets', header: 'Tickets', accessorFn: (p) => p.tickets, meta: { className: 'text-right tabular-nums' }, cell: ({ row }) => row.original.tickets.toLocaleString('en-KE') },
     {
       id: 'seen', header: 'Joined · last sign-in', accessorFn: (p) => p.created_at,
       cell: ({ row }) => <Stack primary={<span className="font-normal">{eat(row.original.created_at)}</span>} secondary={row.original.last_sign_in_at ? `last ${eat(row.original.last_sign_in_at)}` : 'never signed in'} />,
@@ -238,7 +238,7 @@ export function PlayersPage() {
 }
 
 const txKind: Record<string, string> = {
-  deposit: 'Top-up', deposit_excise: 'Excise on top-up', stake: 'Play', withdrawal: 'Withdrawal', prize: 'Prize', refund: 'Refund', adjustment: 'Adjustment', reversal: 'Reversal',
+  deposit: 'Top-up', deposit_excise: 'Excise on top-up', ticket: 'Ticket', ticket_refund: 'Ticket refunded', withdrawal: 'Withdrawal', prize: 'Prize', refund: 'Refund', adjustment: 'Adjustment', reversal: 'Reversal',
 }
 const payoutTone = (state: string): Tone => state === 'succeeded' || state === 'paid' ? 'success' : state === 'failed' || state === 'rejected' ? 'error' : 'pending'
 const topUpTone = (status: string): Tone => status === 'credited' ? 'success' : status === 'failed' || status === 'cancelled' || status === 'expired' || status === 'reversed' ? 'error' : 'pending'
@@ -302,7 +302,7 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
               <div className="flex flex-wrap gap-x-6 gap-y-1">
                 <span>Balance <strong className="tabular-nums text-foreground">{kes(t.wallet.balance_kes)}</strong></span>
                 <span>Owes <strong className={`tabular-nums ${t.wallet.debt_kes > 0 ? 'text-destructive' : 'text-foreground'}`}>{kes(t.wallet.debt_kes)}</strong></span>
-                <span>{t.plays.count.toLocaleString('en-KE')} plays</span>
+                <span>{t.tickets.count.toLocaleString('en-KE')} tickets</span>
                 <span>Joined {eat(p.created_at)}</span>
                 {p.last_sign_in_at ? <span>Last sign-in {eat(p.last_sign_in_at)}</span> : <span>Never signed in</span>}
               </div>
@@ -329,7 +329,7 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
               <TabsList aria-label="Sections" className="h-auto flex-wrap">
                 <TabsTrigger value="wallet">Wallet</TabsTrigger>
                 <TabsTrigger value="topups">Top-ups</TabsTrigger>
-                <TabsTrigger value="plays">Plays</TabsTrigger>
+                <TabsTrigger value="tickets">Tickets</TabsTrigger>
                 <TabsTrigger value="payouts">Payouts</TabsTrigger>
                 <TabsTrigger value="identity">Identity &amp; sessions</TabsTrigger>
                 <TabsTrigger value="limits">Limits</TabsTrigger>
@@ -367,14 +367,14 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
                   </Rows>
                 )}
               </TabsContent>
-              <TabsContent value="plays" className="mt-3 grid gap-2">
-                <p className="text-sm text-muted-foreground">{t.plays.count.toLocaleString('en-KE')} paid plays in all; the last {t.plays.last.length} here.</p>
-                {t.plays.last.length === 0 ? <Nothing>No plays yet.</Nothing> : (
-                  <Rows caption="Plays" description="The last 20 plays, with the slot the wheel landed on.">
-                    {t.plays.last.map((x) => (
+              <TabsContent value="tickets" className="mt-3 grid gap-2">
+                <p className="text-sm text-muted-foreground">{t.tickets.count.toLocaleString('en-KE')} paid tickets in all; the last {t.tickets.last.length} here.</p>
+                {t.tickets.last.length === 0 ? <Nothing>No tickets yet.</Nothing> : (
+                  <Rows caption="Tickets" description="The last 20 tickets, with what each has won so far.">
+                    {t.tickets.last.map((x) => (
                       <tr key={x.ticket_id} className="align-top">
                         <td className="px-3 py-2"><When at={x.created_at} /></td>
-                        <td className="px-3 py-2"><Stack primary={`Play ${x.seq} of ${x.play_date}`} secondary={x.slot === null ? 'no spin recorded' : `Slot ${x.slot}${x.lucky ? ' · Lucky' : ''}`}><Mono className="text-muted-foreground">{x.ticket_id}</Mono></Stack></td>
+                        <td className="px-3 py-2"><Stack primary={<Link to={`/tickets?ticket=${encodeURIComponent(x.ticket_number)}`} className="font-mono">{x.ticket_number}</Link>} secondary={x.won_kes > 0 ? `won ${kes(x.won_kes)}` : `bought ${x.purchase_date}`} /></td>
                         <td className="px-3 py-2"><Pill tone={x.status === 'paid' ? 'success' : 'warning'}>{x.status}</Pill></td>
                         <td className="px-3 py-2 text-right tabular-nums">{kes(x.price_kes)}</td>
                       </tr>

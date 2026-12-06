@@ -5,9 +5,8 @@ import '../core/auth/session_manager.dart';
 import '../core/input/text_focus.dart';
 import '../features/account/application/account_providers.dart';
 import '../features/draws/application/draws_providers.dart';
-import '../features/fairness/application/fairness_providers.dart';
-import '../features/play/application/play_controller.dart';
-import '../features/play/application/play_providers.dart';
+import '../features/tickets/application/purchase_controller.dart';
+import '../features/tickets/application/tickets_providers.dart';
 import '../features/wallet/application/money_flows.dart';
 import '../features/wallet/application/wallet_providers.dart';
 import 'connectivity_strip.dart';
@@ -33,7 +32,7 @@ class _LotteryAppState extends ConsumerState<LotteryApp> with WidgetsBindingObse
     WidgetsBinding.instance.addObserver(this);
   }
 
-  /// A new session never sees the previous one's data, nor its unfinished play or money request.
+  /// A new session never sees the previous one's data, nor its unfinished ticket purchase or money request.
   void _onSession() {
     final s = _session.status.value;
     if (s == _last) return;
@@ -42,17 +41,17 @@ class _LotteryAppState extends ConsumerState<LotteryApp> with WidgetsBindingObse
       ref
         ..invalidate(accountProvider)
         ..invalidate(currentUserIdProvider)
-        ..invalidate(todayProvider)
+        ..invalidate(ticketConfigProvider)
+        ..invalidate(myTicketsProvider)
+        ..invalidate(ticketProvider)
         ..invalidate(walletStatementProvider)
         ..invalidate(topUpsProvider)
         ..invalidate(payoutsProvider)
         ..invalidate(limitsProvider)
-        ..invalidate(fairnessProvider)
         ..invalidate(myEntriesProvider)
-        ..invalidate(myPeriodsProvider)
         ..invalidate(drawsProvider)
         ..invalidate(drawProvider)
-        ..invalidate(playControllerProvider)
+        ..invalidate(purchaseControllerProvider)
         ..invalidate(topUpFlowProvider)
         ..invalidate(withdrawFlowProvider);
     }

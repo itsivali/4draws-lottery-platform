@@ -4,16 +4,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { ActivityPage } from './pages/Activity'
 import { AlertsPage } from './pages/Alerts'
-import { PlaysPage } from './pages/Plays'
 import { SystemPage } from './pages/System'
 import { TopUpsPage } from './pages/TopUps'
 import { renderSignedIn } from './test/render'
-import type { Alert, AlertDetail, AreaSwitch, AuditEvent, OperatingState, PlayRow, StaffMember, SystemState, TopUpDetail, TopUpRow } from './types'
-
-const play: PlayRow = {
-  ticket_id: 't-1', user_id: 'u-1', msisdn: '254705369005', full_name: 'Willis Ivali', play_date: '2026-10-30', seq: 2,
-  price_kes: 1, status: 'paid', slot: 0, lucky: true, created_at: '2026-10-30T09:23:04Z',
-}
+import type { Alert, AlertDetail, AreaSwitch, AuditEvent, OperatingState, StaffMember, SystemState, TopUpDetail, TopUpRow } from './types'
 
 const topUp: TopUpRow = {
   id: 'p-1', user_id: 'u-1', msisdn: '254705369005', full_name: 'Willis Ivali', channel: 'stk', amount_requested_kes: 1,
@@ -26,31 +20,16 @@ const system: SystemState = {
   settings: {
     daraja: 'sandbox', sandbox_settlement: true, top_up_min_kes: 1, top_up_cooldown_s: 120, buy_goods: false, paybill: true, payouts: false,
     email: true, google_sign_in: false, apple_sign_in: false, attestation: 'record', kyc_registry: false, alerts_delivery: 'log', heartbeat: false,
-    workers: 'in-process', started_at: '2026-10-30T09:18:34Z', version: '2e6a991ceffc', play_price_kes: 1, wheel_slots: 12, wheel_lucky_slots: 1,
+    workers: 'in-process', started_at: '2026-10-30T09:18:34Z', version: '2e6a991ceffc', ticket_price_kes: 50, ticket_config_version: 1,
   },
   jobs: [{ kind: 'payments.stk_verify', state: 'completed', count: 3 }],
   failed_jobs: [{ id: 9, kind: 'payouts.send', state: 'retryable', attempt: 2, last_error: 'daraja: unavailable', at: '2026-10-30T09:50:00Z' }],
   reconciliations: [
-    { area: 'payments', ran_at: '2026-10-30T09:18:40Z', ok: true }, { area: 'game', ran_at: null, ok: null },
+    { area: 'payments', ran_at: '2026-10-30T09:18:40Z', ok: true }, { area: 'tickets', ran_at: null, ok: null },
     { area: 'draws', ran_at: '2026-10-30T09:18:41Z', ok: true }, { area: 'payouts', ran_at: '2026-10-30T09:18:41Z', ok: false },
   ],
-  open_alerts: 1, players: 4, plays_today: 3, top_ups_pending: 0, top_ups_unconfirmed: 1, receipt_claims: 0,
+  open_alerts: 1, players: 4, tickets_today: 3, top_ups_pending: 0, top_ups_unconfirmed: 1, receipt_claims: 0,
 }
-
-describe('plays', () => {
-  it('lists plays with the player’s name and time, and searches on the server', async () => {
-    const asked: URL[] = []
-    renderSignedIn(<PlaysPage />, { roles: ['staff'], route: (_m, url) => { asked.push(url); return { status: 200, body: { plays: [play], next_before: null } } } })
-    const table = await screen.findByRole('table', { name: /Plays, newest first/ })
-    expect(within(table).getByText('Willis Ivali')).toBeInTheDocument()
-    expect(within(table).getByText('Slot 0')).toBeInTheDocument()
-    expect(within(table).getByText('Lucky')).toBeInTheDocument()
-    expect(within(table).getByText(/play 2 of 2026-10-30/)).toBeInTheDocument()
-    await userEvent.type(screen.getByRole('textbox', { name: 'Phone number or player id' }), '0705')
-    await userEvent.click(screen.getByRole('button', { name: 'Search' }))
-    await waitFor(() => { expect(asked.at(-1)?.searchParams.get('q')).toBe('0705') })
-  })
-})
 
 describe('top-ups', () => {
   it('shows each top-up’s outcome in words and marks sandbox credits', async () => {
@@ -120,7 +99,7 @@ const operating: OperatingState = {
   live_requests: [], history: [],
 }
 
-const running: AreaSwitch[] = [{ area: 'top-ups', paused: false }, { area: 'plays', paused: false }, { area: 'withdrawals', paused: false }, { area: 'payouts', paused: false }]
+const running: AreaSwitch[] = [{ area: 'top-ups', paused: false }, { area: 'tickets', paused: false }, { area: 'withdrawals', paused: false }, { area: 'payouts', paused: false }]
 
 /** Answers the System page's reads: the system state, the operating mode and the money switches. */
 const systemServer = (sys: SystemState, op: OperatingState = operating, switches: AreaSwitch[] = running) => (_m: string, url: URL) =>
@@ -129,14 +108,14 @@ const systemServer = (sys: SystemState, op: OperatingState = operating, switches
 describe('system status', () => {
   it('shows the settings, failing jobs and reconciliations', async () => {
     renderSignedIn(<SystemPage />, { roles: ['staff'], route: systemServer(system) })
-    expect(await screen.findByText('12 slots, 1 lucky')).toBeInTheDocument()
+    expect(await screen.findByText('version 1')).toBeInTheDocument()
     expect(await screen.findAllByText('Sandbox')).toHaveLength(2) // the operating mode and the Daraja environment
     expect(screen.getByText('2 min')).toBeInTheDocument()
     expect(screen.getByText('1 failing')).toBeInTheDocument()
     expect(screen.getByText('daraja: unavailable')).toBeInTheDocument()
     expect(screen.getByText('1 found mismatches')).toBeInTheDocument()
     expect(screen.getByText('Never run')).toBeInTheDocument()
-    expect(screen.getByText('12 slots, 1 lucky')).toBeInTheDocument()
+    expect(screen.getByText('KES 50')).toBeInTheDocument()
   })
 })
 
@@ -147,26 +126,26 @@ describe('money switches and jobs (ADR 0036)', () => {
       if (m === 'POST') { posts.push({ url, body }); return { status: 200, body: {} } }
       return systemServer(system)(m, url)
     } })
-    const plays = await screen.findByRole('switch', { name: 'Plays' })
-    expect(plays).toBeChecked()
-    await userEvent.click(plays)
-    const dialog = await screen.findByRole('dialog', { name: 'Pause plays?' })
+    const sales = await screen.findByRole('switch', { name: 'Ticket sales' })
+    expect(sales).toBeChecked()
+    await userEvent.click(sales)
+    const dialog = await screen.findByRole('dialog', { name: 'Pause ticket sales?' })
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Why (required)' }), 'odds under review')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Pause' }))
-    await waitFor(() => { expect(posts.at(-1)?.url.pathname).toBe('/v1/staff/operating/switches/plays/pause') })
+    await waitFor(() => { expect(posts.at(-1)?.url.pathname).toBe('/v1/staff/operating/switches/tickets/pause') })
     expect(posts.at(-1)?.body).toEqual({ reason: 'odds under review' })
     unmount()
 
-    const paused: AreaSwitch[] = running.map((s) => (s.area === 'plays' ? { ...s, paused: true, reason: 'odds under review', changed_by: 'staff:s9', at: '2026-11-11T09:00:00Z' } : s))
+    const paused: AreaSwitch[] = running.map((s) => (s.area === 'tickets' ? { ...s, paused: true, reason: 'odds under review', changed_by: 'staff:s9', at: '2026-11-11T09:00:00Z' } : s))
     const staffView = renderSignedIn(<SystemPage />, { roles: ['staff'], route: systemServer(system, operating, paused) })
-    const off = await screen.findByRole('switch', { name: 'Plays' })
+    const off = await screen.findByRole('switch', { name: 'Ticket sales' })
     expect(off).not.toBeChecked()
     expect(off).toBeDisabled()
     expect(screen.getByText('An admin resumes it.')).toBeInTheDocument()
     expect(screen.getByText(/odds under review/)).toBeInTheDocument()
     staffView.unmount()
     renderSignedIn(<SystemPage />, { roles: ['admin'], route: systemServer(system, operating, paused) })
-    expect(await screen.findByRole('switch', { name: 'Plays' })).toBeEnabled()
+    expect(await screen.findByRole('switch', { name: 'Ticket sales' })).toBeEnabled()
   })
 
   it('names each job, and lets an admin retry a failing one', async () => {
@@ -301,7 +280,7 @@ describe('activity', () => {
     renderSignedIn(<App />, { roles: ['staff'], route: () => ({ status: 200, body: {} }) })
     const nav = screen.getByRole('navigation', { name: 'Back office' })
     expect(within(nav).queryByRole('link', { name: 'Activity log' })).not.toBeInTheDocument()
-    expect(within(nav).getByRole('link', { name: 'Plays' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: 'Tickets' })).toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: 'System status' })).toBeInTheDocument()
   })
 })

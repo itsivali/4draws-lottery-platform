@@ -841,10 +841,10 @@ func TestJobs_FailClosedWhenDarajaIsNotConfigured(t *testing.T) {
 	}
 }
 
-// spend takes amount out of the player's wallet the way a play would (phase 3), so reversals can find it spent.
+// spend takes amount out of the player's wallet the way a ticket purchase does, so reversals can find it spent.
 func (e *env) spend(t *testing.T, user string, amount int64) {
 	t.Helper()
-	p, err := ledger.Stake(fmt.Sprintf("00000000-0000-7000-8000-%012d", seq.Add(1)), user, amount)
+	p, err := ledger.TicketPurchase(fmt.Sprintf("00000000-0000-7000-8000-%012d", seq.Add(1)), user, amount)
 	if err != nil {
 		t.Fatal(err)
 	}

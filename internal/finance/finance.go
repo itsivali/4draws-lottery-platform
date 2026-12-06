@@ -56,16 +56,20 @@ const (
 
 // Figures are the money movements of a period or a range, in whole KES.
 type Figures struct {
-	DepositsKES      int64 `json:"deposits_kes"`       // top-ups confirmed by M-Pesa (gross)
-	StakesKES        int64 `json:"stakes_kes"`         // plays, less refunded ones
-	PrizesAwardedKES int64 `json:"prizes_awarded_kes"` // prize pools set aside when draws are approved
-	PrizesPaidKES    int64 `json:"prizes_paid_kes"`    // prizes sent to winners (gross of tax), less failed payouts
-	WithdrawalsKES   int64 `json:"withdrawals_kes"`    // wallet withdrawals, less failed ones
-	ReversalsKES     int64 `json:"reversals_kes"`      // top-ups reversed by Safaricom
-	ExciseKES        int64 `json:"excise_kes"`         // deposit excise the operator owes (ADR 0016)
-	TaxWithheldKES   int64 `json:"tax_withheld_kes"`   // withholding tax taken from prizes
-	TaxRemittedKES   int64 `json:"tax_remitted_kes"`   // withholding tax paid to KRA
-	GGRKES           int64 `json:"ggr_kes"`            // gross gaming revenue: stakes less prizes awarded
+	DepositsKES      int64 `json:"deposits_kes"`              // top-ups confirmed by M-Pesa (gross)
+	TicketSalesKES   int64 `json:"ticket_sales_kes"`          // tickets sold, less refunded ones (ADR 0043)
+	ContributionsKES int64 `json:"jackpot_contributions_kes"` // the jackpots' share of ticket sales, less refunds
+	TicketRevenueKES int64 `json:"ticket_revenue_kes"`        // the operator's share of ticket sales, less refunds
+	JackpotFundKES   int64 `json:"jackpot_funding_kes"`       // manually recorded company funding, less reversals (ADR 0044)
+	CompanyShareKES  int64 `json:"jackpot_company_share_kes"` // the company's share of drawn jackpots
+	PrizesAwardedKES int64 `json:"prizes_awarded_kes"`        // prizes owed to winners when draws are approved
+	PrizesPaidKES    int64 `json:"prizes_paid_kes"`           // prizes sent to winners (gross of tax), less failed payouts
+	WithdrawalsKES   int64 `json:"withdrawals_kes"`           // wallet withdrawals, less failed ones
+	ReversalsKES     int64 `json:"reversals_kes"`             // top-ups reversed by Safaricom
+	ExciseKES        int64 `json:"excise_kes"`                // deposit excise the operator owes (ADR 0016)
+	TaxWithheldKES   int64 `json:"tax_withheld_kes"`          // withholding tax taken from prizes
+	TaxRemittedKES   int64 `json:"tax_remitted_kes"`          // withholding tax paid to KRA
+	GGRKES           int64 `json:"ggr_kes"`                   // gross gaming revenue: ticket sales less prizes awarded
 }
 
 // Period is one day, week or month of the range (Start and End inclusive, Nairobi dates) with its figures and activity.
@@ -73,8 +77,8 @@ type Period struct {
 	Start string `json:"start"`
 	End   string `json:"end"`
 	Figures
-	Plays   int64 `json:"plays"`
-	Players int64 `json:"players"` // distinct players who played in the period
+	Tickets int64 `json:"tickets"`
+	Players int64 `json:"players"` // distinct players who bought tickets in the period
 	Signups int64 `json:"signups"`
 }
 
@@ -83,17 +87,19 @@ type Balances struct {
 	OwedToPlayersKES int64 `json:"owed_to_players_kes"` // wallet balances
 	PlayerDebtKES    int64 `json:"player_debt_kes"`     // owed by players after reversed top-ups
 	ExciseOwedKES    int64 `json:"excise_owed_kes"`
-	TaxOwedKES       int64 `json:"tax_owed_kes"` // withheld and not yet remitted
-	PrizePoolsKES    int64 `json:"prize_pools_kes"`
-	SuspenseKES      int64 `json:"suspense_kes"` // paybill money not yet matched to a player
+	TaxOwedKES       int64 `json:"tax_owed_kes"`          // withheld and not yet remitted
+	JackpotsKES      int64 `json:"jackpots_kes"`          // available in the four jackpots
+	ReservedKES      int64 `json:"jackpots_reserved_kes"` // held by draws not yet approved
+	PrizesOwedKES    int64 `json:"prizes_owed_kes"`       // awarded, not yet paid
+	SuspenseKES      int64 `json:"suspense_kes"`          // paybill money not yet matched to a player
 	MpesaClearingKES int64 `json:"mpesa_clearing_kes"`
 	B2CFloatKES      int64 `json:"b2c_float_kes"`
 }
 
-// Activity counts players and plays in the range.
+// Activity counts players and tickets in the range.
 type Activity struct {
 	Signups int64 `json:"signups"`
-	Plays   int64 `json:"plays"`
+	Tickets int64 `json:"tickets"`
 	Players int64 `json:"players"`
 }
 
@@ -163,10 +169,12 @@ type PayoutPeriod struct {
 
 // PrizePool is one prize pool: what it holds now, and what went in and out in the range.
 type PrizePool struct {
-	Type       string `json:"type"`
-	BalanceKES int64  `json:"balance_kes"`
-	FundedKES  int64  `json:"funded_kes"`
-	PaidKES    int64  `json:"paid_kes"`
+	Type             string `json:"type"`
+	BalanceKES       int64  `json:"balance_kes"` // available now
+	ContributionsKES int64  `json:"contributions_kes"`
+	FundedKES        int64  `json:"funded_kes"` // manual funding, less reversals
+	AwardedKES       int64  `json:"awarded_kes"`
+	PaidKES          int64  `json:"paid_kes"`
 }
 
 // Tax is the withholding tax position: the range's withholding and remittances, and what is still owed to KRA now.
@@ -274,7 +282,7 @@ type Inputs struct {
 	Flows    []store.FlowsRow
 	Balances []store.BalancesRow
 	Activity store.ActivityRow
-	Plays    []store.PlaysByPeriodRow
+	Tickets  []store.TicketsByPeriodRow
 	Signups  []store.SignupsByDayRow
 	Kinds    []store.JournalKindsRow
 	Accounts []store.TrialBalanceRow
@@ -297,7 +305,7 @@ func (s *Service) read(ctx context.Context, r Range, group Group) (Inputs, error
 	if in.Activity, err = q.Activity(ctx, store.ActivityParams{FromAt: r.FromAt, ToAt: r.ToAt, FromDay: r.From, ToDay: r.To}); err != nil {
 		return in, err
 	}
-	if in.Plays, err = q.PlaysByPeriod(ctx, store.PlaysByPeriodParams{Unit: unit, FromDay: r.From, ToDay: r.To}); err != nil {
+	if in.Tickets, err = q.TicketsByPeriod(ctx, store.TicketsByPeriodParams{Unit: unit, FromDay: r.From, ToDay: r.To}); err != nil {
 		return in, err
 	}
 	if in.Signups, err = q.SignupsByDay(ctx, store.SignupsByDayParams{FromAt: r.FromAt, ToAt: r.ToAt}); err != nil {
@@ -389,7 +397,11 @@ func Summarize(from, to time.Time, g Group, in Inputs) Summary {
 		}
 		apply(&periods[i].Figures, f)
 		apply(&total, f)
-		if t, ok := strings.CutPrefix(f.Account, "PRIZE_POOL_"); ok {
+		for _, prefix := range []string{"PRIZE_POOL_", "PRIZES_PAYABLE_"} {
+			t, ok := strings.CutPrefix(f.Account, prefix)
+			if !ok {
+				continue
+			}
 			p := pools[t]
 			if p == nil {
 				p = &PrizePool{Type: strings.ToLower(t)}
@@ -397,22 +409,30 @@ func Summarize(from, to time.Time, g Group, in Inputs) Summary {
 			}
 			credit := f.Direction == "C"
 			switch {
-			case f.Kind == "prize_pool_funding" && credit:
+			case prefix == "PRIZE_POOL_" && f.Kind == "ticket_allocation" && credit:
+				p.ContributionsKES += f.AmountKes
+			case prefix == "PRIZE_POOL_" && f.Kind == "ticket_refund" && !credit:
+				p.ContributionsKES -= f.AmountKes
+			case prefix == "PRIZE_POOL_" && strings.HasPrefix(f.Kind, "jackpot_funding_") && f.Kind != "jackpot_funding_reversal" && credit:
 				p.FundedKES += f.AmountKes
-			case f.Kind == "prize_payout" && !credit:
+			case prefix == "PRIZE_POOL_" && f.Kind == "jackpot_funding_reversal" && !credit:
+				p.FundedKES -= f.AmountKes
+			case prefix == "PRIZES_PAYABLE_" && f.Kind == "prize_award" && credit:
+				p.AwardedKES += f.AmountKes
+			case prefix == "PRIZES_PAYABLE_" && f.Kind == "prize_payout" && !credit:
 				p.PaidKES += f.AmountKes
-			case f.Kind == "prize_payout_failed" && credit:
+			case prefix == "PRIZES_PAYABLE_" && f.Kind == "prize_payout_failed" && credit:
 				p.PaidKES -= f.AmountKes
 			}
 		}
 	}
 	for i := range periods {
-		periods[i].GGRKES = periods[i].StakesKES - periods[i].PrizesAwardedKES
+		periods[i].GGRKES = periods[i].TicketSalesKES - periods[i].PrizesAwardedKES
 	}
-	total.GGRKES = total.StakesKES - total.PrizesAwardedKES
-	for _, p := range in.Plays {
+	total.GGRKES = total.TicketSalesKES - total.PrizesAwardedKES
+	for _, p := range in.Tickets {
 		if i, ok := at(p.Bucket); ok {
-			periods[i].Plays, periods[i].Players = p.Plays, p.Players
+			periods[i].Tickets, periods[i].Players = p.Tickets, p.Players
 		}
 	}
 	for _, su := range in.Signups {
@@ -507,7 +527,7 @@ func Summarize(from, to time.Time, g Group, in Inputs) Summary {
 	}
 
 	return Summary{From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Group: g, Totals: total, Periods: periods,
-		Balances: balances, Activity: Activity{Signups: in.Activity.Signups, Plays: in.Activity.Plays, Players: in.Activity.Players},
+		Balances: balances, Activity: Activity{Signups: in.Activity.Signups, Tickets: in.Activity.Tickets, Players: in.Activity.Players},
 		ByKind: byKind, TrialBalance: tb, TopUps: topUps, Payouts: payouts, PrizePools: prizePools, Tax: tax}
 }
 
@@ -516,18 +536,31 @@ func apply(f *Figures, r store.FlowsRow) {
 	amt := r.AmountKes
 	debit, credit := r.Direction == "D", r.Direction == "C"
 	pool := strings.HasPrefix(r.Account, "PRIZE_POOL_")
+	payable := strings.HasPrefix(r.Account, "PRIZES_PAYABLE_")
 	switch {
 	case r.Kind == "deposit" && r.Account == "MPESA_CLEARING" && debit:
 		f.DepositsKES += amt
-	case r.Kind == "stake" && r.Account == "STAKES_REVENUE" && credit:
-		f.StakesKES += amt
-	case r.Kind == "stake_refund" && r.Account == "STAKES_REVENUE" && debit:
-		f.StakesKES -= amt
-	case r.Kind == "prize_pool_funding" && pool && credit:
+	case r.Kind == "ticket_purchase" && r.Account == "TICKET_SALES_CLEARING" && credit:
+		f.TicketSalesKES += amt
+	case r.Kind == "ticket_refund" && r.Account == "WALLET_LIABILITY" && credit:
+		f.TicketSalesKES -= amt
+	case r.Kind == "ticket_allocation" && pool && credit:
+		f.ContributionsKES += amt
+	case r.Kind == "ticket_refund" && pool && debit:
+		f.ContributionsKES -= amt
+	case r.Account == "TICKET_REVENUE":
+		f.TicketRevenueKES += signed(amt, credit)
+	case pool && (r.Kind == "jackpot_funding_opening" || r.Kind == "jackpot_funding_additional") && credit:
+		f.JackpotFundKES += amt
+	case pool && r.Kind == "jackpot_funding_reversal" && debit:
+		f.JackpotFundKES -= amt
+	case r.Account == "JACKPOT_COMPANY_SHARE":
+		f.CompanyShareKES += signed(amt, credit)
+	case r.Kind == "prize_award" && payable && credit:
 		f.PrizesAwardedKES += amt
-	case r.Kind == "prize_payout" && pool && debit:
+	case r.Kind == "prize_payout" && payable && debit:
 		f.PrizesPaidKES += amt
-	case r.Kind == "prize_payout_failed" && pool && credit:
+	case r.Kind == "prize_payout_failed" && payable && credit:
 		f.PrizesPaidKES -= amt
 	case r.Kind == "withdrawal" && r.Account == "WALLET_LIABILITY" && debit:
 		f.WithdrawalsKES += amt
@@ -568,7 +601,11 @@ func balancesOf(rows []store.BalancesRow) Balances {
 		case r.Code == "TAX_PAYABLE":
 			b.TaxOwedKES = natural
 		case strings.HasPrefix(r.Code, "PRIZE_POOL_"):
-			b.PrizePoolsKES += natural
+			b.JackpotsKES += natural
+		case strings.HasPrefix(r.Code, "PRIZE_RESERVED_"):
+			b.ReservedKES += natural
+		case strings.HasPrefix(r.Code, "PRIZES_PAYABLE_"):
+			b.PrizesOwedKES += natural
 		case r.Code == "SUSPENSE":
 			b.SuspenseKES = natural
 		case r.Code == "MPESA_CLEARING":
@@ -612,11 +649,13 @@ func (s *Service) ExportSummary(ctx context.Context, from, to time.Time, group G
 	return f, nil
 }
 
-var figureColumns = []string{"deposits_kes", "stakes_kes", "prizes_awarded_kes", "prizes_paid_kes", "withdrawals_kes", "reversals_kes",
+var figureColumns = []string{"deposits_kes", "ticket_sales_kes", "jackpot_contributions_kes", "ticket_revenue_kes", "jackpot_funding_kes",
+	"jackpot_company_share_kes", "prizes_awarded_kes", "prizes_paid_kes", "withdrawals_kes", "reversals_kes",
 	"excise_kes", "tax_withheld_kes", "tax_remitted_kes", "ggr_kes"}
 
 func figureValues(f Figures) []string {
-	return []string{n(f.DepositsKES), n(f.StakesKES), n(f.PrizesAwardedKES), n(f.PrizesPaidKES), n(f.WithdrawalsKES), n(f.ReversalsKES),
+	return []string{n(f.DepositsKES), n(f.TicketSalesKES), n(f.ContributionsKES), n(f.TicketRevenueKES), n(f.JackpotFundKES),
+		n(f.CompanyShareKES), n(f.PrizesAwardedKES), n(f.PrizesPaidKES), n(f.WithdrawalsKES), n(f.ReversalsKES),
 		n(f.ExciseKES), n(f.TaxWithheldKES), n(f.TaxRemittedKES), n(f.GGRKES)}
 }
 
@@ -632,13 +671,13 @@ func WriteSummaryCSV(w io.Writer, s Summary) (int, error) {
 			_ = cw.Write(rec) // the error is read once at the end
 		}
 	}
-	write(append([]string{"period_start", "period_end"}, append(figureColumns, "plays", "players", "signups")...)...)
+	write(append([]string{"period_start", "period_end"}, append(figureColumns, "tickets", "players", "signups")...)...)
 	for _, p := range s.Periods {
-		write(append([]string{p.Start, p.End}, append(figureValues(p.Figures), n(p.Plays), n(p.Players), n(p.Signups))...)...)
+		write(append([]string{p.Start, p.End}, append(figureValues(p.Figures), n(p.Tickets), n(p.Players), n(p.Signups))...)...)
 	}
 	write()
-	write(append([]string{"total_from", "total_to"}, append(figureColumns, "plays", "players", "signups")...)...)
-	write(append([]string{s.From, s.To}, append(figureValues(s.Totals), n(s.Activity.Plays), n(s.Activity.Players), n(s.Activity.Signups))...)...)
+	write(append([]string{"total_from", "total_to"}, append(figureColumns, "tickets", "players", "signups")...)...)
+	write(append([]string{s.From, s.To}, append(figureValues(s.Totals), n(s.Activity.Tickets), n(s.Activity.Players), n(s.Activity.Signups))...)...)
 	write()
 	write("trial_balance_as_at", s.TrialBalance.AsAt)
 	write("account_code", "account_name", "type", "debits_kes", "credits_kes", "balance_kes")

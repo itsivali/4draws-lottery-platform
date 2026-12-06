@@ -5,18 +5,18 @@ import '../../../app/theme/tokens.dart';
 import '../../../core/formatting/money.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/content_frame.dart';
-import '../../play/application/play_providers.dart';
+import '../../tickets/application/tickets_providers.dart';
 
-/// The rules as the server applies them. Numbers that the server publishes (the price, the daily cap) are read from
-/// it; values the operator has not published (the chance table, prize shares) are not stated.
+/// The rules as the server applies them (ADR 0043). Numbers the server publishes (the price, the daily limit) are read
+/// from it; nothing here is estimated.
 class HowItWorksScreen extends ConsumerWidget {
   const HowItWorksScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final today = ref.watch(todayProvider).value;
-    final price = today?.priceKes;
-    final cap = today == null ? null : today.plays + today.playsLeft;
+    final config = ref.watch(ticketConfigProvider).value;
+    final price = config?.priceKes;
+    final cap = config?.maxPerDay;
     final t = Theme.of(context).textTheme;
     final c = context.colors;
     Widget section(IconData icon, String title, List<String> lines) => AppCard(
@@ -49,28 +49,29 @@ class HowItWorksScreen extends ConsumerWidget {
     return PageScaffold(
       title: 'How it works',
       children: [
-        section(Icons.play_arrow_rounded, 'Plays', [
-          'A play costs ${price == null ? 'the price shown on Play' : formatKes(price)}, paid from your wallet.',
-          'You can make up to ${cap ?? 'a few'} plays a day. The day runs from midnight to midnight Nairobi time.',
-          'Each play is one spin over the slots on the wheel. The server picks the slot; the wheel only shows it.',
+        section(Icons.confirmation_number_outlined, 'Tickets', [
+          'A ticket costs ${price == null ? 'the price shown on Tickets' : formatKes(price)}, paid from your wallet.',
+          'You can buy up to ${cap ?? 'a set number of'} tickets a day. The day runs from midnight to midnight Nairobi time.',
+          'Each ticket gets its own number, drawn at random by our server the moment you buy it. It never changes.',
         ]),
-        section(Icons.confirmation_number_outlined, 'Chances', [
-          "Your plays earn draw chances for the day; the Play screen shows today's count as the server reports it.",
-          "A spin on a lucky slot (marked with a star) makes the day lucky, which doubles that day's chances.",
-          'The wheel itself never pays cash.',
+        section(Icons.event_rounded, 'Four draws for every ticket', [
+          'A ticket is one entry in the draw of the day, the week (Monday to Sunday), the month and the quarter it was bought in.',
+          'Winning one draw does not take a ticket out of the others.',
+          'A period closes at midnight Nairobi time after its last day; its entries are sealed a few minutes later.',
         ]),
-        section(Icons.event_rounded, 'Draws and prizes', [
-          "Each chance is one entry in the day's draw and in your own weekly, monthly and quarterly draws.",
-          'Your weekly, monthly and quarterly periods run 7, 30 and 90 days back to back from the day of your first '
-              'play; each is drawn the day after it ends, with the other players whose period ends that day.',
-          'Winners are drawn from a seed committed in advance and a public randomness beacon, then approved by two officials.',
+        section(Icons.savings_outlined, 'The jackpots', [
+          'Part of every ticket goes to each of the four jackpots, and the company may add money of its own.',
+          'At each draw most of its jackpot goes to three winners, the first prize the largest. If fewer than three '
+              'players are in a draw, what could not be won stays in the jackpot for the next one.',
           'Prizes are paid to your M-Pesa number. Tax is withheld as the law requires.',
         ]),
-        section(Icons.verified_rounded, 'Fairness', [
-          'Before any spin, the server publishes the fingerprint of a secret seed. When you reveal it, you can recompute every '
-              'spin made with it — on this device, in Fairness.',
+        section(Icons.verified_rounded, 'Fair draws', [
+          'Before a draw, its list of tickets is sealed with a fingerprint and the company commits to a secret seed. The '
+              'winners come from that seed and a public randomness beacon (drand) published after the entries close.',
+          'Two officials sign each draw before the beacon is published and two approve the result. Anyone can recheck a '
+              'draw from its published certificate.',
         ]),
-        section(Icons.badge_rounded, 'Who can play', [
+        section(Icons.badge_rounded, 'Who can buy tickets', [
           'You must be 18 or older and verify your Kenyan national ID. Your number is confirmed by your first M-Pesa top-up.',
         ]),
       ],

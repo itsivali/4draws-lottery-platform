@@ -417,7 +417,7 @@ func TestWithdrawal_EligibilityAndLimits(t *testing.T) {
 		if err := tx.QueryRow(ctx, `SELECT platform.uuid_v7()::text`).Scan(&ticket); err != nil {
 			return err
 		}
-		stake, err := ledger.Stake(ticket, debtor, 900)
+		stake, err := ledger.TicketPurchase(ticket, debtor, 900)
 		if err != nil {
 			return err
 		}

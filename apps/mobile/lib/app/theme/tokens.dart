@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-// The design system (design-system/lottery-platform/MASTER.md) in code. This file and the wheel painter's geometry
+// The design system (design-system/lottery-platform/MASTER.md) in code. This file
 // are the only places with raw colours, sizes and durations; widgets read everything through `context.colors`,
 // `Elevation`, `Gradients`, `Space`, `Radii` and `Motion`.
 
 /// Semantic colours (MASTER.md §2). Gold is decorative only and never marks an ordinary success. The hero colours
-/// exist for two surfaces only: the balance card and the wheel's stage. There is one theme, light, on white.
+/// exist for two surfaces only: the balance card and the jackpots card. There is one theme, light, on white.
 @immutable
 class AppColors {
   const AppColors({
@@ -33,13 +33,8 @@ class AppColors {
     required this.heroGlow,
     required this.onHero,
     required this.onHeroMuted,
-    required this.wheelSegments,
-    required this.wheelLucky,
-    required this.wheelLabel,
-    required this.wheelStar,
-    required this.wheelChecker,
-    required this.wheelRimDark,
-    required this.wheelRimLight,
+    required this.coinRimDark,
+    required this.coinRimLight,
     required this.shadow,
     required this.glass,
     required this.glassBorder,
@@ -51,7 +46,7 @@ class AppColors {
 
   /// "Indigo" (MASTER.md §2, owner 2026-11-11, with the 4draws name): one light Material 3 theme. The page is a cool
   /// off-white, cards are white, indigo leads (the logo's own), a lighter indigo accents, and gold stays decorative:
-  /// the wheel's rim, the lucky star, the logo's fourth segment. Status colours all clear 4.5:1 on the page, on cards
+  /// the coin's rim, the logo's fourth segment. Status colours all clear 4.5:1 on the page, on cards
   /// and on muted panels (tokens_test).
   static const light = AppColors(
     background: Color(0xFFF7F7FB),
@@ -78,22 +73,8 @@ class AppColors {
     heroGlow: Color(0xFF8F88FF),
     onHero: Color(0xFFFFFFFF),
     onHeroMuted: Color(0xFFDDDBFF),
-    // the wheel is the one place colour runs free (owner, 2026-10-28): six bright hues in turn, a bright gold lucky
-    // slot, dark labels on all of them (every pair clears 4.5:1, tokens_test)
-    wheelSegments: [
-      Color(0xFFFF7A1A), // tangerine
-      Color(0xFFFFC53D), // sunflower
-      Color(0xFF2DD4BF), // turquoise
-      Color(0xFF4CC9FF), // sky
-      Color(0xFFB794FF), // lilac
-      Color(0xFFFF6FB5), // pink
-    ],
-    wheelLucky: Color(0xFFFFE066),
-    wheelLabel: Color(0xFF1B1A2E),
-    wheelStar: Color(0xFF000000),
-    wheelChecker: Color(0xFFFFFFFF),
-    wheelRimDark: Color(0xFF9A6B10),
-    wheelRimLight: Color(0xFFFFE08A),
+    coinRimDark: Color(0xFF9A6B10),
+    coinRimLight: Color(0xFFFFE08A),
     shadow: Color(0xFF14123A),
     glass: Color(0x1AFFFFFF), // a tonal wash on a hero surface (the quick actions on the balance)
     glassBorder: Color(0x2EFFFFFF),
@@ -132,16 +113,9 @@ class AppColors {
   final Color onHero;
   final Color onHeroMuted;
 
-  /// The segments' colours, used in turn around the wheel (the lucky slots take [wheelLucky]).
-  final List<Color> wheelSegments;
-  final Color wheelLucky;
-  final Color wheelLabel;
-
-  /// The lucky slot's star (black, owner 2026-10-28) and the light squares of each segment's inner checker.
-  final Color wheelStar;
-  final Color wheelChecker;
-  final Color wheelRimDark;
-  final Color wheelRimLight;
+  /// The gold coin's rim, dark and light.
+  final Color coinRimDark;
+  final Color coinRimLight;
   final Color shadow;
 
   /// A tonal wash over a hero surface, and its edge.
@@ -246,10 +220,6 @@ abstract final class Gradients {
     stops: const [0, 0.5, 1],
   );
 
-  /// The wheel's stage: deep indigo into midnight, so the segment colours and the gold rim stand out from it.
-  static LinearGradient stage(AppColors c) =>
-      LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [c.heroEnd, c.shadow]);
-
   /// A soft highlight: [color] fading to nothing.
   static RadialGradient blob(
     Color color, {
@@ -266,10 +236,6 @@ abstract final class Gradients {
     ],
     stops: const [0, 0.45, 1],
   );
-
-  /// A filled bar: indigo rising into its lighter accent.
-  static LinearGradient bar(AppColors c) =>
-      LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [c.primary, c.accent]);
 
   static RadialGradient heroGlow(AppColors c) => RadialGradient(
     center: const Alignment(-0.8, -1.2),
@@ -288,7 +254,7 @@ abstract final class Breakpoints {
   static const buttonHeight = 52.0;
 }
 
-/// Motion (MASTER.md §8). The wheel's own timing lives in `SpinTiming`.
+/// Motion (MASTER.md §8).
 abstract final class Motion {
   static const press = Duration(milliseconds: 90);
   static const quick = Duration(milliseconds: 120);

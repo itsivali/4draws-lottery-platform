@@ -52,10 +52,10 @@ void main() {
       }),
       tokens: FakeTokens('tok-1'),
     );
-    final r = await client.post('/v1/plays', idempotencyKey: 'key-1');
+    final r = await client.post('/v1/tickets', idempotencyKey: 'key-1');
     expect(r.status, 201);
     expect(r.json['ok'], true);
-    expect(seen.url.toString(), 'https://api.example.test/v1/plays');
+    expect(seen.url.toString(), 'https://api.example.test/v1/tickets');
     expect(seen.headers['Authorization'], 'Bearer tok-1');
     expect(seen.headers['Idempotency-Key'], 'key-1');
     expect(seen.headers['Accept'], contains('application/json'));
@@ -85,7 +85,7 @@ void main() {
       tokens: FakeTokens('t'),
     );
     final f = await client
-        .post('/v1/plays', idempotencyKey: 'k')
+        .post('/v1/tickets', idempotencyKey: 'k')
         .then<ApiFailure?>((_) => null, onError: (Object e) => e as ApiFailure);
     expect(f, isA<ProblemFailure>());
     final p = f! as ProblemFailure;
@@ -119,7 +119,7 @@ void main() {
       ),
       tokens: FakeTokens('t'),
     );
-    final f = await client.get('/v1/plays/today').then<Object?>((_) => null, onError: (Object e) => e);
+    final f = await client.get('/v1/tickets/config').then<Object?>((_) => null, onError: (Object e) => e);
     expect((f! as ProblemFailure).retryAfter, const Duration(seconds: 7));
   });
 
@@ -129,7 +129,9 @@ void main() {
       http: MockClient((_) async => throw http.ClientException('connection reset')),
       tokens: FakeTokens('t'),
     );
-    final f = await client.post('/v1/plays', idempotencyKey: 'k').then<Object?>((_) => null, onError: (Object e) => e);
+    final f = await client
+        .post('/v1/tickets', idempotencyKey: 'k')
+        .then<Object?>((_) => null, onError: (Object e) => e);
     expect(f, isA<NetworkFailure>());
     expect((f! as NetworkFailure).outcomeUncertain, isTrue);
   });
@@ -142,7 +144,9 @@ void main() {
       tokens: FakeTokens('t'),
       timeout: const Duration(milliseconds: 20),
     );
-    final f = await client.post('/v1/plays', idempotencyKey: 'k').then<Object?>((_) => null, onError: (Object e) => e);
+    final f = await client
+        .post('/v1/tickets', idempotencyKey: 'k')
+        .then<Object?>((_) => null, onError: (Object e) => e);
     expect(f, isA<NetworkFailure>());
     expect((f! as NetworkFailure).timedOut, isTrue);
   });
@@ -153,7 +157,9 @@ void main() {
       http: MockClient((_) async => http.Response('<html>proxy</html>', 201, headers: {'content-type': 'text/html'})),
       tokens: FakeTokens('t'),
     );
-    final f = await client.post('/v1/plays', idempotencyKey: 'k').then<Object?>((_) => null, onError: (Object e) => e);
+    final f = await client
+        .post('/v1/tickets', idempotencyKey: 'k')
+        .then<Object?>((_) => null, onError: (Object e) => e);
     expect(f, isA<MalformedResponseFailure>());
     expect((f! as ApiFailure).outcomeUncertain, isTrue);
   });
@@ -172,7 +178,7 @@ void main() {
       }),
       tokens: tokens,
     );
-    final r = await client.post('/v1/plays', idempotencyKey: 'same-key');
+    final r = await client.post('/v1/tickets', idempotencyKey: 'same-key');
     expect(r.status, 201);
     expect(tokens.refreshes, 1);
     expect(seen.map((r) => r.headers['Idempotency-Key']), ['same-key', 'same-key']);
@@ -188,7 +194,7 @@ void main() {
       }),
       tokens: FakeTokens('old'),
     );
-    final f = await client.get('/v1/plays/today').then<Object?>((_) => null, onError: (Object e) => e);
+    final f = await client.get('/v1/tickets/config').then<Object?>((_) => null, onError: (Object e) => e);
     expect(f, isA<SessionEndedFailure>());
     expect(calls, 1);
   });

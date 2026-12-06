@@ -11,16 +11,16 @@ import '../support/fake_backend.dart';
 import '../support/fonts.dart';
 import '../support/journeys.dart';
 
-Future<void> goToPlay(WidgetTester t) async {
-  await t.tap(find.text('Play').last);
+Future<void> goToTickets(WidgetTester t) async {
+  await t.tap(find.text('Tickets').last);
   await t.pumpAndSettle();
 }
 
-Future<void> playOnce(WidgetTester t) async {
-  await t.tap(find.widgetWithText(FilledButton, 'Play for KES 100').first);
+Future<void> buyOne(WidgetTester t) async {
+  await tapVisible(t, find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'));
   await t.pumpAndSettle();
-  expect(find.text('Play for KES 100?'), findsOneWidget, reason: 'the price is confirmed before any paid play');
-  await t.tap(find.widgetWithText(FilledButton, 'Play for KES 100').last);
+  expect(find.text('Buy a ticket for KES 50?'), findsOneWidget, reason: 'the price is confirmed before any purchase');
+  await t.tap(find.widgetWithText(FilledButton, 'Buy for KES 50'));
   await t.pump();
 }
 
@@ -48,88 +48,108 @@ void main() {
     expect(find.text('Invalid phone number or password'), findsOneWidget);
   });
 
-  testWidgets('a play: price shown and confirmed, the wheel spins, the server result is revealed', (t) async {
-    final backend = FakeBackend()..spins.add(7);
+  testWidgets('a purchase: price confirmed, the server numbers the ticket and enters it in four draws', (t) async {
+    final backend = FakeBackend();
     final h = await pumpApp(t, backend);
-    await goToPlay(t);
-    expect(find.text('KES 100'), findsWidgets);
-    expect(find.text('4 of 4'), findsOneWidget);
-    await playOnce(t);
-    expect(
-      find.textContaining(RegExp('Recording your play|the wheel is showing your spin')),
-      findsOneWidget,
-      reason: 'while the wheel turns, no slot is spelled out',
-    );
-    expect(find.textContaining('slot 7'), findsNothing);
-    await pumpUntilFound(t, find.text('Play recorded'));
-    expect(find.textContaining('slot 7 of 12'), findsWidgets);
-    expect(find.textContaining('1 draw chance today'), findsOneWidget);
-    expect(find.textContaining('This is not a prize'), findsOneWidget);
-    expect(find.text('3 of 4'), findsOneWidget);
-    expect(find.textContaining('Balance after this play: KES 900'), findsOneWidget);
-    expect(backend.plays, 1);
-    expect(h.haptics.events.first, HapticEvent.start);
-    expect(h.haptics.events.last, HapticEvent.stop);
-    expect(h.haptics.events.where((e) => e == HapticEvent.stop), hasLength(1));
+    await goToTickets(t);
+    expect(find.text('KES 50 a ticket'), findsOneWidget);
+    expect(find.text('KES 420,000'), findsOneWidget, reason: 'the four jackpots are shown as the server reports them');
+    await buyOne(t);
+    await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+    final number = FakeBackend.numberFor(1);
+    expect(find.text(number), findsWidgets);
+    expect(find.textContaining('Paid KES 50 · balance now KES 950'), findsOneWidget);
+    expect(backend.tickets, hasLength(1));
+    expect(backend.balance, 950);
+    expect(h.haptics.events, [HapticEvent.confirmed]);
     await t.pumpAndSettle();
   });
 
-  testWidgets("a lucky slot says today's chances are doubled — never that money was won", (t) async {
-    final backend = FakeBackend()..spins.add(0);
+  testWidgets('several tickets in one purchase, one charge', (t) async {
+    final backend = FakeBackend();
     await pumpApp(t, backend);
-    await goToPlay(t);
-    await playOnce(t);
-    await pumpUntilFound(t, find.text("Lucky slot — today's chances are doubled"));
-    expect(find.textContaining('2 draw chances today'), findsOneWidget);
-    expect(find.textContaining('won'), findsNothing);
-    expect(find.textContaining('Win'), findsNothing);
+    await goToTickets(t);
+    await tapVisible(t, find.byTooltip('One more'));
+    await t.tap(find.byTooltip('One more'));
+    await t.pump();
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Buy 3 tickets · KES 150'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Buy for KES 150'));
+    await pumpUntilFound(t, find.text('Your 3 tickets are in the draws'));
+    expect(backend.countPurchaseRequests(), 1);
+    expect(backend.balance, 850);
+    expect(backend.tickets.map((t) => t['ticket_number']).toSet(), hasLength(3), reason: 'every number is different');
     await t.pumpAndSettle();
   });
 
-  testWidgets('a lost answer is reconciled with the same key: one play, one charge', (t) async {
-    final backend = FakeBackend()
-      ..spins.add(3)
-      ..loseNextPlayAnswer = true;
+  testWidgets('a lost answer is settled with the same key: one purchase, one charge', (t) async {
+    final backend = FakeBackend()..loseNextPurchaseAnswer = true;
     await pumpApp(t, backend);
-    await goToPlay(t);
-    await playOnce(t);
-    await pumpUntilFound(t, find.text("We're checking whether your play went through"));
-    expect(find.textContaining('slot 3'), findsNothing, reason: 'no outcome is shown while unsure');
-    await pumpUntilFound(t, find.text('Play recorded'));
-    expect(find.textContaining('confirmed this play after the connection dropped'), findsOneWidget);
-    expect(backend.plays, 1);
-    expect(backend.balance, 900);
+    await goToTickets(t);
+    await buyOne(t);
+    await pumpUntilFound(t, find.text("We're checking whether your purchase went through"));
+    await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+    expect(find.textContaining('confirmed this after the connection dropped'), findsOneWidget);
+    expect(backend.tickets, hasLength(1));
+    expect(backend.balance, 950);
     final keys = backend.requests
-        .where((r) => r.url.path == '/v1/plays')
+        .where((r) => r.method == 'POST' && r.url.path == '/v1/tickets')
         .map((r) => r.headers['Idempotency-Key'])
         .toSet();
     expect(keys, hasLength(1));
     await t.pumpAndSettle();
   });
 
-  testWidgets('an unconfirmed number turns the button off and says why; an unverified ID does not', (t) async {
+  testWidgets('an unconfirmed number turns the button off and says why', (t) async {
     await pumpApp(t, FakeBackend(phoneVerified: false));
-    await goToPlay(t);
+    await goToTickets(t);
     expect(find.text('Confirm your number with a first top-up'), findsOneWidget);
-    final button = t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Play for KES 100'));
+    final button = t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'));
     expect(button.onPressed, isNull);
   });
 
-  testWidgets('an unverified ID does not stop a play; Home suggests verifying before a withdrawal', (t) async {
+  testWidgets('an unverified ID does not stop a purchase; Home suggests verifying before a withdrawal', (t) async {
     await pumpApp(t, FakeBackend(kyc: 'none'));
     expect(find.text('Verify your identity before you withdraw'), findsOneWidget);
-    await goToPlay(t);
-    expect(find.text('Verify your identity to play'), findsNothing);
-    final button = t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Play for KES 100').first);
+    await goToTickets(t);
+    final button = t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'));
     expect(button.onPressed, isNotNull);
   });
 
-  testWidgets('after four plays the day is over, and it says when it resets', (t) async {
-    final backend = FakeBackend()..plays = 4;
+  testWidgets('with too little in the wallet the button is off and Top up is offered', (t) async {
+    final backend = FakeBackend(balance: 40);
     await pumpApp(t, backend);
-    await goToPlay(t);
-    expect(find.text("You've played 4 times today"), findsOneWidget);
-    expect(find.text('Plays reset at midnight Nairobi time.'), findsOneWidget);
+    await goToTickets(t);
+    final button = t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'));
+    expect(button.onPressed, isNull);
+    expect(backend.countPurchaseRequests(), 0);
+  });
+
+  testWidgets('at the daily limit the button is off', (t) async {
+    final backend = FakeBackend()..ticketsToday = 50;
+    await pumpApp(t, backend);
+    await goToTickets(t);
+    expect(find.textContaining('0 of 50 left today'), findsOneWidget);
+    final button = t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'));
+    expect(button.onPressed, isNull);
+  });
+
+  testWidgets('My tickets lists the numbers; a ticket shows its four draws', (t) async {
+    final backend = FakeBackend();
+    await pumpApp(t, backend);
+    await goToTickets(t);
+    await buyOne(t);
+    await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+    await t.pumpAndSettle();
+    await tapVisible(t, find.widgetWithText(OutlinedButton, 'My tickets'));
+    await t.pumpAndSettle();
+    final number = FakeBackend.numberFor(1);
+    expect(find.text(number), findsWidgets);
+    await tapVisible(t, find.text(number).first);
+    await t.pumpAndSettle();
+    for (final d in ['Daily', 'Weekly', 'Monthly', 'Quarterly']) {
+      expect(find.textContaining(d), findsWidgets, reason: d);
+    }
   });
 
   testWidgets('the create-account address opens the sign-up form directly, under its own title', (t) async {
@@ -325,33 +345,15 @@ void main() {
     expect(find.text('Enter KES 10 to KES 250,000.'), findsOneWidget);
   });
 
-  testWidgets("draws show the player's own periods, counted from their first play", (t) async {
-    final backend = FakeBackend()
-      ..periods = [
-        {'draw_type': 'daily', 'start': '2026-10-30', 'end': '2026-10-30', 'drawn_on': '2026-10-31'},
-        {'draw_type': 'weekly', 'start': '2026-10-29', 'end': '2026-11-04', 'drawn_on': '2026-11-05'},
-        {'draw_type': 'monthly', 'start': '2026-10-01', 'end': '2026-10-30', 'drawn_on': '2026-10-31'},
-        {'draw_type': 'quarterly', 'start': '2026-10-01', 'end': '2026-12-29', 'drawn_on': '2026-12-30'},
-      ];
-    await pumpApp(t, backend);
-    await t.tap(find.text('Draws').last);
-    await t.pumpAndSettle();
-    expect(find.text('Your draw periods'), findsOneWidget);
-    expect(find.text('29 Oct – 4 Nov 2026 · drawn Thu 5 Nov'), findsOneWidget);
-    expect(find.text('1 Oct – 29 Dec 2026 · drawn Wed 30 Dec'), findsOneWidget);
-  });
-
-  testWidgets('before the first play the draws say periods start with it', (t) async {
+  testWidgets('a draw names its winning ticket by number', (t) async {
     await pumpApp(t, FakeBackend());
     await t.tap(find.text('Draws').last);
     await t.pumpAndSettle();
-    expect(
-      find.textContaining('Your weekly, monthly and quarterly periods start on the day of your first play'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Every ticket is one entry'), findsOneWidget);
+    expect(find.text('Your draw periods'), findsNothing, reason: 'periods are the shared calendar now');
   });
 
-  testWidgets('phones get a bottom bar; desktops an extended rail and a capped, two-column Play', (t) async {
+  testWidgets('phones get a bottom bar', (t) async {
     await pumpApp(t, FakeBackend());
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
@@ -361,10 +363,10 @@ void main() {
     await pumpApp(t, FakeBackend(), size: const Size(1440, 900));
     expect(find.byType(NavigationBar), findsNothing);
     expect(t.widget<NavigationRail>(find.byType(NavigationRail)).extended, isTrue);
-    await t.tap(find.text('Play').last);
+    await t.tap(find.text('Tickets').last);
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
-    expect(find.text('Play for KES 100'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'), findsOneWidget);
   });
 
   testWidgets('tablet layout uses a labelled rail', (t) async {
@@ -372,7 +374,7 @@ void main() {
     expect(t.widget<NavigationRail>(find.byType(NavigationRail)).extended, isFalse);
   });
 
-  for (final screen in ['Home', 'Play', 'Draws', 'Wallet', 'Account']) {
+  for (final screen in ['Home', 'Tickets', 'Draws', 'Wallet', 'Account']) {
     testWidgets('$screen works at 200% text on a small phone', (t) async {
       await pumpApp(t, FakeBackend(), size: const Size(360, 740), textScale: 2);
       await t.tap(find.text(screen).last);
@@ -381,45 +383,38 @@ void main() {
     });
   }
 
-  testWidgets('the play button can be used from the keyboard', (t) async {
+  testWidgets('the buy button can be used from the keyboard', (t) async {
     await pumpApp(t, FakeBackend(), size: const Size(1440, 900));
-    await t.tap(find.text('Play').last);
+    await t.tap(find.text('Tickets').last);
     await t.pumpAndSettle();
-    final button = find.widgetWithText(FilledButton, 'Play for KES 100');
-    t.widget<FilledButton>(button).focusNode?.requestFocus();
+    final button = find.widgetWithText(FilledButton, 'Buy a ticket · KES 50');
     Focus.of(t.element(find.descendant(of: button, matching: find.byType(Text)).first)).requestFocus();
     await t.pump();
     await t.sendKeyEvent(LogicalKeyboardKey.enter);
     await t.pumpAndSettle();
-    expect(find.text('Play for KES 100?'), findsOneWidget);
+    expect(find.text('Buy a ticket for KES 50?'), findsOneWidget);
   });
 
-  testWidgets('the play button tells screen readers the price and the plays left', (t) async {
+  testWidgets('the quantity is read out as it changes', (t) async {
     final s = t.ensureSemantics();
     await pumpApp(t, FakeBackend());
-    await goToPlay(t);
-    expect(find.bySemanticsLabel(RegExp(RegExp.escape('Play for KES 100. 4 of 4 plays left today.'))), findsOneWidget);
+    await goToTickets(t);
+    expect(find.bySemanticsLabel('1 ticket'), findsOneWidget);
+    await tapVisible(t, find.byTooltip('One more'));
+    await t.pumpAndSettle();
+    final node = t.getSemantics(find.ancestor(of: find.text('2'), matching: find.byType(Semantics)).first);
+    expect(node.label, '2 tickets');
+    expect(node.getSemanticsData().flagsCollection.isLiveRegion, isTrue, reason: 'the new count is announced');
     s.dispose();
   });
 
-  testWidgets('with wheel haptics off the play gives no vibration but works the same', (t) async {
-    final backend = FakeBackend()..spins.add(5);
-    final h = await pumpApp(t, backend, hapticsOn: false);
-    await goToPlay(t);
-    await playOnce(t);
-    await pumpUntilFound(t, find.text('Play recorded'));
+  testWidgets('with haptics off a purchase gives no vibration but works the same', (t) async {
+    final h = await pumpApp(t, FakeBackend(), hapticsOn: false);
+    await goToTickets(t);
+    await buyOne(t);
+    await pumpUntilFound(t, find.text('Your ticket is in the draws'));
     expect(h.haptics.events, isEmpty);
     await t.pumpAndSettle();
-  });
-
-  testWidgets('with reduced motion the result appears without a spin', (t) async {
-    final backend = FakeBackend()..spins.add(8);
-    await pumpApp(t, backend, reduceMotion: true);
-    await goToPlay(t);
-    await playOnce(t);
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 500));
-    expect(find.text('Play recorded'), findsOneWidget);
   });
 
   testWidgets('when the session ends the player is sent to sign in, with an explanation', (t) async {
@@ -495,46 +490,5 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text("Can't reach the server. What you see may be out of date."), findsNothing);
     expect(find.text('KES 1,250'), findsWidgets);
-  });
-
-  testWidgets(
-    'with too little in the wallet, a play is paid from M-Pesa: the prompt is confirmed, then the wheel spins',
-    (t) async {
-      final b = FakeBackend(balance: 40)..spins.add(3);
-      await pumpApp(t, b);
-      await t.tap(find.text('Play').last);
-      await t.pumpAndSettle();
-      expect(find.text('Pay KES 100 with M-Pesa and spin'), findsOneWidget);
-      expect(find.text('Play for KES 100'), findsNothing);
-      await t.tap(find.text('Pay KES 100 with M-Pesa and spin'));
-      await t.pumpAndSettle();
-      expect(find.text('Charged to'), findsOneWidget);
-      await t.tap(find.widgetWithText(FilledButton, 'Pay KES 100 and spin'));
-      await t.pump();
-      expect(find.textContaining('Approve the M-Pesa prompt'), findsOneWidget);
-      await pumpUntilFound(t, find.text('Play recorded'));
-      final topUps = b.requests.where((r) => r.method == 'POST' && r.url.path == '/v1/payments/topups').toList();
-      expect(topUps, hasLength(1));
-      expect(topUps.single.body, contains('"amount_kes":100'));
-      expect(b.requests.where((r) => r.method == 'POST' && r.url.path == '/v1/plays'), hasLength(1));
-      expect(b.balance, 40, reason: 'the KES 100 came from the phone and went into the play; the wallet is as it was');
-      await t.pumpAndSettle();
-    },
-  );
-
-  testWidgets('when M-Pesa does not pay, nothing is played and the player is told', (t) async {
-    final b = FakeBackend(balance: 0)..topUpPendingPolls = null;
-    await pumpApp(t, b);
-    await t.tap(find.text('Play').last);
-    await t.pumpAndSettle();
-    await t.tap(find.text('Pay KES 100 with M-Pesa and spin'));
-    await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(FilledButton, 'Pay KES 100 and spin'));
-    await t.pump();
-    final id = b.topUps.keys.single;
-    b.topUps[id] = {...b.topUps[id]!, 'status': 'failed'};
-    await pumpUntilFound(t, find.textContaining('Nothing was played'), max: 200);
-    expect(b.requests.where((r) => r.method == 'POST' && r.url.path == '/v1/plays'), isEmpty);
-    await t.pumpAndSettle();
   });
 }

@@ -18,18 +18,18 @@ GROUP BY a.code, a.type
 ORDER BY a.code;
 
 -- name: Activity :one
--- players who signed up, and plays and the players who made them, in [from_at, to_at); play dates are Nairobi dates
+-- players who signed up, and tickets sold and the players who bought them, in the range; purchase dates are Nairobi dates
 SELECT (SELECT count(*) FROM identity.users u WHERE u.created_at >= sqlc.arg(from_at) AND u.created_at < sqlc.arg(to_at))::bigint AS signups,
-       (SELECT count(*) FROM tickets.tickets t WHERE t.status = 'paid' AND t.play_date BETWEEN sqlc.arg(from_day)::date AND sqlc.arg(to_day)::date)::bigint AS plays,
-       (SELECT count(DISTINCT t.user_id) FROM tickets.tickets t WHERE t.status = 'paid' AND t.play_date BETWEEN sqlc.arg(from_day)::date AND sqlc.arg(to_day)::date)::bigint AS players;
+       (SELECT count(*) FROM tickets.tickets t WHERE t.status = 'paid' AND t.purchase_date BETWEEN sqlc.arg(from_day)::date AND sqlc.arg(to_day)::date)::bigint AS tickets,
+       (SELECT count(DISTINCT t.user_id) FROM tickets.tickets t WHERE t.status = 'paid' AND t.purchase_date BETWEEN sqlc.arg(from_day)::date AND sqlc.arg(to_day)::date)::bigint AS players;
 
--- name: PlaysByPeriod :many
--- paid plays and the distinct players who made them, per period (unit: day, week or month; date_trunc's weeks start on
--- Monday) of the Nairobi play date, in [from_day, to_day]
-SELECT date_trunc(sqlc.arg(unit)::text, t.play_date::timestamp)::date AS bucket,
-       count(*)::bigint AS plays, count(DISTINCT t.user_id)::bigint AS players
+-- name: TicketsByPeriod :many
+-- paid tickets and the distinct players who bought them, per period (unit: day, week or month; date_trunc's weeks
+-- start on Monday) of the Nairobi purchase date, in [from_day, to_day]
+SELECT date_trunc(sqlc.arg(unit)::text, t.purchase_date::timestamp)::date AS bucket,
+       count(*)::bigint AS tickets, count(DISTINCT t.user_id)::bigint AS players
 FROM tickets.tickets t
-WHERE t.status = 'paid' AND t.play_date BETWEEN sqlc.arg(from_day)::date AND sqlc.arg(to_day)::date
+WHERE t.status = 'paid' AND t.purchase_date BETWEEN sqlc.arg(from_day)::date AND sqlc.arg(to_day)::date
 GROUP BY 1
 ORDER BY 1;
 

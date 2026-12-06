@@ -28,7 +28,6 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/compliance"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws/drand"
-	"github.com/itsivali/4draws-lottery-platform/internal/game"
 	"github.com/itsivali/4draws-lottery-platform/internal/identity"
 	"github.com/itsivali/4draws-lottery-platform/internal/kyc"
 	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
@@ -41,6 +40,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/db"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
+	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
 )
 
@@ -56,8 +56,7 @@ const usage = `usage:
   lotteryctl payments c2b-simulate -amount KES -msisdn 2547XXXXXXXX -account ACCOUNT
   lotteryctl kyc pending -operator EMAIL
   lotteryctl kyc approve|reject -user ID -reason TEXT -operator EMAIL
-  lotteryctl game reconcile
-  lotteryctl game simulate [-days N] [-slots N] [-lucky N] [-price KES]   (no database needed)
+  lotteryctl tickets reconcile
   lotteryctl draws list
   lotteryctl draws show -draw ID
   lotteryctl draws sign|approve -draw ID -operator EMAIL
@@ -100,8 +99,6 @@ type command struct {
 	all, admin, off                    bool
 	batch                              int64
 	amount                             int64
-	days, slots, lucky                 int
-	price                              int64
 }
 
 // flagsOf lists, per command, the flags it requires; every other flag must be absent.
@@ -116,8 +113,7 @@ var flagsOf = map[string][]string{
 	"kyc pending":              {"operator"},
 	"kyc approve":              {"user", "reason", "operator"},
 	"kyc reject":               {"user", "reason", "operator"},
-	"game reconcile":           nil,
-	"game simulate":            nil,
+	"tickets reconcile":        nil,
 	"draws list":               nil,
 	"draws show":               {"draw"},
 	"draws sign":               {"draw", "operator"},
@@ -150,7 +146,6 @@ var flagsOf = map[string][]string{
 
 // optionalOf lists, per command, the flags it may take; the rest of a command's flags are as in flagsOf.
 var optionalOf = map[string][]string{
-	"game simulate":  {"days", "slots", "lucky", "price"},
 	"alerts list":    {"all", "kind", "state"},
 	"staff password": {"password", "admin"},
 	"aml set-rule":   {"approval", "off"},
@@ -194,10 +189,6 @@ func parse(args []string) (command, error) {
 	fs.StringVar(&c.approval, "approval", "", "the compliance owner's approval reference for these thresholds (omit: pending approval)")
 	fs.BoolVar(&c.off, "off", false, "turn the rule off")
 	fs.BoolVar(&c.admin, "admin", false, "also make the member an administrator (creating them if needed)")
-	fs.IntVar(&c.days, "days", 0, "simulated player-days per number of plays")
-	fs.IntVar(&c.slots, "slots", 0, "slot count")
-	fs.IntVar(&c.lucky, "lucky", 0, "lucky slots")
-	fs.Int64Var(&c.price, "price", 0, "price of a play, whole KES")
 	if err := fs.Parse(args[2:]); err != nil || fs.NArg() != 0 {
 		return command{}, bad
 	}
@@ -214,7 +205,7 @@ func parse(args []string) (command, error) {
 	for _, name := range optionalOf[c.name] {
 		delete(set, name)
 	}
-	if len(set) > 0 || c.amount < 0 || c.batch < 0 || c.days < 0 || c.slots < 0 || c.lucky < 0 || c.price < 0 {
+	if len(set) > 0 || c.amount < 0 || c.batch < 0 {
 		return command{}, bad
 	}
 	if c.operator != "" {
@@ -242,9 +233,6 @@ func main() {
 }
 
 func run(ctx context.Context, cmd command, out io.Writer) error {
-	if cmd.name == "game simulate" {
-		return simulate(cmd, out)
-	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -270,8 +258,8 @@ func run(ctx context.Context, cmd command, out io.Writer) error {
 		return paybill(ctx, cfg, cmd, out)
 	case "kyc pending", "kyc approve", "kyc reject":
 		return kycReview(ctx, cfg, cmd, out)
-	case "game reconcile":
-		return gameReconcile(ctx, cfg, out)
+	case "tickets reconcile":
+		return ticketsReconcile(ctx, cfg, out)
 	case "draws list", "draws show", "draws sign", "draws approve", "draws void", "draws entries", "draws reconcile", "draws overdue":
 		return drawsCmd(ctx, cfg, cmd, out)
 	case "payouts list", "payouts approve", "payouts reject", "payouts settle-paid", "payouts settle-failed", "payouts retry-prize",
@@ -439,14 +427,14 @@ func staffPassword(ctx context.Context, cfg config.Config, cmd command, in io.Re
 	return err
 }
 
-// gameReconcile runs the game reconciliation (stakes, tickets, spins, seed chains); it needs only the database.
-func gameReconcile(ctx context.Context, cfg config.Config, out io.Writer) error {
+// ticketsReconcile runs the ticket reconciliation (purchases, four draws per ticket, journals); it needs only the database.
+func ticketsReconcile(ctx context.Context, cfg config.Config, out io.Writer) error {
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	svc := game.NewService(pool, clock.Postgres{}, nil, nil, nil, nil, nil)
+	svc := tickets.NewService(pool, clock.Postgres{}, nil, nil, nil, nil, nil, nil)
 	r, err := svc.Reconcile(ctx)
 	if err != nil {
 		return err
@@ -457,32 +445,9 @@ func gameReconcile(ctx context.Context, cfg config.Config, out io.Writer) error 
 		return err
 	}
 	if !r.OK {
-		return errors.New("game reconciliation found mismatches")
+		return errors.New("ticket reconciliation found mismatches")
 	}
 	return nil
-}
-
-// simulate reports how often a day is lucky and what a draw chance costs under an odds version, from real fair spins.
-// Unset flags take the odds version in force (placeholders until the owner sets them).
-func simulate(cmd command, out io.Writer) error {
-	def := func(v, d int) int {
-		if v == 0 {
-			return d
-		}
-		return v
-	}
-	if cmd.price == 0 {
-		cmd.price = 100
-	}
-	cmd.days, cmd.slots, cmd.lucky = def(cmd.days, 100_000), def(cmd.slots, 12), def(cmd.lucky, 1)
-	rep, err := game.Simulate(game.SimConfig{Slots: cmd.slots, LuckySlots: cmd.lucky, PriceKES: cmd.price,
-		Tiers: map[int]int{1: 1, 2: 2, 3: 3, 4: 5}, Days: cmd.days})
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(out)
-	enc.SetIndent("", "  ")
-	return enc.Encode(rep)
 }
 
 // drawsCmd shows, exports, reconciles and monitors draws, and records officials' sign-offs (two different officials sign the frozen entry list before the
@@ -508,7 +473,7 @@ func drawsCmd(ctx context.Context, cfg config.Config, cmd command, out io.Writer
 	switch cmd.name {
 	case "draws list":
 		var page draws.Page
-		page, err = svc.List(ctx, 40, "")
+		page, err = svc.List(ctx, 40, "", "")
 		res = page.Draws
 	case "draws show":
 		res, err = svc.Get(ctx, cmd.draw)

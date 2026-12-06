@@ -30,28 +30,129 @@ func TestPeriod_EveryDrawTypeContainsTheDay(t *testing.T) {
 	}
 }
 
-func TestPersonalPeriod_RunsBackToBackFromThePlayersFirstPlay(t *testing.T) {
-	// 1 October 2026 is a Thursday: periods ignore the calendar and start from the first play
-	for _, tc := range []struct{ typ, first, on, start, end string }{
-		{"daily", "2026-10-01", "2026-10-05", "2026-10-05", "2026-10-05"},
-		{"weekly", "2026-10-01", "2026-10-01", "2026-10-01", "2026-10-07"},
-		{"weekly", "2026-10-01", "2026-10-07", "2026-10-01", "2026-10-07"},
-		{"weekly", "2026-10-01", "2026-10-08", "2026-10-08", "2026-10-14"},
-		{"monthly", "2026-10-01", "2026-10-30", "2026-10-01", "2026-10-30"},
-		{"monthly", "2026-10-01", "2026-10-31", "2026-10-31", "2026-11-29"},
-		{"quarterly", "2026-10-01", "2026-12-29", "2026-10-01", "2026-12-29"},
-		{"quarterly", "2026-10-01", "2026-12-30", "2026-12-30", "2027-03-29"},
+func TestCutoff_IsMidnightNairobiAfterThePeriod(t *testing.T) {
+	// a ticket bought at 23:59:59 on the 24th is in the 24th's draw; one at 00:00:00 on the 25th is not
+	if got := draws.Cutoff(day("2026-10-24")); !got.Equal(time.Date(2026, 10, 24, 21, 0, 0, 0, time.UTC)) {
+		t.Fatalf("cutoff %s", got)
+	}
+	last := time.Date(2026, 10, 24, 20, 59, 59, 0, time.UTC) // 23:59:59 EAT
+	if d := draws.NairobiDate(last); d.Format(time.DateOnly) != "2026-10-24" {
+		t.Fatalf("%s is on %s", last, d)
+	}
+	if d := draws.NairobiDate(last.Add(time.Second)); d.Format(time.DateOnly) != "2026-10-25" {
+		t.Fatalf("midnight EAT is on %s", d)
+	}
+	// periods ending on the last day of a month, quarter and year
+	for _, tc := range []struct{ typ, on, end string }{
+		{"weekly", "2026-12-31", "2027-01-03"}, {"monthly", "2028-02-29", "2028-02-29"}, {"quarterly", "2026-12-31", "2026-12-31"},
 	} {
-		s, e, err := draws.PersonalPeriod(tc.typ, day(tc.first), day(tc.on))
-		if err != nil || s.Format(time.DateOnly) != tc.start || e.Format(time.DateOnly) != tc.end {
-			t.Errorf("%s from %s on %s: %s..%s %v", tc.typ, tc.first, tc.on, s.Format(time.DateOnly), e.Format(time.DateOnly), err)
+		_, e, _ := draws.Period(tc.typ, day(tc.on))
+		if e.Format(time.DateOnly) != tc.end {
+			t.Errorf("%s %s ends %s, want %s", tc.typ, tc.on, e.Format(time.DateOnly), tc.end)
 		}
 	}
-	if _, _, err := draws.PersonalPeriod("weekly", day("2026-10-02"), day("2026-10-01")); err == nil {
-		t.Error("a day before the first play has no period")
+}
+
+func TestSplitByWeights_SumsExactlyAndFollowsTheWeights(t *testing.T) {
+	for _, tc := range []struct {
+		total int64
+		w     []int
+		want  []int64
+	}{
+		{1200, []int{75, 50, 25}, []int64{600, 400, 200}},
+		{1000, []int{75, 50, 25}, []int64{500, 333, 167}}, // 500, 333.33, 166.67: the shilling goes to the largest fraction
+		{1001, []int{75, 50, 25}, []int64{500, 334, 167}}, // 500.5, 333.67, 166.83: the 2 spare shillings go to the largest fractions
+		{1, []int{75, 50, 25}, []int64{1, 0, 0}},
+		{2, []int{1, 1, 1}, []int64{1, 1, 0}}, // ties go to the better rank
+		{0, []int{75, 50, 25}, []int64{0, 0, 0}},
+		{7, []int{3}, []int64{7}},
+	} {
+		got, err := draws.SplitByWeights(tc.total, tc.w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sum int64
+		for i := range got {
+			sum += got[i]
+			if got[i] != tc.want[i] {
+				t.Errorf("%d by %v = %v, want %v", tc.total, tc.w, got, tc.want)
+				break
+			}
+		}
+		if sum != tc.total {
+			t.Errorf("%d by %v sums to %d", tc.total, tc.w, sum)
+		}
 	}
-	if _, _, err := draws.PersonalPeriod("yearly", day("2026-10-01"), day("2026-10-01")); err == nil {
-		t.Error("unknown type accepted")
+	for _, bad := range [][]int{nil, {0}, {-1, 2}, {draws.MaxWeight + 1}} {
+		if _, err := draws.SplitByWeights(10, bad); err == nil {
+			t.Errorf("weights %v accepted", bad)
+		}
+	}
+	// property: any total, any weights, never a shilling made or lost
+	for total := int64(0); total < 5000; total += 37 {
+		for _, w := range [][]int{{75, 50, 25}, {1, 2, 3, 4}, {9}, {5, 5}} {
+			parts, _ := draws.SplitByWeights(total, w)
+			var sum int64
+			for _, p := range parts {
+				sum += p
+			}
+			if sum != total {
+				t.Fatalf("%d by %v sums to %d", total, w, sum)
+			}
+		}
+	}
+}
+
+func TestRanks_DropRanksWorthNothing(t *testing.T) {
+	r, _ := draws.Ranks(1, []int{75, 50, 25})
+	if len(r) != 1 || r[0].Rank != 1 || r[0].AmountKES != 1 {
+		t.Fatalf("%+v", r)
+	}
+	r, _ = draws.Ranks(0, []int{75, 50, 25})
+	if len(r) != 0 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestFigures_EightyToWinnersTwentyToTheCompany(t *testing.T) {
+	f := draws.Figures(12_345, 8000, 2000)
+	if f.PrizeFund != 9876 || f.CompanyShare != 2469 || f.Base-f.PrizeFund-f.CompanyShare != 0 {
+		t.Fatalf("%+v", f)
+	}
+	f = draws.Figures(10_001, 8000, 1000) // 10% carried forward
+	if f.PrizeFund != 8000 || f.CompanyShare != 1000 {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestAward_OnePrizePerPlayerAndPresentationCannotChooseWinners(t *testing.T) {
+	key := sha256.Sum256([]byte("draw"))
+	users := []string{"a", "a", "a", "b", "c", "c"}
+	numbers := []string{"N1", "N2", "N3", "N4", "N5", "N6"}
+	ranks, _ := draws.Ranks(1200, []int{75, 50, 25})
+	wins := draws.Award(key[:], users, numbers, ranks)
+	if len(wins) != 3 {
+		t.Fatalf("%+v", wins)
+	}
+	seen := map[string]bool{}
+	var paid int64
+	for i, w := range wins {
+		if seen[w.UserID] || w.Rank != i+1 || numbers[w.EntryNo-1] != w.TicketNumber || users[w.EntryNo-1] != w.UserID {
+			t.Fatalf("%+v", wins)
+		}
+		seen[w.UserID] = true
+		paid += w.AmountKES
+	}
+	if paid != 1200 {
+		t.Fatalf("paid %d", paid)
+	}
+	// the same key gives the same winners: the outcome depends on nothing but the key and the entry list
+	if again := draws.Award(key[:], users, numbers, ranks); again[0] != wins[0] || again[1] != wins[1] || again[2] != wins[2] {
+		t.Fatal("not reproducible")
+	}
+	// two players: only two ranks can be awarded
+	if w := draws.Award(key[:], []string{"a", "b", "a"}, []string{"1", "2", "3"}, ranks); len(w) != 2 {
+		t.Fatalf("%+v", w)
 	}
 }
 

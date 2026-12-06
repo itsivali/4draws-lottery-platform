@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart' as flutter_test show testWidgets
 import '../support/app_harness.dart';
 import '../support/fake_backend.dart';
 import '../support/fonts.dart';
+import '../support/journeys.dart';
 
 // Golden images of whole screens, for review of the design (MASTER.md) and to catch visual regressions.
 void main() {
@@ -59,36 +60,37 @@ void main() {
     await shot(t, 'account_phone');
   });
 
-  testWidgets('play, ready', (t) async {
+  testWidgets('tickets, ready', (t) async {
     await pumpApp(t, FakeBackend());
-    await t.tap(find.text('Play').last);
-    await shot(t, 'play_phone_ready');
+    await t.tap(find.text('Tickets').last);
+    await shot(t, 'tickets_phone_ready');
   });
 
-  testWidgets('play, lucky result revealed', (t) async {
-    final b = FakeBackend()..spins.add(0);
-    await pumpApp(t, b);
-    await t.tap(find.text('Play').last);
-    await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(FilledButton, 'Play for KES 100').first);
-    await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(FilledButton, 'Play for KES 100').last);
-    await pumpUntilFound(t, find.text("Lucky slot — today's chances are doubled"));
-    await shot(t, 'play_phone_lucky');
-  });
-
-  testWidgets('play confirmation', (t) async {
+  testWidgets('tickets bought', (t) async {
     await pumpApp(t, FakeBackend());
-    await t.tap(find.text('Play').last);
+    await t.tap(find.text('Tickets').last);
     await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(FilledButton, 'Play for KES 100').first);
-    await shot(t, 'play_phone_confirm');
+    await tapVisible(t, find.byTooltip('One more'));
+    await t.pump();
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Buy 2 tickets · KES 100'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Buy for KES 100'));
+    await pumpUntilFound(t, find.text('Your 2 tickets are in the draws'));
+    await shot(t, 'tickets_phone_bought');
   });
 
-  testWidgets('play blocked (number not confirmed)', (t) async {
+  testWidgets('tickets confirmation', (t) async {
+    await pumpApp(t, FakeBackend());
+    await t.tap(find.text('Tickets').last);
+    await t.pumpAndSettle();
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'));
+    await shot(t, 'tickets_phone_confirm');
+  });
+
+  testWidgets('tickets blocked (number not confirmed)', (t) async {
     await pumpApp(t, FakeBackend(phoneVerified: false));
-    await t.tap(find.text('Play').last);
-    await shot(t, 'play_phone_blocked');
+    await t.tap(find.text('Tickets').last);
+    await shot(t, 'tickets_phone_blocked');
   });
 
   testWidgets('wallet', (t) async {
@@ -114,9 +116,9 @@ void main() {
           },
           {
             'id': 'tx-3',
-            'kind': 'stake',
+            'kind': 'ticket',
             'amount_kes': -100,
-            'reference_type': 'ticket',
+            'reference_type': 'ticket_purchase',
             'reference_id': 't',
             'created_at': '2026-10-26T10:00:00+03:00',
           },
@@ -132,9 +134,9 @@ void main() {
     await shot(t, 'draws_phone');
   });
 
-  testWidgets('play on a desktop browser', (t) async {
+  testWidgets('tickets on a desktop browser', (t) async {
     await pumpApp(t, FakeBackend(), size: const Size(1440, 900));
-    await t.tap(find.text('Play').last);
-    await shot(t, 'play_desktop');
+    await t.tap(find.text('Tickets').last);
+    await shot(t, 'tickets_desktop');
   });
 }

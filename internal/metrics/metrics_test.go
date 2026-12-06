@@ -17,28 +17,28 @@ func TestSummarize_LaysEveryDayAndPlatformOutAndTotalsThem(t *testing.T) {
 		[]store.SessionsRow{{Day: day("2026-11-01"), Platform: "android", N: 5}, {Day: day("2026-11-03"), Platform: "ios", N: 2}},
 		[]store.ActivePlayersRow{{Day: day("2026-11-01"), Platform: "android", N: 4}, {Day: day("2026-11-02"), Platform: "android", N: 2}},
 		[]store.MoneyRow{
-			{Day: day("2026-11-01"), Platform: "android", Kind: "play", N: 6, Kes: 300},
+			{Day: day("2026-11-01"), Platform: "android", Kind: "ticket", N: 6, Kes: 300},
 			{Day: day("2026-11-01"), Platform: "android", Kind: "top_up", N: 2, Kes: 1000},
 			{Day: day("2026-11-02"), Platform: "web", Kind: "withdrawal", N: 1, Kes: 500},
-			{Day: day("2026-10-31"), Platform: "web", Kind: "play", N: 9, Kes: 900}, // outside the range: ignored
+			{Day: day("2026-10-31"), Platform: "web", Kind: "ticket", N: 9, Kes: 900}, // outside the range: ignored
 		})
 	if sum.From != "2026-11-01" || sum.To != "2026-11-03" || len(sum.Platforms) != 3 || len(sum.Days) != 9 {
 		t.Fatalf("shape: %+v", sum)
 	}
 	if c := sum.Days[1]; c.Day != "2026-11-01" || c.Platform != "android" || c.Signups != 3 || c.Sessions != 5 || c.ActivePlayers != 4 ||
-		c.Plays != 6 || c.StakesKES != 300 || c.TopUps != 2 || c.TopUpsKES != 1000 {
+		c.Tickets != 6 || c.TicketsKES != 300 || c.TopUps != 2 || c.TopUpsKES != 1000 {
 		t.Fatalf("android 1 Nov: %+v", c)
 	}
 	if c := sum.Days[3]; c.Day != "2026-11-02" || c.Platform != "web" || c.Signups != 1 || c.Withdrawals != 1 || c.WithdrawalsKES != 500 {
 		t.Fatalf("web 2 Nov: %+v", c)
 	}
-	if c := sum.Days[8]; c.Platform != "ios" || c.Sessions != 2 || c.Plays != 0 {
+	if c := sum.Days[8]; c.Platform != "ios" || c.Sessions != 2 || c.Tickets != 0 {
 		t.Fatalf("ios 3 Nov: %+v", c)
 	}
-	if sum.Totals[1].Platform != "android" || sum.Totals[1].ActivePlayers != 6 || sum.Totals[1].Plays != 6 {
+	if sum.Totals[1].Platform != "android" || sum.Totals[1].ActivePlayers != 6 || sum.Totals[1].Tickets != 6 {
 		t.Fatalf("android total: %+v", sum.Totals[1])
 	}
-	if sum.All.Signups != 4 || sum.All.Sessions != 7 || sum.All.Plays != 6 || sum.All.StakesKES != 300 || sum.All.WithdrawalsKES != 500 {
+	if sum.All.Signups != 4 || sum.All.Sessions != 7 || sum.All.Tickets != 6 || sum.All.TicketsKES != 300 || sum.All.WithdrawalsKES != 500 {
 		t.Fatalf("all: %+v", sum.All)
 	}
 }

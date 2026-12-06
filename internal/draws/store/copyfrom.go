@@ -32,7 +32,6 @@ func (r iteratorForInsertEntries) Values() ([]interface{}, error) {
 		r.rows[0].DrawID,
 		r.rows[0].EntryNo,
 		r.rows[0].UserID,
-		r.rows[0].PlayDate,
 		r.rows[0].TicketID,
 	}, nil
 }
@@ -42,5 +41,5 @@ func (r iteratorForInsertEntries) Err() error {
 }
 
 func (q *Queries) InsertEntries(ctx context.Context, arg []InsertEntriesParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"draws", "draw_entries"}, []string{"draw_id", "entry_no", "user_id", "play_date", "ticket_id"}, &iteratorForInsertEntries{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"draws", "draw_entries"}, []string{"draw_id", "entry_no", "user_id", "ticket_id"}, &iteratorForInsertEntries{rows: arg})
 }

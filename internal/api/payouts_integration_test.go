@@ -26,7 +26,7 @@ func (p payoutQueue) EnqueueVerify(_ context.Context, _ pgx.Tx, id string, src p
 func TestAPI_WithdrawalJourneyAndOwnership(t *testing.T) {
 	e := setup(t)
 	s := e.signIn(t)
-	e.canPlay(t, s, 1000) // 950
+	e.canBuy(t, s, 1000) // 950
 	r := e.doKey(t, http.MethodPost, "/v1/payouts/withdrawals", s.access, "w-1", map[string]any{"amount_kes": 400})
 	if r.Code != http.StatusCreated || r.Body["status"] != "processing" || r.Body["amount_kes"] != float64(400) ||
 		r.Body["net_kes"] != float64(400) || r.Body["receipt"] != nil {
@@ -70,7 +70,7 @@ func TestAPI_WithdrawalErrorMapping(t *testing.T) {
 		t.Fatalf("no phone: %d %s", r.Code, r.Raw)
 	}
 	s := e.signIn(t)
-	e.canPlay(t, s, 1000)
+	e.canBuy(t, s, 1000)
 	for _, tc := range []struct {
 		body any
 		code int

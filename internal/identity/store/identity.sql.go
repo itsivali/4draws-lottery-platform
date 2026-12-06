@@ -455,7 +455,7 @@ const listPlayers = `-- name: ListPlayers :many
 SELECT u.id, u.msisdn, u.email, u.kyc_status, u.status, (u.msisdn_verified_at IS NOT NULL)::boolean AS phone_verified, u.created_at,
        (u.email_verified_at IS NOT NULL)::boolean AS email_verified,
        coalesce(w.balance_kes, 0)::bigint AS balance_kes,
-       (SELECT count(*) FROM tickets.tickets t WHERE t.user_id = u.id AND t.status = 'paid')::bigint AS plays,
+       (SELECT count(*) FROM tickets.tickets t WHERE t.user_id = u.id AND t.status = 'paid')::bigint AS tickets,
        (SELECT max(s.created_at) FROM identity.sessions s WHERE s.user_id = u.id) AS last_sign_in_at,
        c.requested_at AS closure_requested_at
 FROM identity.users u
@@ -486,13 +486,13 @@ type ListPlayersRow struct {
 	CreatedAt          time.Time
 	EmailVerified      bool
 	BalanceKes         int64
-	Plays              int64
+	Tickets            int64
 	LastSignInAt       interface{}
 	ClosureRequestedAt *time.Time
 }
 
 // the back office's player list (ADR 0019): newest first (ids are uuid v7), narrowed by a phone-number or email
-// fragment and a status; before (a user id) continues a page. Shows each player's balance, plays and last sign-in.
+// fragment and a status; before (a user id) continues a page. Shows each player's balance, tickets and last sign-in.
 func (q *Queries) ListPlayers(ctx context.Context, arg ListPlayersParams) ([]ListPlayersRow, error) {
 	rows, err := q.db.Query(ctx, listPlayers,
 		arg.Q,
@@ -517,7 +517,7 @@ func (q *Queries) ListPlayers(ctx context.Context, arg ListPlayersParams) ([]Lis
 			&i.CreatedAt,
 			&i.EmailVerified,
 			&i.BalanceKes,
-			&i.Plays,
+			&i.Tickets,
 			&i.LastSignInAt,
 			&i.ClosureRequestedAt,
 		); err != nil {

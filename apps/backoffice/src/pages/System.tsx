@@ -60,7 +60,7 @@ export function SystemPage() {
                   { label: 'Top-ups in progress', value: s.top_ups_pending, tone: '', to: '/topups' },
                   { label: 'Unconfirmed top-ups', value: s.top_ups_unconfirmed, tone: s.top_ups_unconfirmed > 0 ? 'text-warning' : '', to: '/topups?status=unconfirmed' },
                   { label: 'Receipts from players to check', value: s.receipt_claims, tone: s.receipt_claims > 0 ? 'text-warning' : '', to: '/topups?claimed=true' },
-                  { label: 'Plays today', value: s.plays_today, tone: '', to: '/plays' },
+                  { label: 'Tickets sold today', value: s.tickets_today, tone: '', to: '/tickets' },
                   { label: 'Players', value: s.players, tone: '', to: '/players' },
                 ].map((t) => (
                   <Card key={t.label} className="shadow-card">
@@ -106,11 +106,11 @@ export function SystemPage() {
                   </CardContent>
                 </Card>
                 <Card className="shadow-card">
-                  <CardHeader><CardTitle className="text-lg">Game and players</CardTitle></CardHeader>
+                  <CardHeader><CardTitle className="text-lg">Tickets and players</CardTitle></CardHeader>
                   <CardContent>
                     <dl className="m-0">
-                      <Row label="Price of a play">{st.play_price_kes === null ? '—' : kes(st.play_price_kes)}</Row>
-                      <Row label="Wheel">{st.wheel_slots === null ? '—' : `${st.wheel_slots} slots, ${st.wheel_lucky_slots ?? 0} lucky`}</Row>
+                      <Row label="Ticket price">{st.ticket_price_kes === null ? '—' : kes(st.ticket_price_kes)}</Row>
+                      <Row label="Ticket configuration">{st.ticket_config_version === null ? '—' : <Link to="/jackpots?tab=configuration">version {st.ticket_config_version}</Link>}</Row>
                       <Row label="Google sign-in"><On on={st.google_sign_in} /></Row>
                       <Row label="Identity checks">{st.kyc_registry ? <Pill tone="success">Automatic registry</Pill> : <Pill tone="neutral">Manual review</Pill>}</Row>
                       <Row label="Device attestation"><span className="capitalize">{st.attestation || 'record'}</span></Row>

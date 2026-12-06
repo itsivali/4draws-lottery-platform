@@ -174,7 +174,7 @@ type Player struct {
 	Status             string     `json:"status"`
 	PhoneVerified      bool       `json:"phone_verified"`
 	BalanceKES         int64      `json:"balance_kes"`
-	Plays              int64      `json:"plays"`
+	Tickets            int64      `json:"tickets"`
 	CreatedAt          time.Time  `json:"created_at"`
 	LastSignInAt       *time.Time `json:"last_sign_in_at"`
 	ClosureRequestedAt *time.Time `json:"closure_requested_at"`
@@ -225,7 +225,7 @@ func (s *Service) Players(ctx context.Context, f PlayerFilter, limit int, before
 		page.Players = make([]Player, 0, len(rows))
 		for _, r := range rows {
 			page.Players = append(page.Players, Player{UserID: r.ID, MSISDN: r.Msisdn, Email: r.Email, EmailVerified: r.EmailVerified, KYCStatus: r.KycStatus, Status: r.Status,
-				PhoneVerified: r.PhoneVerified, BalanceKES: r.BalanceKes, Plays: r.Plays, CreatedAt: r.CreatedAt,
+				PhoneVerified: r.PhoneVerified, BalanceKES: r.BalanceKes, Tickets: r.Tickets, CreatedAt: r.CreatedAt,
 				LastSignInAt: timePtr(r.LastSignInAt), ClosureRequestedAt: r.ClosureRequestedAt})
 		}
 		if more {

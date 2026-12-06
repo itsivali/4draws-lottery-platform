@@ -42,7 +42,7 @@ func DrawsOverdue(overdue func(ctx context.Context) ([]draws.Late, error)) Check
 }
 
 // Reconciliations are the daily reconciliations the watch follows, by source.
-var Reconciliations = []string{"payments", "game", "draws", "payouts"}
+var Reconciliations = []string{"payments", "tickets", "draws", "payouts"}
 
 // ReconciliationCheck pages when the latest run of a daily reconciliation found mismatches, which also freezes payouts
 // until a person acknowledges it (each failed run is its own alert: a later clean run does not close it), and when a

@@ -104,7 +104,7 @@ func (h *handlers) playerTimeline(r *http.Request, all bool, viewer string) (*ov
 	return p, nil
 }
 
-// staffPlayer is one player's timeline: the account, wallet, top-ups, plays, payouts, identity history, limits and
+// staffPlayer is one player's timeline: the account, wallet, top-ups, tickets, payouts, identity history, limits and
 // the audit records about them. The view is audited as identity.player_viewed, and the unmasking of the name.
 func (h *handlers) staffPlayer(w http.ResponseWriter, r *http.Request) {
 	p, err := h.playerTimeline(r, false, member(r).Operator())

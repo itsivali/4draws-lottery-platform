@@ -71,12 +71,12 @@ void main() {
 
   testWidgets('a stopped service says so', (t) async {
     await pumpApp(t, FakeBackend()..operatingMode = 'disabled');
-    expect(find.text('Top-ups, plays and withdrawals are paused'), findsOneWidget);
+    expect(find.text('Top-ups, ticket purchases and withdrawals are paused'), findsOneWidget);
   });
 
   testWidgets('live, or no status at all, shows no banner', (t) async {
     await pumpApp(t, FakeBackend()..operatingMode = 'live');
     expect(find.textContaining('Demo:'), findsNothing);
-    expect(find.text('Top-ups, plays and withdrawals are paused'), findsNothing);
+    expect(find.text('Top-ups, ticket purchases and withdrawals are paused'), findsNothing);
   });
 }

@@ -109,7 +109,7 @@ func TestWallet_StakeWithInsufficientFundsIsRefusedAndLeavesNoTrace(t *testing.T
 	if _, err := e.deposit(ctx, u, 50); err != nil {
 		t.Fatal(err)
 	}
-	p, err := ledger.Stake(newRef(), u, 100)
+	p, err := ledger.TicketPurchase(newRef(), u, 100)
 	_, err = e.apply(ctx, p, err)
 	if !errors.Is(err, wallet.ErrInsufficientFunds) {
 		t.Fatalf("err = %v, want ErrInsufficientFunds", err)
@@ -158,7 +158,7 @@ func TestWallet_ConcurrentStakesNeverOverdraw(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			p, err := ledger.Stake(newRef(), u, 100)
+			p, err := ledger.TicketPurchase(newRef(), u, 100)
 			_, err = e.apply(ctx, p, err)
 			switch {
 			case err == nil:
@@ -196,7 +196,7 @@ func TestWallet_ConcurrentStakesAndWithdrawalsNeverGoNegative(t *testing.T) {
 			var err error
 			amount := int64(100)
 			if i%2 == 0 {
-				p, err = ledger.Stake(newRef(), u, amount)
+				p, err = ledger.TicketPurchase(newRef(), u, amount)
 			} else {
 				amount = 70
 				p, err = ledger.Withdrawal(newRef(), u, amount, rule(t, "0"))
@@ -224,7 +224,7 @@ func TestWallet_DepositReversalBeyondBalanceRecordsPlayerDebt(t *testing.T) {
 	if _, err = e.apply(ctx, p, err); err != nil {
 		t.Fatal(err)
 	}
-	p, err = ledger.Stake(newRef(), u, 800)
+	p, err = ledger.TicketPurchase(newRef(), u, 800)
 	if _, err = e.apply(ctx, p, err); err != nil {
 		t.Fatal(err)
 	}
@@ -330,10 +330,10 @@ func TestLedgerWallet_Property_RandomSequencesKeepEverythingBalanced(t *testing.
 				step("topup", func() (ledger.Posting, error) { return ledger.Deposit(ref, u, amt, excise, deduct) },
 					func(p ledger.Posting) { deposits = append(deposits, deposit{ref, u, amt, amt - p.WalletDelta()}) })
 			},
-			"play": func(rt *rapid.T) {
+			"ticket": func(rt *rapid.T) {
 				u := rapid.SampledFrom(users).Draw(rt, "user")
 				ref := newRef()
-				step("play", func() (ledger.Posting, error) { return ledger.Stake(ref, u, 100) },
+				step("ticket", func() (ledger.Posting, error) { return ledger.TicketPurchase(ref, u, 100) },
 					func(ledger.Posting) {
 						stakes = append(stakes, struct {
 							ref, user string
@@ -348,7 +348,9 @@ func TestLedgerWallet_Property_RandomSequencesKeepEverythingBalanced(t *testing.
 				i := rapid.IntRange(0, len(stakes)-1).Draw(rt, "i")
 				s := stakes[i]
 				stakes = append(stakes[:i], stakes[i+1:]...)
-				step("refund", func() (ledger.Posting, error) { return ledger.StakeRefund(s.ref, s.user, s.amount) }, func(ledger.Posting) {})
+				step("refund", func() (ledger.Posting, error) {
+					return ledger.TicketRefund(s.ref, s.user, ledger.Split{Operator: s.amount}, "test")
+				}, func(ledger.Posting) {})
 			},
 			"withdraw": func(rt *rapid.T) {
 				u := rapid.SampledFrom(users).Draw(rt, "user")
@@ -441,7 +443,7 @@ func TestWallet_BalanceIsZeroForAPlayerWithoutAWalletAndTracksPostings(t *testin
 func TestWallet_ApplyRefusesPostingsWithoutAUserOrWithABrokenJournal(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	p, _ := ledger.Stake(newRef(), "00000000-0000-7000-8000-0000000000aa", 100)
+	p, _ := ledger.TicketPurchase(newRef(), "00000000-0000-7000-8000-0000000000aa", 100)
 	noUser := p
 	noUser.UserID = ""
 	if _, err := e.apply(ctx, noUser, nil); err == nil {
@@ -524,7 +526,7 @@ func TestWallet_DebtFromAReversalIsRecoveredFromLaterDepositsOncePerDeposit(t *t
 	if err := e.post(ledger.Deposit(first, u, 400, none, true)); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.post(ledger.Stake(newRef(), u, 250)); err != nil { // 150 left
+	if err := e.post(ledger.TicketPurchase(newRef(), u, 250)); err != nil { // 150 left
 		t.Fatal(err)
 	}
 	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {

@@ -41,10 +41,13 @@ type Role string
 const (
 	Admin Role = "admin" // the whole back office: staff management and the app metrics, on top of everything staff do
 	Staff Role = "staff" // every operational queue (identity review, payments, draws, payouts, tax, alerts, closures) and the finance dashboard
+	// JackpotManager records and reverses manual jackpot funding (ADR 0044). It is granted on its own: admins do not
+	// hold it implicitly, and nobody grants it to themselves.
+	JackpotManager Role = "jackpot_manager"
 )
 
 // AllRoles lists every role, in the order the back office shows them.
-var AllRoles = []Role{Admin, Staff}
+var AllRoles = []Role{Admin, Staff, JackpotManager}
 
 // Password rules for staff, on top of the common-password list in package password: longer than players' (the back
 // office moves money), never the member's own email address.

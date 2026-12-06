@@ -6,7 +6,7 @@ import 'package:http/testing.dart';
 import 'fixtures.dart';
 
 /// An in-memory stand-in for the Go API (api/openapi.yaml), for widget and integration tests. It keeps the same
-/// rules that matter to the app: the server picks the slot, plays are idempotent per key, a top-up stays pending until
+/// rules that matter to the app: the server numbers tickets, purchases are idempotent per key, a top-up stays pending until
 /// "Daraja" confirms it, refusals come back as problem+json. Nothing like this ships in the app.
 class FakeBackend {
   FakeBackend({this.kyc = 'verified', this.phoneVerified = true, this.balance = 1000});
@@ -37,18 +37,14 @@ class FakeBackend {
 
   /// How many copies of the player's data were asked for.
   int dataCopies = 0;
-  int plays = 0;
 
-  /// The player's own draw periods (GET /v1/draws/periods); empty before the first play.
-  List<Map<String, Object?>> periods = [];
-  bool lucky = false;
+  /// Tickets bought today (the daily limit is 50, the price KES 50).
+  int ticketsToday = 0;
   final tickets = <Map<String, Object?>>[];
   final txs = <Map<String, Object?>>[];
+  int purchases = 0;
 
-  /// The slots the "server" spins next, in order (then 6 forever).
-  final spins = <int>[];
-
-  /// The next play commits but its answer is lost (the client sees a dropped connection).
+  /// The next purchase commits but its answer is lost (the client sees a dropped connection).
   /// What the account gave at sign-up (owner, 2026-10-30), as GET /v1/kyc reports it.
   Map<String, Object?>? declared = {'first_name': 'Jane', 'second_name': 'Wanjiru', 'national_id': '12345678'};
 
@@ -84,7 +80,7 @@ class FakeBackend {
   static bool _identityMissing(Map<String, Object?> body) =>
       [body['first_name'], body['second_name'], body['national_id']].any((v) => v is! String || v.trim().isEmpty);
 
-  bool loseNextPlayAnswer = false;
+  bool loseNextPurchaseAnswer = false;
 
   /// Every request fails as if offline.
   bool offline = false;
@@ -146,7 +142,7 @@ class FakeBackend {
       type: 'weekly',
       status: 'approved',
       results: [
-        {'rank': 1, 'amount_kes': 5000, 'entry_no': 17},
+        {'rank': 1, 'amount_kes': 5000, 'entry_no': 17, 'ticket_number': 'QX7M-2D4K-9H3A'},
       ],
     ),
   ];
@@ -230,7 +226,8 @@ class FakeBackend {
         path == '/v1/auth/password/reset' ||
         path == '/v1/auth/email/verify' ||
         path.startsWith('/v1/auth/sso/') ||
-        (method == 'GET' && path.startsWith('/v1/draws') && !path.endsWith('/mine') && path != '/v1/draws/periods');
+        path == '/v1/jackpots' ||
+        (method == 'GET' && path.startsWith('/v1/draws') && !path.endsWith('/mine'));
     if (!public && r.headers['Authorization'] != 'Bearer $access') {
       return _problem(401, 'unauthenticated', 'Authentication required');
     }
@@ -244,8 +241,8 @@ class FakeBackend {
     }
     final res = _route(method, path, r);
     if (key != null && res.statusCode < 500) _idempotent['$path|$key'] = res;
-    if (path == '/v1/plays' && loseNextPlayAnswer) {
-      loseNextPlayAnswer = false;
+    if (path == '/v1/tickets' && method == 'POST' && loseNextPurchaseAnswer) {
+      loseNextPurchaseAnswer = false;
       throw http.ClientException('connection reset after commit');
     }
     return res;
@@ -456,10 +453,14 @@ class FakeBackend {
       case ('POST', '/v1/kyc'):
         kyc = 'manual_review';
         return _ok({'status': kyc}, 202);
-      case ('GET', '/v1/plays/today'):
-        return _ok(_today());
-      case ('POST', '/v1/plays'):
-        return _play();
+      case ('GET', '/v1/tickets/config'):
+        return _ok(ticketConfigJson(remaining: 50 - ticketsToday));
+      case ('POST', '/v1/tickets'):
+        return _buy(body['quantity']! as int);
+      case ('GET', '/v1/tickets'):
+        return _ok({'tickets': tickets.reversed.toList(), 'next_before': null});
+      case ('GET', '/v1/jackpots'):
+        return _ok({'jackpots': jackpotsJson()});
       case ('GET', '/v1/wallet'):
         return _ok({
           'balance_kes': balance,
@@ -510,8 +511,6 @@ class FakeBackend {
         });
       case ('GET', '/v1/draws'):
         return _ok({'draws': draws});
-      case ('GET', '/v1/draws/periods'):
-        return _ok({'periods': periods});
       case ('GET', '/v1/rg/limits'):
         return _ok({
           'limits': {
@@ -529,19 +528,6 @@ class FakeBackend {
         access = 'access-revoked';
         refreshFails = true;
         return http.Response('', 204);
-      case ('GET', '/v1/fairness'):
-        return _ok({
-          'active': {
-            'id': 'chain-1',
-            'commitment': 'c' * 64,
-            'client_seed': 'player-seed',
-            'next_nonce': plays,
-            'revealed_seed': null,
-            'created_at': '2026-10-26T08:00:00Z',
-            'revealed_at': null,
-          },
-          'rotated': <Object>[],
-        });
     }
     if (method == 'POST' && path.startsWith('/v1/payments/') && path.endsWith('/receipt')) {
       final id = path.split('/')[3];
@@ -594,6 +580,11 @@ class FakeBackend {
       final p = payouts[path.split('/').last];
       return p == null ? _problem(404, 'not-found', 'No such payout') : _ok(p);
     }
+    if (method == 'GET' && path.startsWith('/v1/tickets/')) {
+      final id = Uri.decodeComponent(path.split('/').last);
+      final t = tickets.where((t) => t['id'] == id || t['ticket_number'] == id).firstOrNull;
+      return t == null ? _problem(404, 'not-found', 'No such ticket') : _ok(t);
+    }
     if (method == 'GET' && path.startsWith('/v1/draws/')) {
       final parts = path.split('/');
       if (parts.length == 5 && parts[4] == 'mine') {
@@ -605,25 +596,18 @@ class FakeBackend {
     return _problem(404, 'not-found', 'Not found');
   }
 
-  Map<String, Object?> _today() => {
-    'play_date': '2026-10-26',
-    'plays': plays,
-    'plays_left': 4 - plays,
-    'lucky': lucky,
-    'chances': _chances(),
-    'price_kes': 100,
-    'slots': 12,
-    'lucky_slots': 1,
-    'tickets': tickets,
-  };
+  static const _alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
-  int _chances() => (const [0, 1, 2, 3, 5][plays]) * (lucky ? 2 : 1);
+  /// A ticket number the "server" draws: deterministic here, so tests and goldens are stable.
+  static String numberFor(int n) {
+    final chars = List.generate(12, (i) => _alphabet[(n * 7 + i * 13 + 3) % 32]).join();
+    return '${chars.substring(0, 4)}-${chars.substring(4, 8)}-${chars.substring(8)}';
+  }
 
-  http.Response _play() {
+  http.Response _buy(int quantity) {
     if (restriction != null) {
       return _problem(403, 'restricted', 'Your account is restricted');
     }
-    if (kyc != 'verified') return _problem(403, 'kyc-required', 'Identity verification required');
     if (!phoneVerified) {
       return _problem(
         403,
@@ -632,33 +616,32 @@ class FakeBackend {
         'make your first top-up to verify it',
       );
     }
-    if (plays >= 4) {
-      return _problem(
-        409,
-        'daily-limit',
-        'No plays left today',
-        'you can play 4 times a day; plays reset at midnight Nairobi time',
-      );
+    if (quantity < 1 || quantity > 10) return _problem(400, 'invalid-quantity', 'Choose 1 to 10 tickets');
+    if (ticketsToday + quantity > 50) {
+      return _problem(409, 'daily-limit', 'Daily ticket limit reached', 'tickets reset at midnight Nairobi time');
     }
-    if (balance < 100) {
-      return _problem(409, 'insufficient-funds', 'Your balance is below the price of a play', 'top up first');
+    final total = 50 * quantity;
+    if (balance < total) {
+      return _problem(409, 'insufficient-funds', 'Your balance is below the price of these tickets', 'top up first');
     }
-    plays++;
-    balance -= 100;
-    final slot = spins.isEmpty ? 6 : spins.removeAt(0);
-    if (slot == 0) lucky = true;
-    final play = playJson(ticket: 'ticket-$plays', seq: plays, slot: slot, lucky: slot == 0);
-    tickets.add(play);
+    final id = 'pur-${++purchases}';
+    balance -= total;
+    ticketsToday += quantity;
+    final bought = [
+      for (var i = 0; i < quantity; i++)
+        ticketJson(id: 'ticket-${tickets.length + i + 1}', number: numberFor(tickets.length + i + 1), purchase: id),
+    ];
+    tickets.addAll(bought);
     txs.add({
       'id': 'tx-${++_ids}',
-      'kind': 'stake',
-      'amount_kes': -100,
-      'reference_type': 'ticket',
-      'reference_id': 'ticket-$plays',
+      'kind': 'ticket',
+      'amount_kes': -total,
+      'reference_type': 'ticket_purchase',
+      'reference_id': id,
       'created_at': '2026-10-26T10:00:00+03:00',
     });
-    return _ok({'play': play, 'today': _today(), 'balance_kes': balance}, 201);
+    return _ok(purchaseJson(id: id, tickets: bought, balance: balance), 201);
   }
 
-  int countPlayRequests() => requests.where((r) => r.method == 'POST' && r.url.path == '/v1/plays').length;
+  int countPurchaseRequests() => requests.where((r) => r.method == 'POST' && r.url.path == '/v1/tickets').length;
 }

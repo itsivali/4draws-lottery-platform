@@ -4,22 +4,18 @@ import '../../app/theme/tokens.dart';
 import 'reveal.dart';
 
 /// One of the app's two hero surfaces (MASTER.md §5): the indigo gradient, lit from the top left, over its own soft shadow. Text and
-/// icons inside default to `onHero`. Used for the balance and for the wheel's stage, nowhere else.
+/// icons inside default to `onHero`. Used for the balance and the jackpots, nowhere else.
 class HeroCard extends StatelessWidget {
   const HeroCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(Space.xl),
     this.radius = Radii.xl,
-    this.stage = false,
   });
 
   final Widget child;
   final EdgeInsets padding;
   final double radius;
-
-  /// The wheel's stage takes the midnight gradient (`Gradients.stage`).
-  final bool stage;
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +24,7 @@ class HeroCard extends StatelessWidget {
     return Reveal(
       child: DecoratedBox(
         decoration: BoxDecoration(
-          gradient: stage ? Gradients.stage(c) : Gradients.hero(c),
+          gradient: Gradients.hero(c),
           borderRadius: BorderRadius.circular(radius),
           boxShadow: Elevation.hero(c),
         ),

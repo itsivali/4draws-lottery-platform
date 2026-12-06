@@ -41,7 +41,7 @@ func (drawBeacon) Fetch(_ context.Context, now time.Time, round uint64) (drand.B
 
 func (drawBeacon) Verify(drand.Beacon) error { return nil }
 
-// conductDaily runs the real draw lifecycle for the env's play day (2026-10-21) as the worker would: its own clock,
+// conductDaily runs the real draw lifecycle for the env's purchase day (2026-10-21) as the worker would: its own clock,
 // moved through the night, and a pool with the worker's rights on the same database. It returns the daily draw.
 func (e *env) conductDaily(t *testing.T) string {
 	t.Helper()
@@ -97,32 +97,26 @@ func (e *env) userID(t *testing.T, s session) string {
 func TestAPI_DrawsArePublicAndPlayersSeeOnlyTheirOwnEntries(t *testing.T) {
 	e := setup(t)
 	a, b, c := e.signIn(t), e.signIn(t), e.signIn(t)
-	for s, plays := range map[session]int{a: 2, b: 1} {
-		e.canPlay(t, s, 1000)
-		for range plays {
-			if r := e.do(t, http.MethodPost, "/v1/plays", s.access, nil); r.Code != http.StatusCreated {
-				t.Fatalf("play: %d %s", r.Code, r.Raw)
+	for s, n := range map[session]int{a: 2, b: 1} {
+		e.canBuy(t, s, 1000)
+		for range n {
+			if r := e.do(t, http.MethodPost, "/v1/tickets", s.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
+				t.Fatalf("buy: %d %s", r.Code, r.Raw)
 			}
 		}
 	}
 	id := e.conductDaily(t)
 
 	list := e.do(t, http.MethodGet, "/v1/draws", "", nil) // no token
-	// yesterday's daily draw and today's; the longer draws open only when a player's own period ends (ADR 0017)
-	if all, _ := list.Body["draws"].([]any); list.Code != http.StatusOK || len(all) < 2 || all[0].(map[string]any)["basis"] != "calendar" {
+	// the four calendar draws the purchases opened, the daily of the next day, newest first
+	if all, _ := list.Body["draws"].([]any); list.Code != http.StatusOK || len(all) < 4 {
 		t.Fatalf("list: %d %s", list.Code, list.Raw)
 	}
-	// each player sees their own periods, counted from their first play; before playing there are none
-	if r := e.do(t, http.MethodGet, "/v1/draws/periods", a.access, nil); r.Code != http.StatusOK || len(r.Body["periods"].([]any)) != 4 {
-		t.Fatalf("periods: %d %s", r.Code, r.Raw)
-	} else if w := r.Body["periods"].([]any)[1].(map[string]any); w["draw_type"] != "weekly" || w["start"] == nil || w["drawn_on"] == nil {
-		t.Fatalf("weekly period: %v", w)
+	if r := e.do(t, http.MethodGet, "/v1/draws?draw_type=weekly", "", nil); r.Code != http.StatusOK || len(r.Body["draws"].([]any)) != 1 {
+		t.Fatalf("weekly only: %d %s", r.Code, r.Raw)
 	}
-	if r := e.do(t, http.MethodGet, "/v1/draws/periods", c.access, nil); r.Code != http.StatusOK || len(r.Body["periods"].([]any)) != 0 {
-		t.Fatalf("periods before playing: %d %s", r.Code, r.Raw)
-	}
-	if r := e.do(t, http.MethodGet, "/v1/draws/periods", "", nil); r.Code != http.StatusUnauthorized {
-		t.Fatalf("periods without a token: %d", r.Code)
+	if r := e.do(t, http.MethodGet, "/v1/draws?draw_type=yearly", "", nil); r.Code != http.StatusBadRequest {
+		t.Fatalf("unknown type: %d", r.Code)
 	}
 	// pages of one, followed by next_before, walk the same list in the same order and end with null
 	var paged []any
@@ -154,8 +148,8 @@ func TestAPI_DrawsArePublicAndPlayersSeeOnlyTheirOwnEntries(t *testing.T) {
 		d.Body["beacon"] == nil || len(d.Body["signoffs"].([]any)) != 2 || len(d.Body["results"].([]any)) != 2 {
 		t.Fatalf("draw: %d %s", d.Code, d.Raw)
 	}
-	// officials' names stay internal; the public sees winners by entry number only
-	if strings.Contains(d.Raw, "operator:") || strings.Contains(d.Raw, "user_id") {
+	// officials' names stay internal; the public sees winners by entry and ticket number only
+	if strings.Contains(d.Raw, "operator:") || strings.Contains(d.Raw, "user_id") || d.Body["results"].([]any)[0].(map[string]any)["ticket_number"] == nil {
 		t.Fatalf("draw exposes names or user ids: %s", d.Raw)
 	}
 
@@ -164,7 +158,7 @@ func TestAPI_DrawsArePublicAndPlayersSeeOnlyTheirOwnEntries(t *testing.T) {
 	if cert.Code != http.StatusOK || hex.EncodeToString(sum[:]) != d.Body["certificate_hash"] || cert.Header.Get("X-Certificate-SHA256") != d.Body["certificate_hash"] {
 		t.Fatalf("certificate: %d %s", cert.Code, cert.Raw)
 	}
-	if strings.Contains(cert.Raw, "user_id") {
+	if strings.Contains(cert.Raw, `"user_id":`) {
 		t.Fatalf("the certificate names its winners: %s", cert.Raw)
 	}
 
@@ -182,7 +176,7 @@ func TestAPI_DrawsArePublicAndPlayersSeeOnlyTheirOwnEntries(t *testing.T) {
 	if entries != int(d.Body["entries"].(float64)) || prizes != 2 {
 		t.Fatalf("entries %d of %v, prizes %d", entries, d.Body["entries"], prizes)
 	}
-	// a player who did not play sees nothing of the others'
+	// a player who bought nothing sees nothing of the others'
 	if none := e.do(t, http.MethodGet, "/v1/draws/"+id+"/entries/mine", c.access, nil); none.Code != http.StatusOK ||
 		len(none.Body["entries"].([]any)) != 0 || len(none.Body["prizes"].([]any)) != 0 {
 		t.Fatalf("other player: %d %s", none.Code, none.Raw)
@@ -192,9 +186,9 @@ func TestAPI_DrawsArePublicAndPlayersSeeOnlyTheirOwnEntries(t *testing.T) {
 func TestAPI_DrawErrorMapping(t *testing.T) {
 	e := setup(t)
 	s := e.signIn(t)
-	e.canPlay(t, s, 1000)
-	if r := e.do(t, http.MethodPost, "/v1/plays", s.access, nil); r.Code != http.StatusCreated {
-		t.Fatalf("play: %d %s", r.Code, r.Raw)
+	e.canBuy(t, s, 1000)
+	if r := e.do(t, http.MethodPost, "/v1/tickets", s.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
+		t.Fatalf("buy: %d %s", r.Code, r.Raw)
 	}
 	e.conductDaily(t) // the other periods stay open
 	var open string

@@ -8,14 +8,21 @@ enum DrawType { daily, weekly, monthly, quarterly }
 enum DrawStatus { open, frozen, signed, conducted, approved, paid, voided }
 
 class DrawPrize {
-  const DrawPrize({required this.rank, required this.amountKes, required this.entryNo});
+  const DrawPrize({required this.rank, required this.amountKes, required this.entryNo, required this.ticketNumber});
 
-  factory DrawPrize.fromJson(JsonObject j) =>
-      DrawPrize(rank: j.integer('rank'), amountKes: j.integer('amount_kes'), entryNo: j.integer('entry_no'));
+  factory DrawPrize.fromJson(JsonObject j) => DrawPrize(
+    rank: j.integer('rank'),
+    amountKes: j.integer('amount_kes'),
+    entryNo: j.integer('entry_no'),
+    ticketNumber: j.str('ticket_number'),
+  );
 
   final int rank;
   final int amountKes;
   final int entryNo;
+
+  /// The winning ticket's number: published with the result (the player holding it is never named).
+  final String ticketNumber;
 }
 
 class Beacon {
@@ -58,6 +65,9 @@ class Draw {
     this.certificateHash,
     this.voidedReason,
     this.rerunOf,
+    this.poolBaseKes,
+    this.prizeFundKes,
+    this.companyShareKes,
     this.signoffs = const [],
     this.results = const [],
   });
@@ -82,6 +92,9 @@ class Draw {
     certificateHash: j.strOrNull('certificate_hash'),
     voidedReason: j.strOrNull('voided_reason'),
     rerunOf: j.strOrNull('rerun_of'),
+    poolBaseKes: j.intOrNull('pool_base_kes'),
+    prizeFundKes: j.intOrNull('prize_fund_kes'),
+    companyShareKes: j.intOrNull('company_share_kes'),
     signoffs: j.list('signoffs', Signoff.fromJson),
     results: j.list('results', DrawPrize.fromJson),
   );
@@ -102,6 +115,11 @@ class Draw {
   final String? certificateHash;
   final String? voidedReason;
   final String? rerunOf;
+
+  /// The jackpot taken at the close of entries, what the winners share and the company's part (ADR 0043).
+  final int? poolBaseKes;
+  final int? prizeFundKes;
+  final int? companyShareKes;
   final List<Signoff> signoffs;
   final List<DrawPrize> results;
 
@@ -109,15 +127,16 @@ class Draw {
   bool get hasResults => status == DrawStatus.conducted || status == DrawStatus.approved || status == DrawStatus.paid;
 }
 
+/// One of the player's tickets in a draw.
 class MyEntry {
-  const MyEntry({required this.entryNo, required this.playDate, required this.ticketId});
+  const MyEntry({required this.entryNo, required this.ticketId, required this.ticketNumber});
 
   factory MyEntry.fromJson(JsonObject j) =>
-      MyEntry(entryNo: j.integer('entry_no'), playDate: j.date('play_date'), ticketId: j.str('ticket_id'));
+      MyEntry(entryNo: j.integer('entry_no'), ticketId: j.str('ticket_id'), ticketNumber: j.str('ticket_number'));
 
   final int entryNo;
-  final DateTime playDate;
   final String ticketId;
+  final String ticketNumber;
 }
 
 class MyDrawEntries {
@@ -134,22 +153,4 @@ class MyDrawEntries {
 
   /// Prizes the player's own entries won, as the server reports them.
   final List<DrawPrize> prizes;
-}
-
-/// One of the player's own draw periods. Weekly, monthly and quarterly periods run 7, 30 and 90 days back to back from
-/// the player's first play; each is drawn the day after it ends (the server decides them).
-class PlayerPeriod {
-  const PlayerPeriod({required this.type, required this.start, required this.end, required this.drawnOn});
-
-  factory PlayerPeriod.fromJson(JsonObject j) => PlayerPeriod(
-    type: DrawType.values.byName(j.str('draw_type')),
-    start: j.date('start'),
-    end: j.date('end'),
-    drawnOn: j.date('drawn_on'),
-  );
-
-  final DrawType type;
-  final DateTime start;
-  final DateTime end;
-  final DateTime drawnOn;
 }

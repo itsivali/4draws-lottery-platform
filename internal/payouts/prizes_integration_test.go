@@ -20,6 +20,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/darajamock"
 	"github.com/itsivali/4draws-lottery-platform/internal/payouts"
+	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
 )
 
@@ -30,28 +31,43 @@ type winner struct {
 
 var periodSeq atomic.Int64
 
-// approvedDraw records an approved daily draw that awarded the winners (in rank order) and funds its pool with their
-// prizes, as approval does. It returns the draw and each winner's result id.
+// approvedDraw records an approved daily draw that awarded the winners (in rank order) with their tickets, and posts
+// what approval leaves in the ledger: the jackpot funded, reserved at the freeze and the prizes owed (ADR 0043). It
+// returns the draw and each winner's result id.
 func (e *env) approvedDraw(t *testing.T, winners ...winner) (string, []string) {
 	t.Helper()
 	ctx := context.Background()
 	day := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, int(periodSeq.Add(1))).Format(time.DateOnly)
+	var pool int64
+	for _, w := range winners {
+		pool += w.amount
+	}
 	var drawID string
 	if err := e.pool.QueryRow(ctx, `INSERT INTO draws.draws (draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed,
-		beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at)
-		VALUES ('daily', $1, $1, 'approved', repeat('a', 64), '\x00', 'seed', 1, 'beacon', repeat('b', 64), '{}', 'hash', now()) RETURNING id::text`, day).Scan(&drawID); err != nil {
+		beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, pool_rule_id, pool_base_kes, prize_fund_kes,
+		company_share_kes)
+		VALUES ('daily', $1, $1, 'approved', repeat('a', 64), '\x00', 'seed', 1, 'beacon', repeat('b', 64), '{}', 'hash', now(),
+		        (SELECT id FROM draws.pool_rules WHERE draw_type = 'daily' AND version = 1), $2, $2, 0) RETURNING id::text`, day, pool).Scan(&drawID); err != nil {
 		t.Fatal(err)
 	}
 	var results []string
-	var pool int64
 	for i, w := range winners {
-		var ticket, entry, result string
-		if err := e.pool.QueryRow(ctx, `INSERT INTO tickets.tickets (user_id, play_date, seq, price_kes, idempotency_key) VALUES ($1, $2, 1, 100, $3)
-			RETURNING id::text`, w.user, day, "t-"+day).Scan(&ticket); err != nil {
+		var purchase, ticket, entry, result string
+		number, err := tickets.NewNumber()
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.pool.QueryRow(ctx, `INSERT INTO draws.draw_entries (draw_id, entry_no, user_id, play_date, ticket_id) VALUES ($1, $2, $3, $4, $5)
-			RETURNING id::text`, drawID, i+1, w.user, day, ticket).Scan(&entry); err != nil {
+		if err := e.pool.QueryRow(ctx, `INSERT INTO tickets.purchases (user_id, idempotency_key, quantity, unit_price_kes, total_kes, config_id, created_at)
+			VALUES ($1, $2, 1, 50, 50, (SELECT id FROM tickets.ticket_configs WHERE version = 1), now()) RETURNING id::text`, w.user, "p-"+number).Scan(&purchase); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.pool.QueryRow(ctx, `INSERT INTO tickets.tickets (ticket_number, user_id, purchase_id, config_id, price_kes, purchase_date, created_at)
+			VALUES ($1, $2, $3, (SELECT id FROM tickets.ticket_configs WHERE version = 1), 50, $4, now()) RETURNING id::text`,
+			number, w.user, purchase, day).Scan(&ticket); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.pool.QueryRow(ctx, `INSERT INTO draws.draw_entries (draw_id, entry_no, user_id, ticket_id) VALUES ($1, $2, $3, $4)
+			RETURNING id::text`, drawID, i+1, w.user, ticket).Scan(&entry); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.pool.QueryRow(ctx, `INSERT INTO draws.draw_results (draw_id, entry_id, prize_rank, amount_kes) VALUES ($1, $2, $3, $4)
@@ -59,14 +75,29 @@ func (e *env) approvedDraw(t *testing.T, winners ...winner) (string, []string) {
 			t.Fatal(err)
 		}
 		results = append(results, result)
-		pool += w.amount
 	}
 	if pool > 0 {
-		p, err := ledger.PrizePoolFunding(drawID, "daily", pool)
+		fund, err := ledger.JackpotFunding(drawID, "daily", ledger.FundingAdditional, pool, "test")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error { _, err := ledger.NewStore().Post(ctx, tx, p.Journal); return err }); err != nil {
+		reserve, err := ledger.PrizeReservation(drawID, "daily", pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		award, err := ledger.PrizeAward(drawID, "daily", pool, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ls := ledger.NewStore()
+		if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+			for _, j := range []ledger.Journal{fund, reserve, award} {
+				if _, err := ls.Post(ctx, tx, j); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -119,8 +150,8 @@ func TestPrizes_PaidWithTaxWithheldReportedAndTheDrawMarkedPaid(t *testing.T) {
 	e := setup(t)
 	a, b := e.player(t, 0), e.player(t, 0)
 	drawID, results := e.approvedDraw(t, winner{a, 105}, winner{b, 63})
-	if e.account(t, "PRIZE_POOL_DAILY") != 168 {
-		t.Fatalf("pool %d", e.account(t, "PRIZE_POOL_DAILY"))
+	if e.account(t, "PRIZES_PAYABLE_DAILY") != 168 {
+		t.Fatalf("pool %d", e.account(t, "PRIZES_PAYABLE_DAILY"))
 	}
 	if n, err := e.svc.PayPrizes(ctx); err != nil || n != 2 {
 		t.Fatalf("created %d %v", n, err)
@@ -139,8 +170,8 @@ func TestPrizes_PaidWithTaxWithheldReportedAndTheDrawMarkedPaid(t *testing.T) {
 			t.Fatalf("prize %d: %s", i, st)
 		}
 	}
-	if e.account(t, "PRIZE_POOL_DAILY") != 0 || e.account(t, "TAX_PAYABLE") != 34 || e.account(t, "B2C_FLOAT") != 134 {
-		t.Fatalf("pool %d tax %d float %d", e.account(t, "PRIZE_POOL_DAILY"), e.account(t, "TAX_PAYABLE"), e.account(t, "B2C_FLOAT"))
+	if e.account(t, "PRIZES_PAYABLE_DAILY") != 0 || e.account(t, "TAX_PAYABLE") != 34 || e.account(t, "B2C_FLOAT") != 134 {
+		t.Fatalf("pool %d tax %d float %d", e.account(t, "PRIZES_PAYABLE_DAILY"), e.account(t, "TAX_PAYABLE"), e.account(t, "B2C_FLOAT"))
 	}
 	for _, m := range e.mock.Payouts() {
 		if m.CommandID != "PromotionPayment" {
@@ -183,8 +214,8 @@ func TestPrizes_AFailedPrizeGoesBackToItsPoolAndAnOperatorPaysItAgain(t *testing
 		t.Fatal("not created")
 	}
 	first := e.prizePayout(t, results[0])
-	if st := e.run(t, first.ID); st != "failed" || e.account(t, "PRIZE_POOL_DAILY") != 500 || e.account(t, "TAX_PAYABLE") != 0 {
-		t.Fatalf("state %s pool %d tax %d", st, e.account(t, "PRIZE_POOL_DAILY"), e.account(t, "TAX_PAYABLE"))
+	if st := e.run(t, first.ID); st != "failed" || e.account(t, "PRIZES_PAYABLE_DAILY") != 500 || e.account(t, "TAX_PAYABLE") != 0 {
+		t.Fatalf("state %s pool %d tax %d", st, e.account(t, "PRIZES_PAYABLE_DAILY"), e.account(t, "TAX_PAYABLE"))
 	}
 	e.reconcileOK(t)
 	// not paid again on its own
@@ -208,8 +239,8 @@ func TestPrizes_AFailedPrizeGoesBackToItsPoolAndAnOperatorPaysItAgain(t *testing
 	if _, err := e.svc.RetryPrize(ctx, results[0], "staff:alice"); !errors.Is(err, payouts.ErrNotRetryable) {
 		t.Fatalf("second retry while one is live: %v", err)
 	}
-	if st := e.run(t, again.ID); st != "succeeded" || e.account(t, "PRIZE_POOL_DAILY") != 0 {
-		t.Fatalf("retry %s pool %d", st, e.account(t, "PRIZE_POOL_DAILY"))
+	if st := e.run(t, again.ID); st != "succeeded" || e.account(t, "PRIZES_PAYABLE_DAILY") != 0 {
+		t.Fatalf("retry %s pool %d", st, e.account(t, "PRIZES_PAYABLE_DAILY"))
 	}
 	e.reconcileOK(t)
 	if _, err := e.svc.RetryPrize(ctx, "0192f000-0000-7000-8000-000000000000", "staff:alice"); !errors.Is(err, payouts.ErrNotFound) {
@@ -494,8 +525,8 @@ func TestPrizes_AFailedPrizeOwesItsDebtAgainAndTheRetryRepaysIt(t *testing.T) {
 	if first.DebtKES != 30 || first.NetKES != 370 {
 		t.Fatalf("first %+v", first)
 	}
-	if st := e.run(t, first.ID); st != "failed" || e.debt(t, a) != 30 || e.account(t, "PRIZE_POOL_DAILY") != 500 {
-		t.Fatalf("state %s debt %d pool %d", st, e.debt(t, a), e.account(t, "PRIZE_POOL_DAILY"))
+	if st := e.run(t, first.ID); st != "failed" || e.debt(t, a) != 30 || e.account(t, "PRIZES_PAYABLE_DAILY") != 500 {
+		t.Fatalf("state %s debt %d pool %d", st, e.debt(t, a), e.account(t, "PRIZES_PAYABLE_DAILY"))
 	}
 	e.reconcileOK(t)
 	// the player paid part of it back meanwhile: the retry repays only what is owed now
@@ -539,8 +570,8 @@ func TestPrizes_AWinnerUnderReviewIsNotPaidAndThePrizeStaysOwed(t *testing.T) {
 	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM payouts.payouts WHERE draw_result_id = $1`, results[0]).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d payouts %v", n, err)
 	}
-	if e.account(t, "PRIZE_POOL_DAILY") != 105 {
-		t.Fatalf("pool %d: the prize stays owed", e.account(t, "PRIZE_POOL_DAILY"))
+	if e.account(t, "PRIZES_PAYABLE_DAILY") != 105 {
+		t.Fatalf("pool %d: the prize stays owed", e.account(t, "PRIZES_PAYABLE_DAILY"))
 	}
 	if _, err := monitor.Close(ctx, c.ID, "staff:bob", "explained"); err != nil {
 		t.Fatal(err)
@@ -548,7 +579,7 @@ func TestPrizes_AWinnerUnderReviewIsNotPaidAndThePrizeStaysOwed(t *testing.T) {
 	if n, err := e.svc.PayPrizes(ctx); err != nil || n != 1 {
 		t.Fatalf("created %d %v after the case closed", n, err)
 	}
-	if st := e.run(t, e.prizePayout(t, results[0]).ID); st != "succeeded" || e.account(t, "PRIZE_POOL_DAILY") != 0 {
-		t.Fatalf("prize %s pool %d", st, e.account(t, "PRIZE_POOL_DAILY"))
+	if st := e.run(t, e.prizePayout(t, results[0]).ID); st != "succeeded" || e.account(t, "PRIZES_PAYABLE_DAILY") != 0 {
+		t.Fatalf("prize %s pool %d", st, e.account(t, "PRIZES_PAYABLE_DAILY"))
 	}
 }

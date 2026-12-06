@@ -232,7 +232,7 @@ WHERE user_id = sqlc.arg(user_id) AND status NOT IN ('succeeded','failed');
 -- a draw not yet paid or voided, and won prizes without a successful payout. An account is not closed while any remain.
 SELECT
   (SELECT count(*) FROM tickets.tickets t JOIN draws.draws d
-     ON d.status = 'open' AND t.play_date BETWEEN d.period_start AND d.period_end
+     ON d.status = 'open' AND t.purchase_date BETWEEN d.period_start AND d.period_end
    WHERE t.user_id = sqlc.arg(user_id) AND t.status = 'paid')::int AS open_draw_tickets,
   (SELECT count(*) FROM draws.draw_entries e JOIN draws.draws d ON d.id = e.draw_id
    WHERE e.user_id = sqlc.arg(user_id) AND d.status NOT IN ('paid','voided'))::int AS undecided_entries,

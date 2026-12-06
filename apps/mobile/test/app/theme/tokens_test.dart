@@ -44,26 +44,7 @@ void main() {
         expect(contrast(c.outline, c.surface), greaterThanOrEqualTo(3));
         expect(contrast(c.primary, c.background), greaterThanOrEqualTo(3));
       });
-      test('wheel labels are readable on every segment colour', () {
-        expect(c.wheelSegments.length, greaterThanOrEqualTo(2));
-        for (final seg in [...c.wheelSegments, c.wheelLucky]) {
-          expect(contrast(c.wheelLabel, seg), greaterThanOrEqualTo(4.5));
-        }
-        expect(c.wheelSegments.toSet().length, c.wheelSegments.length, reason: 'each hue is used once per turn');
-        expect(
-          contrast(c.wheelStar, c.wheelLucky),
-          greaterThanOrEqualTo(3),
-          reason: 'the star is a symbol on the lucky slot',
-        );
-        for (final seg in c.wheelSegments) {
-          expect(
-            contrast(c.wheelChecker, seg),
-            greaterThanOrEqualTo(1.4),
-            reason: 'the checker must be visible on every hue',
-          );
-        }
-      });
-      test('the pointer and rim stand out from the page (non-text, 3:1)', () {
+      test('the coin and its rim stand out from the page (non-text, 3:1)', () {
         expect(contrast(c.gold, c.background), greaterThanOrEqualTo(3));
       });
     });

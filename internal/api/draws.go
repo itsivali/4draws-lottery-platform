@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -21,9 +22,10 @@ type signoffJSON struct {
 }
 
 type resultJSON struct {
-	Rank      int   `json:"rank"`
-	AmountKES int64 `json:"amount_kes"`
-	EntryNo   int   `json:"entry_no"`
+	Rank         int    `json:"rank"`
+	AmountKES    int64  `json:"amount_kes"`
+	EntryNo      int    `json:"entry_no"`
+	TicketNumber string `json:"ticket_number"`
 }
 
 type drawJSON struct {
@@ -31,7 +33,6 @@ type drawJSON struct {
 	Type            string          `json:"draw_type"`
 	PeriodStart     string          `json:"period_start"`
 	PeriodEnd       string          `json:"period_end"`
-	Basis           string          `json:"basis"`
 	Status          string          `json:"status"`
 	FreezeAt        time.Time       `json:"freeze_at"`
 	Entries         int             `json:"entries"`
@@ -44,6 +45,9 @@ type drawJSON struct {
 	CertificateHash *string         `json:"certificate_hash"`
 	VoidedReason    *string         `json:"voided_reason"`
 	RerunOf         *string         `json:"rerun_of"`
+	PoolBaseKES     *int64          `json:"pool_base_kes"`
+	PrizeFundKES    *int64          `json:"prize_fund_kes"`
+	CompanyShareKES *int64          `json:"company_share_kes"`
 	Signoffs        []signoffJSON   `json:"signoffs"`
 	Results         []resultJSON    `json:"results"`
 }
@@ -56,10 +60,11 @@ func optStr(s string) *string {
 }
 
 func toDrawJSON(d draws.Draw) drawJSON {
-	out := drawJSON{ID: d.ID, Type: d.Type, PeriodStart: d.PeriodStart, PeriodEnd: d.PeriodEnd, Basis: d.Basis, Status: d.Status, FreezeAt: d.FreezeAt,
+	out := drawJSON{ID: d.ID, Type: d.Type, PeriodStart: d.PeriodStart, PeriodEnd: d.PeriodEnd, Status: d.Status, FreezeAt: d.FreezeAt,
 		Entries: d.Entries, EntryListHash: optStr(d.EntryListHash), SeedCommit: optStr(d.SeedCommit), DrandRoundAt: d.RoundAt,
 		RevealedSeed: optStr(d.RevealedSeed), Beacon: json.RawMessage("null"), CertificateHash: optStr(d.CertificateHash),
-		VoidedReason: optStr(d.VoidedReason), RerunOf: optStr(d.RerunOf), Signoffs: make([]signoffJSON, 0, len(d.Signoffs)),
+		VoidedReason: optStr(d.VoidedReason), RerunOf: optStr(d.RerunOf),
+		PoolBaseKES: d.PoolBaseKES, PrizeFundKES: d.PrizeFundKES, CompanyShareKES: d.CompanyShareKES, Signoffs: make([]signoffJSON, 0, len(d.Signoffs)),
 		Results: make([]resultJSON, 0, len(d.Results))}
 	if d.BeaconRound != 0 {
 		out.DrandRound = &d.BeaconRound
@@ -74,7 +79,7 @@ func toDrawJSON(d draws.Draw) drawJSON {
 		out.Signoffs = append(out.Signoffs, signoffJSON{Step: s.Step, Attestation: s.Signature, SignedAt: s.SignedAt})
 	}
 	for _, r := range d.Results {
-		out.Results = append(out.Results, resultJSON{Rank: r.Rank, AmountKES: r.AmountKES, EntryNo: r.EntryNo})
+		out.Results = append(out.Results, resultJSON{Rank: r.Rank, AmountKES: r.AmountKES, EntryNo: r.EntryNo, TicketNumber: r.TicketNumber})
 	}
 	return out
 }
@@ -107,7 +112,12 @@ func (h *handlers) listDraws(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := h.Draws.List(r.Context(), limit, r.URL.Query().Get("before"))
+	typ := r.URL.Query().Get("draw_type")
+	if typ != "" && !slices.Contains(draws.Types, typ) {
+		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-draw-type", "Draw type is daily, weekly, monthly or quarterly", "")
+		return
+	}
+	page, err := h.Draws.List(r.Context(), limit, r.URL.Query().Get("before"), typ)
 	switch {
 	case errors.Is(err, draws.ErrBadCursor):
 		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-cursor", "Invalid cursor", "use next_before from the previous page")
@@ -165,9 +175,6 @@ func (h *handlers) drawCertificate(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(raw) //nolint:gosec // our own stored JSON, served as application/json, never HTML
 	case errors.Is(err, draws.ErrNotFound):
 		drawNotFound(w)
-	case errors.Is(err, draws.ErrWithheld):
-		httpx.WriteProblem(w, http.StatusForbidden, "certificate-withheld", "This certificate is not published",
-			"it was issued before winners' ids were left out of certificates; the regulator holds it")
 	case errors.Is(err, draws.ErrState):
 		httpx.WriteProblem(w, http.StatusConflict, "not-conducted", "The draw has not been conducted yet", "the certificate exists once the winners are drawn")
 	default:
@@ -195,20 +202,15 @@ func (h *handlers) myDrawEntries(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// myDrawPeriods returns the player's current period of each draw type, counted from their first play (ADR 0017).
-func (h *handlers) myDrawPeriods(w http.ResponseWriter, r *http.Request) {
-	p, _ := principalFrom(r.Context())
-	if !h.limit(w, r, "draws:user:"+p.UserID, 120, time.Minute) {
+// upcomingDraws returns the current period of each draw type, when it closes and is drawn, and its entries so far.
+func (h *handlers) upcomingDraws(w http.ResponseWriter, r *http.Request) {
+	if !h.publicDraws(w, r) {
 		return
 	}
-	if h.Draws == nil {
-		drawsUnavailable(w)
-		return
-	}
-	periods, err := h.Draws.PeriodsOf(r.Context(), p.UserID)
+	up, err := h.Draws.Upcoming(r.Context())
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"periods": periods})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"draws": up})
 }

@@ -34,7 +34,7 @@ type PlayerRow struct {
 	Status             string     `json:"status"`
 	PhoneVerified      bool       `json:"phone_verified"`
 	BalanceKES         int64      `json:"balance_kes"`
-	Plays              int64      `json:"plays"`
+	Tickets            int64      `json:"tickets"`
 	CreatedAt          time.Time  `json:"created_at"`
 	LastSignInAt       *time.Time `json:"last_sign_in_at"`
 	ClosureRequestedAt *time.Time `json:"closure_requested_at"`
@@ -72,22 +72,21 @@ type PlayerTopUp struct {
 	CreatedAt          time.Time `json:"created_at"`
 }
 
-// PlayerPlay is one play of the player.
-type PlayerPlay struct {
-	TicketID  string    `json:"ticket_id"`
-	PlayDate  string    `json:"play_date"`
-	Seq       int       `json:"seq"`
-	PriceKES  int64     `json:"price_kes"`
-	Status    string    `json:"status"`
-	Slot      *int      `json:"slot"`
-	Lucky     *bool     `json:"lucky"`
-	CreatedAt time.Time `json:"created_at"`
+// PlayerTicket is one ticket of the player, with the prizes it won.
+type PlayerTicket struct {
+	TicketID     string    `json:"ticket_id"`
+	TicketNumber string    `json:"ticket_number"`
+	PurchaseDate string    `json:"purchase_date"`
+	PriceKES     int64     `json:"price_kes"`
+	Status       string    `json:"status"`
+	WonKES       int64     `json:"won_kes"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
-// Plays is how many paid plays the player has made and the latest ones.
-type Plays struct {
-	Count int64        `json:"count"`
-	Last  []PlayerPlay `json:"last"`
+// Tickets is how many paid tickets the player holds and the latest ones.
+type Tickets struct {
+	Count int64          `json:"count"`
+	Last  []PlayerTicket `json:"last"`
 }
 
 // PlayerPayout is one payout to the player; State is the internal state.
@@ -177,7 +176,7 @@ type Player struct {
 	Player   PlayerRow      `json:"player"`
 	Wallet   Wallet         `json:"wallet"`
 	TopUps   []PlayerTopUp  `json:"top_ups"`
-	Plays    Plays          `json:"plays"`
+	Tickets  Tickets        `json:"tickets"`
 	Payouts  []PlayerPayout `json:"payouts"`
 	Identity PlayerIdentity `json:"identity"`
 	Limits   PlayerLimits   `json:"limits"`
@@ -188,7 +187,7 @@ type Player struct {
 const (
 	lastWalletTxs = 50
 	lastTopUps    = 20
-	lastPlays     = 20
+	lastTickets   = 20
 	lastPayouts   = 20
 	lastKYC       = 20
 	lastSessions  = 10
@@ -218,9 +217,12 @@ FROM wallet.wallet_transactions WHERE user_id = $1::uuid ORDER BY created_at DES
 	playerTopUpsSQL = `
 SELECT id::text, channel, status, amount_requested_kes, amount_confirmed_kes, mpesa_receipt, failure_reason, result_code, created_at
 FROM payments.payments WHERE user_id = $1::uuid ORDER BY created_at DESC, id DESC LIMIT $2`
-	playerPlaysSQL = `
-SELECT t.id::text, t.play_date::text, t.seq, t.price_kes, t.status, s.slot, s.lucky, t.created_at
-FROM tickets.tickets t LEFT JOIN game.spins s ON s.ticket_id = t.id
+	playerTicketsSQL = `
+SELECT t.id::text, t.ticket_number, t.purchase_date::text, t.price_kes, t.status,
+       coalesce((SELECT sum(r.amount_kes) FROM draws.draw_entries e JOIN draws.draw_results r ON r.entry_id = e.id
+                 JOIN draws.draws d ON d.id = e.draw_id WHERE e.ticket_id = t.id AND d.status IN ('approved','paid')), 0)::bigint,
+       t.created_at
+FROM tickets.tickets t
 WHERE t.user_id = $1::uuid ORDER BY t.created_at DESC, t.id DESC LIMIT $2`
 	playerPayoutsSQL = `
 SELECT id::text, kind, status, gross_kes, tax_kes, net_kes, mpesa_receipt, created_at
@@ -255,20 +257,20 @@ func (s *Service) Player(ctx context.Context, userID string, all bool, viewer st
 	}
 	p := &Player{TopUps: []PlayerTopUp{}, Payouts: []PlayerPayout{}, Events: []Event{}}
 	p.Wallet.Transactions = []WalletTx{}
-	p.Plays.Last = []PlayerPlay{}
+	p.Tickets.Last = []PlayerTicket{}
 	p.Identity.KYC, p.Identity.Sessions, p.Identity.StatusHistory, p.Identity.Locations = []KYCCheck{}, []Session{}, []StatusChange{}, []GeoSignal{}
 	p.Limits.Deposit = []DepositLimit{}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		row := &p.Player
 		err := tx.QueryRow(ctx, playerSQL, userID).Scan(&row.UserID, &row.MSISDN, &row.Email, &row.KYCStatus, &row.Status, &row.PhoneVerified,
-			&row.CreatedAt, &row.BalanceKES, &row.Plays, &row.LastSignInAt, &row.ClosureRequestedAt)
+			&row.CreatedAt, &row.BalanceKES, &row.Tickets, &row.LastSignInAt, &row.ClosureRequestedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoSuchPlayer
 		}
 		if err != nil {
 			return err
 		}
-		p.Wallet.BalanceKES, p.Plays.Count, p.Identity.ClosureRequestedAt = row.BalanceKES, row.Plays, row.ClosureRequestedAt
+		p.Wallet.BalanceKES, p.Tickets.Count, p.Identity.ClosureRequestedAt = row.BalanceKES, row.Tickets, row.ClosureRequestedAt
 		if err := tx.QueryRow(ctx, playerDebtSQL, userID).Scan(&p.Wallet.DebtKES); err != nil {
 			return err
 		}
@@ -291,15 +293,10 @@ func (s *Service) Player(ctx context.Context, userID string, all bool, viewer st
 		}); err != nil {
 			return err
 		}
-		if p.Plays.Last, err = collect(ctx, tx, playerPlaysSQL, userID, lim(lastPlays), func(r pgx.CollectableRow) (PlayerPlay, error) {
-			var pl PlayerPlay
-			var slot *int16
-			err := r.Scan(&pl.TicketID, &pl.PlayDate, &pl.Seq, &pl.PriceKES, &pl.Status, &slot, &pl.Lucky, &pl.CreatedAt)
-			if slot != nil {
-				n := int(*slot)
-				pl.Slot = &n
-			}
-			return pl, err
+		if p.Tickets.Last, err = collect(ctx, tx, playerTicketsSQL, userID, lim(lastTickets), func(r pgx.CollectableRow) (PlayerTicket, error) {
+			var t PlayerTicket
+			err := r.Scan(&t.TicketID, &t.TicketNumber, &t.PurchaseDate, &t.PriceKES, &t.Status, &t.WonKES, &t.CreatedAt)
+			return t, err
 		}); err != nil {
 			return err
 		}
@@ -427,7 +424,7 @@ func WritePlayerCSV(w io.Writer, p *Player) (int, error) {
 	a := p.Player
 	write("player", a.UserID, a.CreatedAt, "account", a.Status, num(a.BalanceKES), a.MSISDN, map[string]any{
 		"full_name": a.FullName, "national_id": a.NationalID, "email": a.Email, "kyc_status": a.KYCStatus, "phone_verified": a.PhoneVerified,
-		"plays": a.Plays, "last_sign_in_at": a.LastSignInAt, "closure_requested_at": a.ClosureRequestedAt, "debt_kes": p.Wallet.DebtKES})
+		"tickets": a.Tickets, "last_sign_in_at": a.LastSignInAt, "closure_requested_at": a.ClosureRequestedAt, "debt_kes": p.Wallet.DebtKES})
 	for _, t := range p.Wallet.Transactions {
 		write("wallet_transaction", t.ID, t.CreatedAt, t.Kind, "", num(t.AmountKES), deref(t.Reference), map[string]any{"journal_id": t.JournalID})
 	}
@@ -439,8 +436,8 @@ func WritePlayerCSV(w io.Writer, p *Player) (int, error) {
 		write("top_up", t.ID, t.CreatedAt, t.Channel, t.Status, num(amount), deref(t.Receipt), map[string]any{
 			"amount_requested_kes": t.AmountRequestedKES, "amount_confirmed_kes": t.AmountConfirmedKES, "failure_reason": t.FailureReason, "result_code": t.ResultCode})
 	}
-	for _, pl := range p.Plays.Last {
-		write("play", pl.TicketID, pl.CreatedAt, "play", pl.Status, num(pl.PriceKES), pl.PlayDate+"#"+strconv.Itoa(pl.Seq), map[string]any{"slot": pl.Slot, "lucky": pl.Lucky})
+	for _, t := range p.Tickets.Last {
+		write("ticket", t.TicketID, t.CreatedAt, "ticket", t.Status, num(t.PriceKES), t.TicketNumber, map[string]any{"purchase_date": t.PurchaseDate, "won_kes": t.WonKES})
 	}
 	for _, po := range p.Payouts {
 		write("payout", po.ID, po.CreatedAt, po.Kind, po.State, num(po.GrossKES), deref(po.Receipt), map[string]any{"tax_kes": po.TaxKES, "net_kes": po.NetKES})

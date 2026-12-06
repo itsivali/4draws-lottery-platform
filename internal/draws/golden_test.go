@@ -12,17 +12,16 @@ import (
 
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws/drand"
-	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden certificate in testdata")
 
 // goldenEntry is one line of an entry list export (lotteryctl draws entries), as tools/verifier reads it.
 type goldenEntry struct {
-	EntryNo  int    `json:"entry_no"`
-	UserID   string `json:"user_id"`
-	PlayDate string `json:"play_date"`
-	TicketID string `json:"ticket_id"`
+	EntryNo      int    `json:"entry_no"`
+	TicketNumber string `json:"ticket_number"`
+	TicketID     string `json:"ticket_id"`
+	UserID       string `json:"user_id"`
 }
 
 // golden builds a certificate the way Conduct does, from a real recorded quicknet beacon, a fixed company seed and
@@ -49,32 +48,34 @@ func golden(t *testing.T) ([]byte, []byte) {
 	h := sha256.New()
 	for p, n := range holdings {
 		for range n {
-			e := goldenEntry{EntryNo: len(entries) + 1, UserID: players[p], PlayDate: "2026-10-24",
-				TicketID: fmt.Sprintf("0192f3a0-0000-7000-9000-%012d", len(entries)+1)}
+			n := len(entries) + 1
+			e := goldenEntry{EntryNo: n, TicketNumber: fmt.Sprintf("4D%02d-K7MP-Q9XR", n), UserID: players[p],
+				TicketID: fmt.Sprintf("0192f3a0-0000-7000-9000-%012d", n)}
 			entries = append(entries, e)
-			_, _ = fmt.Fprintf(h, "%d|%s|%s|%s\n", e.EntryNo, e.UserID, e.PlayDate, e.TicketID)
+			_, _ = fmt.Fprintf(h, "%d|%s|%s|%s\n", e.EntryNo, e.TicketNumber, e.TicketID, e.UserID)
 			line, _ := json.Marshal(e)
 			lines.Write(append(line, '\n'))
 		}
 	}
 	seed := sha256.Sum256([]byte("golden company seed"))
 	commit := sha256.Sum256(seed[:])
-	stakes := int64(1_400)
-	rate, _ := ledger.ParseRate("0.30000")
-	pool, _ := ledger.Apply(stakes, rate, ledger.Down)
+	f := draws.Figures(1_250, 8000, 2000) // a KES 1,250 jackpot: 1,000 to winners, 250 to the company
+	weights := []int{75, 50, 25}
 	cert := draws.Certificate{DrawID: drawID, DrawType: "daily", PeriodStart: "2026-10-24", PeriodEnd: "2026-10-24", Entries: len(entries),
 		EntryListHash: hex.EncodeToString(h.Sum(nil)), SeedCommit: hex.EncodeToString(commit[:]), RevealedSeed: hex.EncodeToString(seed[:]),
-		Beacon: b, ChainHash: drand.Quicknet.Hash, StakesKES: stakes, PoolShare: "0.30000", PoolKES: pool, Rounding: "down", Algorithm: draws.Algorithm}
+		Beacon: b, ChainHash: drand.Quicknet.Hash, PoolRuleVersion: 1, PoolBaseKES: f.Base, PayoutBps: 8000, CompanyBps: 2000,
+		PrizeFundKES: f.PrizeFund, CompanyShareKES: f.CompanyShare, Weights: weights, Algorithm: draws.Algorithm}
 	users := make([]string, len(entries))
+	numbers := make([]string, len(entries))
 	for i, e := range entries {
-		users[i] = e.UserID
+		users[i], numbers[i] = e.UserID, e.TicketNumber
 	}
 	randomness, _ := hex.DecodeString(b.Randomness)
-	ranks := []draws.RankShare{{Rank: 1, Share: "0.50"}, {Rank: 2, Share: "0.30"}, {Rank: 3, Share: "0.20"}}
-	cert.Prizes, err = draws.Award(draws.Key(randomness, seed[:], cert.EntryListHash, drawID), users, ranks, pool, ledger.Down)
+	ranks, err := draws.Ranks(f.PrizeFund, weights)
 	if err != nil {
 		t.Fatal(err)
 	}
+	cert.Prizes = draws.Award(draws.Key(randomness, seed[:], cert.EntryListHash, drawID), users, numbers, ranks)
 	out, err := json.Marshal(cert)
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +109,8 @@ func TestGoldenCertificate_IsReproducibleAndSkipsRepeatWinners(t *testing.T) {
 	if err := json.Unmarshal(cert, &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Prizes) != 3 || c.PoolKES != 420 || c.Prizes[0].AmountKES != 210 || c.Prizes[1].AmountKES != 126 || c.Prizes[2].AmountKES != 84 {
+	// 75/50/25 of 1,000: 500, 333.33, 166.67 -> 500, 333, 167
+	if len(c.Prizes) != 3 || c.PrizeFundKES != 1000 || c.Prizes[0].AmountKES != 500 || c.Prizes[1].AmountKES != 333 || c.Prizes[2].AmountKES != 167 {
 		t.Fatalf("prizes %+v", c.Prizes)
 	}
 	// the fixture is only useful if the selection had to skip a repeat winner

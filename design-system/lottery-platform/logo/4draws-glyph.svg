@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="4draws">
-  <!-- four draws (daily, weekly, monthly, quarterly) as four segments of a wheel; the gold one is being drawn -->
+  <!-- four draws (daily, weekly, monthly, quarterly) as four segments of a ring; the gold one is being drawn -->
   <g fill="none" stroke-linecap="round" stroke-width="4.5">
     <path d="M36.68 9.99 A22.5 22.5 0 0 1 54.01 27.32" stroke="#FFC53D"/>
     <path d="M54.01 36.68 A22.5 22.5 0 0 1 36.68 54.01" stroke="#FFFFFF" stroke-opacity="0.92"/>

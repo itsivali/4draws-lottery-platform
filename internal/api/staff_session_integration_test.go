@@ -364,15 +364,15 @@ func TestStaffSession_PasswordSignInStartsTemporaryAndIsChangedBeforeAnythingEls
 	}
 }
 
-func TestStaffMetrics_CountSignupsSessionsAndPlaysPerPlatform(t *testing.T) {
+func TestStaffMetrics_CountSignupsSessionsAndTicketsPerPlatform(t *testing.T) {
 	e := setupStaff(t)
 	admin := e.staffSignIn(t, "google", "owner").Body["token"].(string)
 	s := e.signIn(t) // an android player (the test's device platform)
-	e.canPlay(t, s, 1000)
-	if r := e.doKey(t, http.MethodPost, "/v1/plays", s.access, "m-play-1", nil); r.Code != http.StatusCreated {
+	e.canBuy(t, s, 1000)
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "m-play-1", map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("play: %d %s", r.Code, r.Raw)
 	}
-	// the test clock plays on 2026-10-21 while M-Pesa's credit is stamped by the database clock: cover both
+	// the test clock buys on 2026-10-21 while M-Pesa's credit is stamped by the database clock: cover both
 	r := e.do(t, http.MethodGet, "/v1/staff/metrics?from=2026-10-01&to="+time.Now().AddDate(0, 0, 1).Format(time.DateOnly), admin, nil)
 	if r.Code != http.StatusOK {
 		t.Fatalf("metrics: %d %s", r.Code, r.Raw)
@@ -385,10 +385,10 @@ func TestStaffMetrics_CountSignupsSessionsAndPlaysPerPlatform(t *testing.T) {
 		}
 	}
 	if android == nil || android["signups"].(float64) < 1 || android["sessions"].(float64) < 1 || android["active_players"].(float64) < 1 ||
-		android["plays"] != float64(1) || android["top_ups"] != float64(1) || android["top_ups_kes"] != float64(1000) {
+		android["tickets"] != float64(1) || android["top_ups"] != float64(1) || android["top_ups_kes"] != float64(1000) {
 		t.Fatalf("android totals: %v (%s)", android, r.Raw)
 	}
-	if all := r.Body["all"].(map[string]any); all["plays"] != float64(1) || days%3 != 0 || days < 84 {
+	if all := r.Body["all"].(map[string]any); all["tickets"] != float64(1) || days%3 != 0 || days < 84 {
 		t.Fatalf("all: %v, %d cells", all, days)
 	}
 	if r := e.do(t, http.MethodGet, "/v1/staff/metrics", admin, nil); r.Code != http.StatusOK || len(r.Body["days"].([]any)) != 90 {

@@ -21,9 +21,10 @@ import '../features/auth/presentation/sign_in_screen.dart';
 import '../features/auth/presentation/verify_email_screen.dart';
 import '../features/draws/presentation/draw_detail_screen.dart';
 import '../features/draws/presentation/draws_screen.dart';
-import '../features/fairness/presentation/fairness_screen.dart';
 import '../features/home/presentation/home_screen.dart';
-import '../features/play/presentation/play_screen.dart';
+import '../features/tickets/presentation/buy_screen.dart';
+import '../features/tickets/presentation/my_tickets_screen.dart';
+import '../features/tickets/presentation/ticket_detail_screen.dart';
 import '../features/wallet/presentation/top_up_screen.dart';
 import '../features/wallet/presentation/wallet_screen.dart';
 import '../features/wallet/presentation/withdraw_screen.dart';
@@ -62,7 +63,7 @@ const _aliases = {
 };
 
 /// The app's own pages, under its five destinations: the only places a detour through sign-in may return to.
-const _appAreas = ['/home', '/play', '/draws', '/wallet', '/account'];
+const _appAreas = ['/home', '/tickets', '/draws', '/wallet', '/account'];
 
 bool _isAppPage(String location) {
   final path = Uri.tryParse(location)?.path ?? '';
@@ -112,6 +113,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         sessionRedirect(session.status.value, state.uri, mustChangePassword: session.mustChangePassword.value),
     routes: [
       GoRoute(path: '/', redirect: (_, _) => '/home'),
+      // the wheel's old address, from bookmarks and old notifications (ADR 0043)
+      GoRoute(path: '/play', redirect: (_, _) => '/tickets'),
       GoRoute(path: '/starting', pageBuilder: _page((_, _) => const StartingScreen())),
       GoRoute(path: '/offline', pageBuilder: _page((_, _) => const OfflineScreen())),
       GoRoute(path: '/sign-in', pageBuilder: _page((_, _) => const SignInScreen())),
@@ -133,7 +136,20 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [GoRoute(path: '/home', pageBuilder: _page((_, _) => const HomeScreen()))],
           ),
           StatefulShellBranch(
-            routes: [GoRoute(path: '/play', pageBuilder: _page((_, _) => const PlayScreen()))],
+            routes: [
+              GoRoute(
+                path: '/tickets',
+                pageBuilder: _page((_, _) => const BuyTicketsScreen()),
+                routes: [
+                  // 'mine' before ':id', so the list is never read as a ticket
+                  GoRoute(path: 'mine', pageBuilder: _page((_, _) => const MyTicketsScreen())),
+                  GoRoute(
+                    path: ':id',
+                    pageBuilder: _page((_, s) => TicketDetailScreen(id: s.pathParameters['id']!)),
+                  ),
+                ],
+              ),
+            ],
           ),
           StatefulShellBranch(
             routes: [
@@ -174,7 +190,6 @@ final routerProvider = Provider<GoRouter>((ref) {
                   GoRoute(path: 'limits', pageBuilder: _page((_, _) => const ResponsibleGamingScreen())),
                   GoRoute(path: 'password', pageBuilder: _page((_, _) => const PasswordScreen())),
                   GoRoute(path: 'email', pageBuilder: _page((_, _) => const EmailScreen())),
-                  GoRoute(path: 'fairness', pageBuilder: _page((_, _) => const FairnessScreen())),
                   GoRoute(path: 'how-it-works', pageBuilder: _page((_, _) => const HowItWorksScreen())),
                   GoRoute(path: 'data', pageBuilder: _page((_, _) => const DataCopyScreen())),
                   GoRoute(path: 'close', pageBuilder: _page((_, _) => const ClosureScreen())),

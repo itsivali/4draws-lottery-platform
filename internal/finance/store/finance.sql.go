@@ -12,8 +12,8 @@ import (
 
 const activity = `-- name: Activity :one
 SELECT (SELECT count(*) FROM identity.users u WHERE u.created_at >= $1 AND u.created_at < $2)::bigint AS signups,
-       (SELECT count(*) FROM tickets.tickets t WHERE t.status = 'paid' AND t.play_date BETWEEN $3::date AND $4::date)::bigint AS plays,
-       (SELECT count(DISTINCT t.user_id) FROM tickets.tickets t WHERE t.status = 'paid' AND t.play_date BETWEEN $3::date AND $4::date)::bigint AS players
+       (SELECT count(*) FROM tickets.tickets t WHERE t.status = 'paid' AND t.purchase_date BETWEEN $3::date AND $4::date)::bigint AS tickets,
+       (SELECT count(DISTINCT t.user_id) FROM tickets.tickets t WHERE t.status = 'paid' AND t.purchase_date BETWEEN $3::date AND $4::date)::bigint AS players
 `
 
 type ActivityParams struct {
@@ -25,11 +25,11 @@ type ActivityParams struct {
 
 type ActivityRow struct {
 	Signups int64
-	Plays   int64
+	Tickets int64
 	Players int64
 }
 
-// players who signed up, and plays and the players who made them, in [from_at, to_at); play dates are Nairobi dates
+// players who signed up, and tickets sold and the players who bought them, in the range; purchase dates are Nairobi dates
 func (q *Queries) Activity(ctx context.Context, arg ActivityParams) (ActivityRow, error) {
 	row := q.db.QueryRow(ctx, activity,
 		arg.FromAt,
@@ -38,7 +38,7 @@ func (q *Queries) Activity(ctx context.Context, arg ActivityParams) (ActivityRow
 		arg.ToDay,
 	)
 	var i ActivityRow
-	err := row.Scan(&i.Signups, &i.Plays, &i.Players)
+	err := row.Scan(&i.Signups, &i.Tickets, &i.Players)
 	return i, err
 }
 
@@ -269,49 +269,6 @@ func (q *Queries) PayoutFunnel(ctx context.Context, arg PayoutFunnelParams) ([]P
 	return items, nil
 }
 
-const playsByPeriod = `-- name: PlaysByPeriod :many
-SELECT date_trunc($1::text, t.play_date::timestamp)::date AS bucket,
-       count(*)::bigint AS plays, count(DISTINCT t.user_id)::bigint AS players
-FROM tickets.tickets t
-WHERE t.status = 'paid' AND t.play_date BETWEEN $2::date AND $3::date
-GROUP BY 1
-ORDER BY 1
-`
-
-type PlaysByPeriodParams struct {
-	Unit    string
-	FromDay time.Time
-	ToDay   time.Time
-}
-
-type PlaysByPeriodRow struct {
-	Bucket  time.Time
-	Plays   int64
-	Players int64
-}
-
-// paid plays and the distinct players who made them, per period (unit: day, week or month; date_trunc's weeks start on
-// Monday) of the Nairobi play date, in [from_day, to_day]
-func (q *Queries) PlaysByPeriod(ctx context.Context, arg PlaysByPeriodParams) ([]PlaysByPeriodRow, error) {
-	rows, err := q.db.Query(ctx, playsByPeriod, arg.Unit, arg.FromDay, arg.ToDay)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []PlaysByPeriodRow
-	for rows.Next() {
-		var i PlaysByPeriodRow
-		if err := rows.Scan(&i.Bucket, &i.Plays, &i.Players); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const signupsByDay = `-- name: SignupsByDay :many
 SELECT (u.created_at AT TIME ZONE 'Africa/Nairobi')::date AS day, count(*)::bigint AS signups
 FROM identity.users u
@@ -381,6 +338,49 @@ func (q *Queries) TaxPosition(ctx context.Context) (TaxPositionRow, error) {
 		&i.OldestUnremittedAt,
 	)
 	return i, err
+}
+
+const ticketsByPeriod = `-- name: TicketsByPeriod :many
+SELECT date_trunc($1::text, t.purchase_date::timestamp)::date AS bucket,
+       count(*)::bigint AS tickets, count(DISTINCT t.user_id)::bigint AS players
+FROM tickets.tickets t
+WHERE t.status = 'paid' AND t.purchase_date BETWEEN $2::date AND $3::date
+GROUP BY 1
+ORDER BY 1
+`
+
+type TicketsByPeriodParams struct {
+	Unit    string
+	FromDay time.Time
+	ToDay   time.Time
+}
+
+type TicketsByPeriodRow struct {
+	Bucket  time.Time
+	Tickets int64
+	Players int64
+}
+
+// paid tickets and the distinct players who bought them, per period (unit: day, week or month; date_trunc's weeks
+// start on Monday) of the Nairobi purchase date, in [from_day, to_day]
+func (q *Queries) TicketsByPeriod(ctx context.Context, arg TicketsByPeriodParams) ([]TicketsByPeriodRow, error) {
+	rows, err := q.db.Query(ctx, ticketsByPeriod, arg.Unit, arg.FromDay, arg.ToDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TicketsByPeriodRow
+	for rows.Next() {
+		var i TicketsByPeriodRow
+		if err := rows.Scan(&i.Bucket, &i.Tickets, &i.Players); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const topUpFunnel = `-- name: TopUpFunnel :many

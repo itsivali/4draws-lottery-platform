@@ -96,6 +96,27 @@ func (e *env) deposit(t *testing.T, user string, gross int64) {
 	}
 }
 
+// spend buys KES amount of tickets from the player's wallet, as the ticket service posts a purchase.
+func (e *env) spend(t *testing.T, user string, amount int64) {
+	t.Helper()
+	ctx := context.Background()
+	ls := ledger.NewStore()
+	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+		var id string
+		if err := tx.QueryRow(ctx, `SELECT platform.uuid_v7()::text`).Scan(&id); err != nil {
+			return err
+		}
+		p, err := ledger.TicketPurchase(id, user, amount)
+		if err != nil {
+			return err
+		}
+		_, err = wallet.NewService(ls).Apply(ctx, tx, p)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func testpgNow(ctx context.Context, tx pgx.Tx) (now time.Time) {
 	_ = tx.QueryRow(ctx, `SELECT now()`).Scan(&now)
 	return now
@@ -127,10 +148,15 @@ func TestScan_EachRuleOpensOneCasePerPlayerAndKeepsQuietAfterClosing(t *testing.
 	quiet := e.player(t) // ordinary
 	e.topUps(t, quiet, "credited", 2, 500)
 
-	inOut := e.player(t) // KES 10,000 in, KES 6,000 out, nothing played
+	inOut := e.player(t) // KES 10,000 in, KES 6,000 out, no tickets bought
 	e.deposit(t, inOut, 10_000)
 	e.exec(t, `INSERT INTO payouts.payouts (user_id, kind, status, gross_kes, net_kes, msisdn, originator_conversation_id, idempotency_key)
 		VALUES ($1, 'withdrawal', 'pending', 6000, 6000, '254700000001', 'aml-orig-1', 'aml-w-1')`, inOut)
+	buyer := e.player(t) // the same in and out, but KES 4,000 of tickets bought in between: no case
+	e.deposit(t, buyer, 10_000)
+	e.spend(t, buyer, 4_000)
+	e.exec(t, `INSERT INTO payouts.payouts (user_id, kind, status, gross_kes, net_kes, msisdn, originator_conversation_id, idempotency_key)
+		VALUES ($1, 'withdrawal', 'pending', 5000, 5000, '254700000002', 'aml-orig-2', 'aml-w-2')`, buyer)
 
 	idA, idB := e.player(t), e.player(t) // the same ID number declared twice
 	for _, u := range []string{idA, idB} {
@@ -159,7 +185,7 @@ func TestScan_EachRuleOpensOneCasePerPlayerAndKeepsQuietAfterClosing(t *testing.
 	}
 	for _, users := range got {
 		for _, u := range users {
-			if u == quiet {
+			if u == quiet || u == buyer {
 				t.Errorf("an ordinary player got a case")
 			}
 		}

@@ -16,11 +16,12 @@ import (
 
 	"github.com/itsivali/4draws-lottery-platform/internal/alerts"
 	"github.com/itsivali/4draws-lottery-platform/internal/aml"
+	"github.com/itsivali/4draws-lottery-platform/internal/audit"
 	"github.com/itsivali/4draws-lottery-platform/internal/compliance"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/finance"
-	"github.com/itsivali/4draws-lottery-platform/internal/game"
 	"github.com/itsivali/4draws-lottery-platform/internal/identity"
+	"github.com/itsivali/4draws-lottery-platform/internal/jackpots"
 	"github.com/itsivali/4draws-lottery-platform/internal/kyc"
 	"github.com/itsivali/4draws-lottery-platform/internal/metrics"
 	"github.com/itsivali/4draws-lottery-platform/internal/oversight"
@@ -29,6 +30,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
+	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
 )
 
@@ -46,11 +48,13 @@ type StaffServices struct {
 	Draws    *draws.Service
 	Payouts  *payouts.Service
 	Alerts   *alerts.Service
-	Game     *game.Service
-	Members  *staff.Service   // sign-in, sessions and members (ADR 0018, 0019)
-	Finance  *finance.Service // the financial dashboard
-	Metrics  *metrics.Service // the app metrics (admins)
-	// Oversight reads plays, top-ups, the audit trail and the system's state for the back office.
+	Tickets  *tickets.Service  // tickets, their refunds and configuration (ADR 0043)
+	Jackpots *jackpots.Service // the four jackpots and their manual funding (ADR 0044)
+	Audit    *audit.Writer     // for configuration changes recorded outside a service of their own
+	Members  *staff.Service    // sign-in, sessions and members (ADR 0018, 0019)
+	Finance  *finance.Service  // the financial dashboard
+	Metrics  *metrics.Service  // the app metrics (admins)
+	// Oversight reads tickets, top-ups, the audit trail and the system's state for the back office.
 	Oversight *oversight.Service
 	// Jobs retries or cancels a background job (ADR 0036).
 	Jobs *oversight.JobControl
@@ -195,7 +199,25 @@ func (h *handlers) mountStaff(r chi.Router) {
 	r.With(anyStaff).Post("/draws/{id}/sign", h.staffDrawStep("sign"))
 	r.With(anyStaff).Post("/draws/{id}/approve", h.staffDrawStep("approve"))
 	r.With(anyStaff).Post("/draws/{id}/void", h.staffDrawStep("void"))
-	r.With(anyStaff).Post("/game/reconcile", h.staffReconcile(func(ctx context.Context) (any, error) { return h.StaffServices.Game.Reconcile(ctx) }, h.StaffServices.Game != nil))
+	r.With(anyStaff).Post("/tickets/reconcile", h.staffReconcile(func(ctx context.Context) (any, error) { return h.StaffServices.Tickets.Reconcile(ctx) }, h.StaffServices.Tickets != nil))
+
+	hasTickets, hasJackpots := h.StaffServices.Tickets != nil, h.StaffServices.Jackpots != nil && h.StaffServices.Draws != nil
+	jackpotManager := requireRole(staff.JackpotManager)
+	r.With(anyStaff).Get("/tickets", h.needs(hasTickets, "Tickets", h.staffTickets))
+	r.With(anyStaff).Get("/tickets/{ticket}", h.needs(hasTickets, "Tickets", h.staffTicket))
+	r.With(admin).Post("/tickets/{ticket}/refund", h.needs(hasTickets, "Tickets", h.staffRefundTicket))
+	r.With(anyStaff).Get("/config/tickets", h.needs(hasTickets, "Ticket configuration", h.staffTicketConfigs))
+	r.With(admin).Post("/config/tickets", h.needs(hasTickets, "Ticket configuration", h.staffNewTicketConfig))
+	r.With(anyStaff).Get("/config/pools", h.needs(hasJackpots, "Pool rules", h.staffPoolRules))
+	r.With(admin).Post("/config/pools", h.needs(hasJackpots && h.StaffServices.Audit != nil, "Pool rules", h.staffNewPoolRule))
+	// the split calculator saves the ticket split and the four pool rules together, in one transaction (ADR 0043)
+	r.With(admin).Post("/config/split", h.needs(hasTickets && hasJackpots, "Ticket and prize split", h.staffSavePlan))
+	r.With(requireRole(staff.Staff, staff.JackpotManager)).Get("/jackpots", h.needs(hasJackpots, "Jackpots", h.staffJackpots))
+	r.With(requireRole(staff.Staff, staff.JackpotManager)).Get("/jackpots/fundings", h.needs(hasJackpots, "Jackpots", h.staffFundings))
+	r.With(jackpotManager).Post("/jackpots/fundings", h.needs(hasJackpots, "Jackpots", h.staffFund))
+	r.With(jackpotManager).Post("/jackpots/fundings/{id}/reverse", h.needs(hasJackpots, "Jackpots", h.staffReverseFunding))
+	r.With(requireRole(staff.Staff, staff.JackpotManager)).Get("/jackpots/{pool}/history", h.needs(hasJackpots, "Jackpots", h.staffJackpotHistory))
+	r.With(requireRole(staff.Staff, staff.JackpotManager)).Get("/journals/{id}", h.needs(hasJackpots, "Jackpots", h.staffJournal))
 
 	r.With(anyStaff).Get("/payouts", h.staffPayouts)
 	r.With(anyStaff).Post("/payouts/reconcile", h.staffReconcile(func(ctx context.Context) (any, error) { return h.StaffServices.Payouts.Reconcile(ctx) }, h.StaffServices.Payouts != nil))
@@ -226,7 +248,6 @@ func (h *handlers) mountStaff(r chi.Router) {
 	r.With(anyStaff).Get("/closures", h.staffClosures)
 	r.With(anyStaff).Post("/closures/{user}/close", h.staffClose)
 
-	r.With(anyStaff).Get("/plays", h.needs(h.StaffServices.Oversight != nil, "Plays", h.staffPlays))
 	r.With(anyStaff).Get("/topups", h.needs(h.StaffServices.Oversight != nil, "Top-ups", h.staffTopUps))
 	r.With(anyStaff).Get("/topups/{id}", h.needs(h.StaffServices.Oversight != nil, "Top-ups", h.staffTopUp))
 	r.With(anyStaff).Get("/system", h.needs(h.StaffServices.Oversight != nil, "System status", h.staffSystem))
@@ -333,7 +354,8 @@ func staffError(w http.ResponseWriter, err error) {
 		{draws.ErrState, m{http.StatusConflict, "state", "The draw is not in a state that allows this"}},
 		{draws.ErrTooLate, m{http.StatusConflict, "too-late", "The drand round is published; the outcome is public"}},
 		{draws.ErrAlreadySigned, m{http.StatusConflict, "already-signed", "You have already signed this step; a second official must"}},
-		{draws.ErrNoPrizeVersion, m{http.StatusConflict, "no-prize-structure", "No prize structure in force"}},
+		{draws.ErrNoPoolRule, m{http.StatusConflict, "no-pool-rule", "No pool rule in force"}},
+		{draws.ErrTooEarly, m{http.StatusConflict, "too-early", "The period has not ended yet"}},
 		{payouts.ErrNotFound, m{http.StatusNotFound, "not-found", "No such payout"}},
 		{payouts.ErrState, m{http.StatusConflict, "state", "The payout is not in a state that allows this"}},
 		{payouts.ErrOperator, m{http.StatusBadRequest, "reason-required", "A reason is required"}},
@@ -675,7 +697,7 @@ func (h *handlers) staffDraws(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := h.StaffServices.Draws.List(r.Context(), limit, r.URL.Query().Get("before"))
+	page, err := h.StaffServices.Draws.List(r.Context(), limit, r.URL.Query().Get("before"), r.URL.Query().Get("draw_type"))
 	if err != nil {
 		staffError(w, err)
 		return

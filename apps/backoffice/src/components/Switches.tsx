@@ -1,4 +1,4 @@
-import { Dices, Smartphone, Wallet, Banknote, type LucideIcon } from 'lucide-react'
+import { Smartphone, Wallet, Banknote, type LucideIcon, Ticket as TicketIcon } from 'lucide-react'
 import { useId } from 'react'
 import { useSession } from '../context'
 import { eat } from '../format'
@@ -11,7 +11,7 @@ import { Switch } from '@/components/ui/switch'
 
 const areaWords: Record<AreaSwitch['area'], { name: string; stops: string; icon: LucideIcon }> = {
   'top-ups': { name: 'Top-ups', icon: Smartphone, stops: 'New M-Pesa prompts and paybill payments are refused; prompts already sent still settle.' },
-  plays: { name: 'Plays', icon: Dices, stops: 'Nobody can spin. Wallets, draws and withdrawals carry on.' },
+  tickets: { name: 'Ticket sales', icon: TicketIcon, stops: 'Nobody can buy tickets. Wallets, draws and withdrawals carry on.' },
   withdrawals: { name: 'Withdrawals', icon: Wallet, stops: 'Players cannot ask for their money out. Payouts already made still go.' },
   payouts: { name: 'Payouts', icon: Banknote, stops: 'Nothing is sent to M-Pesa: withdrawals and prizes wait, pending, until resumed.' },
 }

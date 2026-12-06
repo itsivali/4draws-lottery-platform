@@ -92,7 +92,7 @@ class _DrawBody extends ConsumerWidget {
               if (m.entries.isEmpty) {
                 return Text(
                   draw.status == DrawStatus.open
-                      ? 'Your entries are numbered when entries close. Plays on days in this period count.'
+                      ? 'Your tickets are numbered as entries when entries close. Every ticket bought in this period counts.'
                       : 'You have no entries in this draw.',
                   style: t.bodyMedium?.copyWith(color: c.inkMuted),
                 );
@@ -100,7 +100,10 @@ class _DrawBody extends ConsumerWidget {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('${m.entries.length} ${m.entries.length == 1 ? 'entry' : 'entries'}', style: t.titleMedium),
+                  Text(
+                    '${m.entries.length} ${m.entries.length == 1 ? 'ticket' : 'tickets'} in this draw',
+                    style: t.titleMedium,
+                  ),
                   const SizedBox(height: Space.sm),
                   Wrap(
                     spacing: Space.sm,
@@ -114,8 +117,11 @@ class _DrawBody extends ConsumerWidget {
                             borderRadius: BorderRadius.circular(Radii.full),
                           ),
                           child: Text(
-                            'No. ${e.entryNo} · ${formatDay(e.playDate)}',
-                            style: t.labelMedium?.copyWith(color: c.onPrimaryContainer),
+                            '${e.ticketNumber} · entry ${e.entryNo}',
+                            style: t.labelMedium?.copyWith(
+                              color: c.onPrimaryContainer,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                     ],
@@ -126,7 +132,7 @@ class _DrawBody extends ConsumerWidget {
                       InlineBanner(
                         tone: StatusTone.success,
                         icon: Icons.emoji_events_rounded,
-                        title: 'Entry ${p.entryNo} won rank ${p.rank}: ${formatKes(p.amountKes)} before tax',
+                        title: 'Ticket ${p.ticketNumber} won prize ${p.rank}: ${formatKes(p.amountKes)} before tax',
                         message: 'It is paid to your M-Pesa number; see Wallet.',
                       ),
                   ],
@@ -161,7 +167,8 @@ class _DrawBody extends ConsumerWidget {
                       alignment: Alignment.center,
                       child: Text('${r.rank}', style: t.titleSmall?.copyWith(color: r.rank == 1 ? c.goldText : c.ink)),
                     ),
-                    title: 'Entry ${r.entryNo}${myNumbers.contains(r.entryNo) ? ' — yours' : ''}',
+                    title: '${r.ticketNumber}${myNumbers.contains(r.entryNo) ? ' — yours' : ''}',
+                    subtitle: 'Prize ${r.rank} · entry ${r.entryNo}',
                     trailingText: formatKes(r.amountKes),
                   ),
                 ],
@@ -176,7 +183,7 @@ class _DrawBody extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'At the close of entries the list of entries is hashed and the company commits to a secret seed. The '
+                'At the close of entries the list of tickets is hashed and the company commits to a secret seed. The '
                 'winners come from that seed and a public drand beacon round fixed in advance, so nobody can pick them. '
                 'The certificate has everything needed to recompute the winners.',
                 style: t.bodySmall,
@@ -191,6 +198,8 @@ class _DrawBody extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       for (final (i, (label, value)) in [
+                        if (draw.poolBaseKes != null) ('Jackpot at the close', formatKes(draw.poolBaseKes!)),
+                        if (draw.prizeFundKes != null) ('Shared by the winners', formatKes(draw.prizeFundKes!)),
                         if (draw.entryListHash != null) ('Entry list hash', draw.entryListHash!),
                         if (draw.seedCommit != null) ('Seed commitment', draw.seedCommit!),
                         if (draw.drandRound != null) ('drand round', '${draw.drandRound}'),

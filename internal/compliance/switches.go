@@ -16,19 +16,19 @@ type Area string
 
 const (
 	AreaTopUps      Area = "top-ups"
-	AreaPlays       Area = "plays"
+	AreaTickets     Area = "tickets"
 	AreaWithdrawals Area = "withdrawals"
 	AreaPayouts     Area = "payouts"
 )
 
 // Areas are the switchable areas, in the order they are shown.
-var Areas = []Area{AreaTopUps, AreaPlays, AreaWithdrawals, AreaPayouts}
+var Areas = []Area{AreaTopUps, AreaTickets, AreaWithdrawals, AreaPayouts}
 
 // opArea is the area each operation belongs to: pausing top-ups refuses new top-ups, their prompts and paybill
 // payments; pausing payouts holds the B2C sends while withdrawals may still be requested.
 var opArea = map[Op]Area{
 	OpTopUp: AreaTopUps, OpPush: AreaTopUps, OpPaybill: AreaTopUps,
-	OpPlay:       AreaPlays,
+	OpBuyTickets: AreaTickets,
 	OpWithdrawal: AreaWithdrawals,
 	OpPayout:     AreaPayouts,
 }

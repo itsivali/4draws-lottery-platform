@@ -23,8 +23,8 @@ func TestStaffAPI_ActivityIsFilteredAndExported(t *testing.T) {
 	e := setup(t)
 	s := e.signIn(t)
 	user := e.userID(t, s)
-	e.canPlay(t, s, 1000)
-	if r := e.doKey(t, http.MethodPost, "/v1/plays", s.access, "p-1", nil); r.Code != http.StatusCreated {
+	e.canBuy(t, s, 1000)
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "p-1", map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("play: %d %s", r.Code, r.Raw)
 	}
 	if r := e.do(t, http.MethodPost, "/v1/payments/topups", s.access, map[string]any{"amount_kes": 50}); r.Code != http.StatusAccepted {
@@ -157,10 +157,10 @@ func TestStaffAPI_PlayerTimelineAndPack(t *testing.T) {
 		t.Fatalf("kyc: %d %s", r.Code, r.Raw)
 	}
 	e.drainKYC(t)
-	e.canPlay(t, s, 1000) // 950 in the wallet
+	e.canBuy(t, s, 1000) // 950 in the wallet
 	for i := range 2 {
-		if r := e.doKey(t, http.MethodPost, "/v1/plays", s.access, "p-"+string(rune('a'+i)), nil); r.Code != http.StatusCreated {
-			t.Fatalf("play %d: %d %s", i, r.Code, r.Raw)
+		if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "p-"+string(rune('a'+i)), map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
+			t.Fatalf("ticket %d: %d %s", i, r.Code, r.Raw)
 		}
 	}
 	if r := e.do(t, http.MethodPost, "/v1/payments/topups", s.access, map[string]any{"amount_kes": 50}); r.Code != http.StatusAccepted {
@@ -177,35 +177,35 @@ func TestStaffAPI_PlayerTimelineAndPack(t *testing.T) {
 	if r.Code != http.StatusOK {
 		t.Fatalf("timeline: %d %s", r.Code, r.Raw)
 	}
-	for _, k := range []string{"player", "wallet", "top_ups", "plays", "payouts", "identity", "limits", "events"} {
+	for _, k := range []string{"player", "wallet", "top_ups", "tickets", "payouts", "identity", "limits", "events"} {
 		if _, ok := r.Body[k]; !ok {
 			t.Fatalf("timeline lacks %s: %s", k, r.Raw)
 		}
 	}
 	player := r.Body["player"].(map[string]any)
 	if player["user_id"] != user || player["msisdn"] != s.msisdn || player["full_name"] != "Amina Otieno" || player["national_id"] != "24681357" ||
-		player["kyc_status"] != "verified" || player["plays"] != float64(2) || player["status"] != "active" {
+		player["kyc_status"] != "verified" || player["tickets"] != float64(2) || player["status"] != "active" {
 		t.Fatalf("player: %v", player)
 	}
 	wallet := r.Body["wallet"].(map[string]any)
 	txs := wallet["transactions"].([]any)
-	if wallet["balance_kes"] != float64(750) || wallet["debt_kes"] != float64(0) || len(txs) < 3 {
+	if wallet["balance_kes"] != float64(850) || wallet["debt_kes"] != float64(0) || len(txs) < 3 {
 		t.Fatalf("wallet: %v", wallet)
 	}
 	kinds := map[string]bool{}
 	for _, tx := range txs {
 		kinds[tx.(map[string]any)["kind"].(string)] = true
 	}
-	if !kinds["deposit"] || !kinds["stake"] {
+	if !kinds["deposit"] || !kinds["ticket"] {
 		t.Fatalf("wallet movements: %v", kinds)
 	}
 	topUps := r.Body["top_ups"].([]any)
 	if len(topUps) != 1 || topUps[0].(map[string]any)["status"] != "initiated" || topUps[0].(map[string]any)["amount_requested_kes"] != float64(50) {
 		t.Fatalf("top-ups: %v", topUps)
 	}
-	plays := r.Body["plays"].(map[string]any)
-	if plays["count"] != float64(2) || len(plays["last"].([]any)) != 2 || plays["last"].([]any)[0].(map[string]any)["seq"] != float64(2) || plays["last"].([]any)[0].(map[string]any)["slot"] == nil {
-		t.Fatalf("plays: %v", plays)
+	held := r.Body["tickets"].(map[string]any)
+	if held["count"] != float64(2) || len(held["last"].([]any)) != 2 || held["last"].([]any)[0].(map[string]any)["ticket_number"] == nil {
+		t.Fatalf("tickets: %v", held)
 	}
 	if len(r.Body["payouts"].([]any)) != 0 {
 		t.Fatalf("payouts: %v", r.Body["payouts"])
@@ -288,7 +288,7 @@ func TestStaffAPI_PlayerTimelineAndPack(t *testing.T) {
 	for _, row := range rows[1:] {
 		sections[row[0]]++
 	}
-	if sections["player"] != 1 || sections["wallet_transaction"] < 3 || sections["top_up"] != 1 || sections["play"] != 2 || sections["kyc_check"] < 1 ||
+	if sections["player"] != 1 || sections["wallet_transaction"] < 3 || sections["top_up"] != 1 || sections["ticket"] != 2 || sections["kyc_check"] < 1 ||
 		sections["session"] < 1 || sections["status_change"] != 1 || sections["deposit_limit"] != 1 || sections["restriction"] != 1 || sections["event"] < 3 {
 		t.Fatalf("sections: %v", sections)
 	}

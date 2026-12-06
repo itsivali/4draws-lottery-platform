@@ -1,0 +1,225 @@
+//go:build integration
+
+package api_test
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
+	"github.com/itsivali/4draws-lottery-platform/internal/staff"
+	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
+)
+
+// canBuy makes the player able to buy tickets: a verified identity, a confirmed number and gross KES topped up (the
+// wallet gets it less the deposit excise in force).
+func (e *env) canBuy(t *testing.T, s session, gross int64) {
+	t.Helper()
+	e.verified(t, s)
+	ctx := context.Background()
+	if _, err := e.pool.Exec(ctx, `UPDATE identity.users SET msisdn_verified_at = now() WHERE msisdn = $1`, s.msisdn); err != nil {
+		t.Fatal(err)
+	}
+	ls := ledger.NewStore()
+	err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+		var user, paymentID string
+		if err := tx.QueryRow(ctx, `SELECT id::text, platform.uuid_v7()::text FROM identity.users WHERE msisdn = $1`, s.msisdn).Scan(&user, &paymentID); err != nil {
+			return err
+		}
+		rule, err := ls.ActiveRule(ctx, tx, "deposit_excise", time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC))
+		if err != nil {
+			return err
+		}
+		p, err := ledger.Deposit(paymentID, user, gross, rule, true)
+		if err != nil {
+			return err
+		}
+		_, err = wallet.NewService(ls).Apply(ctx, tx, p)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAPI_TicketJourneyFromPurchaseToDetails(t *testing.T) {
+	e := setup(t)
+	s := e.signIn(t)
+	e.canBuy(t, s, 1000) // credited 950
+
+	cfg := e.do(t, http.MethodGet, "/v1/tickets/config", s.access, nil)
+	if cfg.Code != http.StatusOK || cfg.Body["price_kes"] != float64(50) || cfg.Body["remaining_today"] != float64(50) || cfg.Body["max_per_purchase"] != float64(10) {
+		t.Fatalf("config: %d %s", cfg.Code, cfg.Raw)
+	}
+	r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "buy-1", map[string]any{"quantity": 3})
+	if r.Code != http.StatusCreated || r.Body["balance_kes"] != float64(800) || r.Body["total_kes"] != float64(150) || len(r.Body["tickets"].([]any)) != 3 {
+		t.Fatalf("buy: %d %s", r.Code, r.Raw)
+	}
+	first := r.Body["tickets"].([]any)[0].(map[string]any)
+	number := first["ticket_number"].(string)
+	if len(number) != 14 || len(first["draws"].([]any)) != 4 || first["status"] != "paid" {
+		t.Fatalf("ticket %v", first)
+	}
+	// the same request again (a lost answer on a slow network) returns the same tickets and charges nothing
+	again := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "buy-1", map[string]any{"quantity": 3})
+	if again.Header.Get("Idempotent-Replay") != "true" || again.Body["tickets"].([]any)[0].(map[string]any)["ticket_number"] != number ||
+		again.Body["balance_kes"] != float64(800) {
+		t.Fatalf("replay: %d %s", again.Code, again.Raw)
+	}
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "buy-2", map[string]any{"quantity": 100}); r.Code != http.StatusBadRequest || !hasType(r, "invalid-quantity") {
+		t.Fatalf("too many: %d %s", r.Code, r.Raw)
+	}
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "buy-3", map[string]any{"quantity": 10}); r.Code != http.StatusCreated || r.Body["balance_kes"] != float64(300) {
+		t.Fatalf("ten more: %d %s", r.Code, r.Raw)
+	}
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "buy-4", map[string]any{"quantity": 7}); r.Code != http.StatusConflict || !hasType(r, "insufficient-funds") {
+		t.Fatalf("over the balance: %d %s", r.Code, r.Raw) // 350 for 300
+	}
+	if r := e.do(t, http.MethodGet, "/v1/wallet", s.access, nil); r.Body["balance_kes"] != float64(300) {
+		t.Fatalf("a refused purchase moved money: %s", r.Raw)
+	}
+}
+
+func TestAPI_TicketsAreThePlayersOwnAndTheWheelIsGone(t *testing.T) {
+	e := setup(t)
+	s, other := e.signIn(t), e.signIn(t)
+	e.canBuy(t, s, 1000)
+	r := e.do(t, http.MethodPost, "/v1/tickets", s.access, map[string]any{"quantity": 2})
+	if r.Code != http.StatusCreated {
+		t.Fatalf("buy: %d %s", r.Code, r.Raw)
+	}
+	number := r.Body["tickets"].([]any)[0].(map[string]any)["ticket_number"].(string)
+	list := e.do(t, http.MethodGet, "/v1/tickets?limit=1", s.access, nil)
+	if list.Code != http.StatusOK || len(list.Body["tickets"].([]any)) != 1 || list.Body["next_before"] == nil {
+		t.Fatalf("list: %d %s", list.Code, list.Raw)
+	}
+	if one := e.do(t, http.MethodGet, "/v1/tickets/"+strings.ToLower(strings.ReplaceAll(number, "-", "")), s.access, nil); one.Code != http.StatusOK || one.Body["ticket_number"] != number {
+		t.Fatalf("by number as typed: %d %s", one.Code, one.Raw)
+	}
+	if none := e.do(t, http.MethodGet, "/v1/tickets/"+number, other.access, nil); none.Code != http.StatusNotFound {
+		t.Fatalf("another player's ticket: %d %s", none.Code, none.Raw)
+	}
+	if gone := e.do(t, http.MethodPost, "/v1/plays", s.access, nil); gone.Code != http.StatusGone || !hasType(gone, "replaced-by-tickets") {
+		t.Fatalf("plays: %d %s", gone.Code, gone.Raw)
+	}
+	jp := e.do(t, http.MethodGet, "/v1/jackpots", "", nil)
+	pools, _ := jp.Body["jackpots"].([]any)
+	if jp.Code != http.StatusOK || len(pools) != 4 || pools[0].(map[string]any)["jackpot_kes"] != float64(28) || pools[1].(map[string]any)["jackpot_kes"] != float64(22) ||
+		pools[0].(map[string]any)["entries"] != float64(2) {
+		t.Fatalf("jackpots: %d %s", jp.Code, jp.Raw)
+	}
+	if up := e.do(t, http.MethodGet, "/v1/draws/upcoming", "", nil); up.Code != http.StatusOK || len(up.Body["draws"].([]any)) != 4 {
+		t.Fatalf("upcoming: %d %s", up.Code, up.Raw)
+	}
+}
+
+func TestStaffAPI_OnlyAJackpotManagerRecordsFundingAndItIsMarkedManual(t *testing.T) {
+	e := setup(t)
+	body := map[string]any{"pool": "daily", "funding_type": "opening", "amount_kes": 50_000, "source": "bank", "reference": "FT2610ABC",
+		"funded_on": "2026-10-20", "description": "launch jackpot"}
+	for _, role := range []staff.Role{staff.Staff, staff.Admin} {
+		if r := e.do(t, http.MethodPost, "/v1/staff/jackpots/fundings", e.member(role), body); r.Code != http.StatusForbidden {
+			t.Fatalf("%s recorded funding: %d %s", role, r.Code, r.Raw)
+		}
+	}
+	jm := e.member(staff.JackpotManager)
+	r := e.do(t, http.MethodPost, "/v1/staff/jackpots/fundings", jm, body)
+	if r.Code != http.StatusCreated || r.Body["entry_method"] != "manual" || r.Body["independently_verified"] != false || r.Body["recorded_by"] == nil {
+		t.Fatalf("funding: %d %s", r.Code, r.Raw)
+	}
+	id, journal := r.Body["id"].(string), r.Body["journal_id"].(string)
+	if bad := e.do(t, http.MethodPost, "/v1/staff/jackpots/fundings", jm, map[string]any{"pool": "daily", "funding_type": "opening", "amount_kes": 1,
+		"source": "bank", "funded_on": "2026-10-20"}); bad.Code != http.StatusConflict || !hasType(bad, "opening-exists") {
+		t.Fatalf("second opening: %d %s", bad.Code, bad.Raw)
+	}
+	ov := e.do(t, http.MethodGet, "/v1/staff/jackpots", e.member(staff.Staff), nil)
+	if ov.Code != http.StatusOK || !strings.Contains(ov.Body["funding_notice"].(string), "not independently verified") ||
+		ov.Body["pools"].([]any)[0].(map[string]any)["available_kes"] != float64(50_000) {
+		t.Fatalf("overview: %d %s", ov.Code, ov.Raw)
+	}
+	if j := e.do(t, http.MethodGet, "/v1/staff/journals/"+journal, jm, nil); j.Code != http.StatusOK || len(j.Body["lines"].([]any)) != 2 {
+		t.Fatalf("journal: %d %s", j.Code, j.Raw)
+	}
+	if h := e.do(t, http.MethodGet, "/v1/staff/jackpots/daily/history", jm, nil); h.Code != http.StatusOK || len(h.Body["entries"].([]any)) != 1 {
+		t.Fatalf("history: %d %s", h.Code, h.Raw)
+	}
+	if rv := e.do(t, http.MethodPost, "/v1/staff/jackpots/fundings/"+id+"/reverse", e.member(staff.Admin), map[string]any{"reason": "x"}); rv.Code != http.StatusForbidden {
+		t.Fatalf("an admin reversed: %d", rv.Code)
+	}
+	if rv := e.do(t, http.MethodPost, "/v1/staff/jackpots/fundings/"+id+"/reverse", jm, map[string]any{"reason": "wrong amount"}); rv.Code != http.StatusOK || rv.Body["reversal_reason"] != "wrong amount" {
+		t.Fatalf("reverse: %d %s", rv.Code, rv.Raw)
+	}
+	var audited int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit.audit_log WHERE entity_id = $1 AND action LIKE 'jackpot.funding.%'`, id).Scan(&audited); err != nil || audited != 2 {
+		t.Fatalf("%d audit records %v", audited, err)
+	}
+}
+
+func TestStaffAPI_RefundsAndConfigurationAreForAdmins(t *testing.T) {
+	e := setup(t)
+	s := e.signIn(t)
+	e.canBuy(t, s, 1000)
+	r := e.do(t, http.MethodPost, "/v1/tickets", s.access, map[string]any{"quantity": 1})
+	if r.Code != http.StatusCreated {
+		t.Fatalf("buy: %d %s", r.Code, r.Raw)
+	}
+	number := r.Body["tickets"].([]any)[0].(map[string]any)["ticket_number"].(string)
+	if rf := e.do(t, http.MethodPost, "/v1/staff/tickets/"+number+"/refund", e.member(staff.Staff), map[string]any{"reason": "x"}); rf.Code != http.StatusForbidden {
+		t.Fatalf("staff refunded: %d", rf.Code)
+	}
+	rf := e.do(t, http.MethodPost, "/v1/staff/tickets/"+number+"/refund", e.member(staff.Admin), map[string]any{"reason": "paid twice"})
+	if rf.Code != http.StatusOK || rf.Body["status"] != "refunded" || rf.Body["refund_reason"] != "paid twice" {
+		t.Fatalf("refund: %d %s", rf.Code, rf.Raw)
+	}
+	if w := e.do(t, http.MethodGet, "/v1/wallet", s.access, nil); w.Body["balance_kes"] != float64(950) {
+		t.Fatalf("wallet after the refund: %s", w.Raw)
+	}
+	cfg := map[string]any{"price_kes": 50, "daily_kes": 12, "weekly_kes": 8, "monthly_kes": 6, "quarterly_kes": 4, "operator_kes": 20,
+		"max_per_purchase": 10, "max_per_day": 50, "effective_from": "2030-01-01T00:00:00+03:00", "reason": "more to the daily jackpot"}
+	if c := e.do(t, http.MethodPost, "/v1/staff/config/tickets", e.member(staff.Staff), cfg); c.Code != http.StatusForbidden {
+		t.Fatalf("staff changed the configuration: %d", c.Code)
+	}
+	if c := e.do(t, http.MethodPost, "/v1/staff/config/tickets", e.member(staff.Admin), cfg); c.Code != http.StatusCreated || c.Body["version"] != float64(2) {
+		t.Fatalf("new version: %d %s", c.Code, c.Raw)
+	}
+	cfg["daily_kes"] = 13 // 51
+	if c := e.do(t, http.MethodPost, "/v1/staff/config/tickets", e.member(staff.Admin), cfg); c.Code != http.StatusBadRequest || !hasType(c, "invalid-config") {
+		t.Fatalf("a split that is not the price: %d %s", c.Code, c.Raw)
+	}
+	if l := e.do(t, http.MethodGet, "/v1/staff/config/pools", e.member(staff.Staff), nil); l.Code != http.StatusOK || len(l.Body["rules"].([]any)) != 4 {
+		t.Fatalf("pool rules: %d %s", l.Code, l.Raw)
+	}
+
+	// the split calculator: the split and the four pool rules in one request, admins only
+	rules := []map[string]any{}
+	for _, dt := range []string{"daily", "weekly", "monthly", "quarterly"} {
+		rules = append(rules, map[string]any{"draw_type": dt, "payout_bps": 8000, "company_bps": 2000, "weights": []int{75, 50, 25}})
+	}
+	plan := map[string]any{
+		"config": map[string]any{"price_kes": 50, "daily_kes": 14, "weekly_kes": 11, "monthly_kes": 8, "quarterly_kes": 7, "operator_kes": 10,
+			"max_per_purchase": 10, "max_per_day": 50, "effective_from": "2030-02-01T00:00:00+03:00"},
+		"rules": rules, "assumptions": map[string]any{"tickets_per_day": 1000}, "reason": "middle ground",
+	}
+	if c := e.do(t, http.MethodPost, "/v1/staff/config/split", e.member(staff.Staff), plan); c.Code != http.StatusForbidden {
+		t.Fatalf("staff saved a split: %d", c.Code)
+	}
+	sp := e.do(t, http.MethodPost, "/v1/staff/config/split", e.member(staff.Admin), plan)
+	if sp.Code != http.StatusCreated || sp.Body["config"].(map[string]any)["version"] != float64(3) || len(sp.Body["rules"].([]any)) != 4 {
+		t.Fatalf("split: %d %s", sp.Code, sp.Raw)
+	}
+	plan["rules"] = rules[:3]
+	if c := e.do(t, http.MethodPost, "/v1/staff/config/split", e.member(staff.Admin), plan); c.Code != http.StatusBadRequest || !hasType(c, "invalid-plan") {
+		t.Fatalf("a plan without the quarterly rule: %d %s", c.Code, c.Raw)
+	}
+}
+
+// hasType reports whether the problem response is of the given type.
+func hasType(r resp, slug string) bool {
+	typ, _ := r.Body["type"].(string)
+	return strings.HasSuffix(typ, "/"+slug)
+}

@@ -62,13 +62,21 @@ for _ in $(seq 1 60); do
 done
 [ "$status" = credited ] || { echo "paybill payment never credited (status: $status)"; docker compose logs api daraja-mock | tail -30; exit 1; }
 
-# A play: the server spins and charges; the day and the wallet agree.
-[ "$(post /v1/plays e2e-5 '' "$token")" = 201 ] || { echo "play failed"; cat /tmp/e2e.body; exit 1; }
-slot=$(jq -r .play.spin.slot /tmp/e2e.body); balance=$(jq -r .balance_kes /tmp/e2e.body)
-[ "$(curl -fsS localhost:8080/v1/plays/today -H "Authorization: Bearer $token" | jq -r .plays)" = 1 ] || { echo "today does not show the play"; exit 1; }
-[ "$(curl -fsS localhost:8080/v1/wallet -H "Authorization: Bearer $token" | jq -r .balance_kes)" = "$balance" ] || { echo "wallet disagrees with the play"; exit 1; }
+# Two tickets (ADR 0043): the server charges once, numbers each ticket and enters it in its four draws; the ticket
+# list and the wallet agree with the purchase.
+[ "$(post /v1/tickets e2e-5 '{"quantity":2}' "$token")" = 201 ] || { echo "ticket purchase failed"; cat /tmp/e2e.body; exit 1; }
+number=$(jq -r '.tickets[0].ticket_number' /tmp/e2e.body); balance=$(jq -r .balance_kes /tmp/e2e.body)
+[[ "$number" =~ ^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$ ]] || { echo "bad ticket number: $number"; exit 1; }
+[ "$(jq -r '[.tickets[].draws | length] | unique | .[0]' /tmp/e2e.body)" = 4 ] || { echo "a ticket is not in four draws"; cat /tmp/e2e.body; exit 1; }
+[ "$(curl -fsS 'localhost:8080/v1/tickets?limit=10' -H "Authorization: Bearer $token" | jq -r '.tickets | length')" = 2 ] || { echo "the ticket list does not show the purchase"; exit 1; }
+[ "$(curl -fsS localhost:8080/v1/wallet -H "Authorization: Bearer $token" | jq -r .balance_kes)" = "$balance" ] || { echo "wallet disagrees with the purchase"; exit 1; }
+# retrying the same key charges nothing more
+code=$(post /v1/tickets e2e-5 '{"quantity":2}' "$token")
+{ [ "$code" = 200 ] || [ "$code" = 201 ]; } && [ "$(jq -r '.tickets[0].ticket_number' /tmp/e2e.body)" = "$number" ] \
+  || { echo "a replayed purchase was not answered as before ($code)"; cat /tmp/e2e.body; exit 1; }
+[ "$(curl -fsS localhost:8080/v1/wallet -H "Authorization: Bearer $token" | jq -r .balance_kes)" = "$balance" ] || { echo "a replayed purchase charged again"; exit 1; }
 [ "$(curl -fsS localhost:8080/v1/account -H "Authorization: Bearer $token" | jq -r .phone_verified)" = true ] || { echo "phone not proved by the top-up"; exit 1; }
-echo "played: slot $slot, balance $balance"
+echo "bought: $number and one more, balance $balance"
 
 # A withdrawal: debited at once, paid only when M-Pesa's answer is confirmed with Transaction Status (the payout looks
 # again a minute after asking, so this takes one to two minutes).
@@ -95,12 +103,12 @@ alice=$(staff_token alice)
   || { echo "finance does not show the deposits"; exit 1; }
 [ "$(curl -sS -o /dev/null -w '%{http_code}' localhost:8080/v1/staff/members -H "Authorization: Bearer $paula")" = 403 ] \
   || { echo "a staff member could open the admin-only Staff page"; exit 1; }
-# the operating mode (ADR 0027): the stack is a sandbox; a staff member stops money moving, a play is refused, an admin
+# the operating mode (ADR 0027): the stack is a sandbox; a staff member stops money moving, a purchase is refused, an admin
 # resumes
 [ "$(curl -fsS localhost:8080/v1/status | jq -r .operating_mode)" = sandbox ] || { echo "the stack is not in sandbox mode"; exit 1; }
 [ "$(post /v1/staff/operating/stop e2e-op-1 '{"reason":"e2e: stop drill"}' "$paula")" = 200 ] || { echo "stop failed"; cat /tmp/e2e.body; exit 1; }
-[ "$(post /v1/plays e2e-op-2 '' "$token")" = 503 ] && jq -e '.type | endswith("/operations-stopped")' /tmp/e2e.body >/dev/null \
-  || { echo "a play was not refused while stopped"; cat /tmp/e2e.body; exit 1; }
+[ "$(post /v1/tickets e2e-op-2 '{"quantity":1}' "$token")" = 503 ] && jq -e '.type | endswith("/operations-stopped")' /tmp/e2e.body >/dev/null \
+  || { echo "a ticket purchase was not refused while stopped"; cat /tmp/e2e.body; exit 1; }
 [ "$(post /v1/staff/operating/resume e2e-op-3 '{"mode":"sandbox","reason":"e2e: drill over"}' "$paula")" = 403 ] \
   || { echo "a staff member could resume"; cat /tmp/e2e.body; exit 1; }
 [ "$(post /v1/staff/operating/resume e2e-op-4 '{"mode":"sandbox","reason":"e2e: drill over"}' "$alice")" = 200 ] \

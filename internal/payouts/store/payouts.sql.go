@@ -1063,7 +1063,7 @@ func (q *Queries) PrizeAmountMismatch(ctx context.Context) ([]string, error) {
 const prizeInterest = `-- name: PrizeInterest :one
 SELECT
   (SELECT count(*) FROM tickets.tickets t JOIN draws.draws d
-     ON d.status = 'open' AND t.play_date BETWEEN d.period_start AND d.period_end
+     ON d.status = 'open' AND t.purchase_date BETWEEN d.period_start AND d.period_end
    WHERE t.user_id = $1 AND t.status = 'paid')::int AS open_draw_tickets,
   (SELECT count(*) FROM draws.draw_entries e JOIN draws.draws d ON d.id = e.draw_id
    WHERE e.user_id = $1 AND d.status NOT IN ('paid','voided'))::int AS undecided_entries,

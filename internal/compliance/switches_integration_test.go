@@ -22,7 +22,7 @@ func TestGate_APausedAreaRefusesOnlyItsOwnOperations(t *testing.T) {
 	e := setup(t)
 	g := e.gate(compliance.Sandbox, "")
 	ctx := context.Background()
-	all := []compliance.Op{compliance.OpTopUp, compliance.OpPush, compliance.OpPaybill, compliance.OpPlay, compliance.OpWithdrawal, compliance.OpPayout}
+	all := []compliance.Op{compliance.OpTopUp, compliance.OpPush, compliance.OpPaybill, compliance.OpBuyTickets, compliance.OpWithdrawal, compliance.OpPayout}
 
 	sws, err := g.Switches(ctx)
 	if err != nil || len(sws) != 4 {
@@ -33,7 +33,7 @@ func TestGate_APausedAreaRefusesOnlyItsOwnOperations(t *testing.T) {
 			t.Fatalf("nothing switched yet: %+v", sw)
 		}
 	}
-	if _, err := g.SetSwitch(ctx, compliance.AreaPlays, true, alice, " "); !errors.Is(err, compliance.ErrInvalid) {
+	if _, err := g.SetSwitch(ctx, compliance.AreaTickets, true, alice, " "); !errors.Is(err, compliance.ErrInvalid) {
 		t.Fatalf("pause without a reason: %v", err)
 	}
 	if _, err := g.SetSwitch(ctx, "bets", true, alice, "why not"); !errors.Is(err, compliance.ErrInvalid) {
@@ -84,7 +84,7 @@ func TestGate_APausedAreaRefusesOnlyItsOwnOperations(t *testing.T) {
 	if _, err := g.Stop(ctx, alice, "incident"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.assertOp(t, g, compliance.OpPlay); !errors.Is(err, compliance.ErrOperationsStopped) {
+	if err := e.assertOp(t, g, compliance.OpBuyTickets); !errors.Is(err, compliance.ErrOperationsStopped) {
 		t.Errorf("stopped: play = %v", err)
 	}
 

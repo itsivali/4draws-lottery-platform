@@ -11,24 +11,31 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/itsivali/4draws-lottery-platform/internal/audit"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws/drand"
+	"github.com/itsivali/4draws-lottery-platform/internal/jackpots"
 	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/clock"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/crypto"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/testpg"
+	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
+	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
 )
 
 // fakeBeacon answers any published round with deterministic randomness; verifying real beacons is drand's own test.
 type fakeBeacon struct {
-	down  atomic.Bool
-	calls atomic.Int32
+	down   atomic.Bool
+	forged atomic.Bool // the relays serve only beacons that do not verify
+	calls  atomic.Int32
 }
 
 func (*fakeBeacon) Chain() drand.Chain { return drand.Quicknet }
@@ -51,17 +58,29 @@ func (f *fakeBeacon) Fetch(_ context.Context, now time.Time, round uint64) (dran
 	if f.down.Load() {
 		return drand.Beacon{}, drand.ErrUnavailable
 	}
+	if f.forged.Load() { // as drand.Client does: a beacon that does not verify is never returned, whichever relay sent it
+		return drand.Beacon{}, drand.ErrInvalid
+	}
 	var r [8]byte
 	binary.BigEndian.PutUint64(r[:], round)
 	sum := sha256.Sum256(r[:])
 	return drand.Beacon{Round: round, Randomness: hex.EncodeToString(sum[:]), Signature: "00"}, nil
 }
 
+// allow lets every player buy (identity and responsible gambling have their own tests).
+type allow struct{}
+
+func (allow) AssertCanPlay(context.Context, pgx.Tx, string) error       { return nil }
+func (allow) AssertNotRestricted(context.Context, pgx.Tx, string) error { return nil }
+
 type env struct {
-	pool   *pgxpool.Pool
-	clk    *clock.Manual
-	beacon *fakeBeacon
-	svc    *draws.Service
+	pool     *pgxpool.Pool
+	clk      *clock.Manual
+	beacon   *fakeBeacon
+	svc      *draws.Service
+	tickets  *tickets.Service
+	jackpots *jackpots.Service
+	wallet   *wallet.Service
 }
 
 // nairobi is a wall-clock time in Nairobi.
@@ -78,45 +97,65 @@ func setup(t *testing.T, at time.Time) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{pool: pool, clk: clock.NewManual(at), beacon: &fakeBeacon{}}
-	e.svc = draws.NewService(pool, e.clk, kr, e.beacon, ledger.NewStore())
+	ls := ledger.NewStore()
+	e := &env{pool: pool, clk: clock.NewManual(at), beacon: &fakeBeacon{}, wallet: wallet.NewService(ls)}
+	e.svc = draws.NewService(pool, e.clk, kr, e.beacon, ls)
+	e.tickets = tickets.NewService(pool, e.clk, allow{}, allow{}, e.wallet, ls, audit.NewWriter(), wallet.ErrInsufficientFunds)
+	e.jackpots = jackpots.NewService(pool, e.clk, ls, audit.NewWriter())
 	return e
 }
 
 var seq atomic.Int64
 
-// playerDay records a new player's day as the game would: plays tickets of KES 100 and the day's tally. It is the
-// player's first play day unless an earlier one was recorded.
-func (e *env) playerDay(t *testing.T, date string, plays int, lucky bool) string {
+// player is a new verified player with balance KES in their wallet.
+func (e *env) player(t *testing.T, balance int64) string {
 	t.Helper()
+	ctx := context.Background()
 	n := seq.Add(1)
 	var user string
-	if err := e.pool.QueryRow(context.Background(), `INSERT INTO identity.users (msisdn, kyc_status, national_id_hash, password_hash, msisdn_verified_at)
+	if err := e.pool.QueryRow(ctx, `INSERT INTO identity.users (msisdn, kyc_status, national_id_hash, password_hash, msisdn_verified_at)
 		VALUES ($1, 'verified', $2, 'x', now()) RETURNING id::text`, fmt.Sprintf("2547%08d", 50_000_000+n), []byte(fmt.Sprint("draw-id-", n))).Scan(&user); err != nil {
 		t.Fatal(err)
 	}
-	e.playOn(t, user, date, plays, lucky)
-	return user
-}
-
-// playOn records another day of plays for user, as the game would (the first play day is kept).
-func (e *env) playOn(t *testing.T, user, date string, plays int, lucky bool) {
-	t.Helper()
-	ctx := context.Background()
-	for i := 1; i <= plays; i++ {
-		if _, err := e.pool.Exec(ctx, `INSERT INTO tickets.tickets (user_id, play_date, seq, price_kes, idempotency_key) VALUES ($1, $2, $3, 100, $4)`,
-			user, date, i, fmt.Sprint(date, "-", i)); err != nil {
+	if balance > 0 {
+		p, err := ledger.Deposit(fmt.Sprintf("00000000-0000-7000-8000-%012d", n), user, balance, ledger.TaxRule{Rate: ledger.RateFromE5(0), Rounding: ledger.HalfUp}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error { _, err := e.wallet.Apply(ctx, tx, p); return err }); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.pool.Exec(ctx, `INSERT INTO tickets.player_days (user_id, play_date, paid_plays, lucky) VALUES ($1, $2, $3, $4)`,
-		user, date, plays, lucky); err != nil {
+	return user
+}
+
+// buy buys n tickets for user now.
+func (e *env) buy(t *testing.T, user string, n int) []tickets.Ticket {
+	t.Helper()
+	p, err := e.tickets.Buy(context.Background(), user, n, fmt.Sprint("buy-", seq.Add(1)))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.pool.Exec(ctx, `INSERT INTO tickets.player_starts (user_id, first_play_date) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-		user, date); err != nil {
+	return p.Tickets
+}
+
+// fund records manual funding of a jackpot now.
+func (e *env) fund(t *testing.T, pool string, kes int64) {
+	t.Helper()
+	if _, err := e.jackpots.Fund(context.Background(), jackpots.FundingInput{Pool: pool, FundingType: ledger.FundingAdditional, AmountKES: kes,
+		Source: "bank", FundedOn: draws.NairobiDate(e.now(t))}, jackpots.Operator{ID: "staff:jm", Name: "Jackpot Manager"},
+		fmt.Sprint("fund-", seq.Add(1))); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (e *env) now(t *testing.T) time.Time {
+	t.Helper()
+	n, err := e.clk.Now(context.Background(), e.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func (e *env) draw(t *testing.T, typ, start, status string) draws.Draw {
@@ -150,225 +189,269 @@ func (e *env) account(t *testing.T, code string) int64 {
 	return b
 }
 
-func TestDraw_FullLifecycleFromPlaysToAnApprovedFundedResult(t *testing.T) {
-	ctx := context.Background()
-	e := setup(t, nairobi(2026, 10, 24, 12, 0))
-	a := e.playerDay(t, "2026-10-24", 2, false) // tier 2 → 2 entries
-	b := e.playerDay(t, "2026-10-24", 4, true)  // tier 5, lucky → 10 entries
-	c := e.playerDay(t, "2026-10-24", 1, false) // 1 entry
+func (e *env) count(t *testing.T, sql string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
 
-	e.schedule(t) // today's daily draw is open; nobody's own week, month or quarter ends today (they started today)
-	e.draw(t, "daily", "2026-10-24", "open")
-	if n := e.count(t, `SELECT count(*) FROM draws.draws WHERE draw_type <> 'daily'`); n != 0 {
-		t.Fatalf("%d longer draws opened: periods are the players' own (ADR 0017)", n)
+// signConductApprove has two officials sign a frozen draw, waits for its round, conducts it and has two other
+// officials approve it.
+func (e *env) signConductApprove(t *testing.T, d draws.Draw, roundAt time.Time) draws.Draw {
+	t.Helper()
+	ctx := context.Background()
+	for _, official := range []string{"operator:alice", "operator:bob"} {
+		if _, err := e.svc.Sign(ctx, d.ID, official); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.clk.Set(roundAt)
+	e.schedule(t)
+	e.draw(t, d.Type, d.PeriodStart, "conducted")
+	for _, official := range []string{"operator:carol", "operator:dave"} {
+		if _, err := e.svc.Approve(ctx, d.ID, official); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e.draw(t, d.Type, d.PeriodStart, "approved")
+}
+
+func (e *env) reconcileOK(t *testing.T) draws.Report {
+	t.Helper()
+	r, err := e.svc.Reconcile(context.Background())
+	if err != nil || !r.OK {
+		t.Fatalf("reconciliation %+v %v", r, err)
+	}
+	return r
+}
+
+func TestDraw_FullLifecycleFromTicketsToAnApprovedResult(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, nairobi(2026, 10, 24, 10, 0)) // a Saturday
+	e.fund(t, "daily", 10_000)
+	e.clk.Set(nairobi(2026, 10, 24, 12, 0))
+	a, b, c := e.player(t, 500), e.player(t, 500), e.player(t, 500)
+	for u, n := range map[string]int{a: 3, b: 1, c: 2} {
+		for _, tk := range e.buy(t, u, n) {
+			if len(tk.Draws) != 4 || tk.Draws[0].DrawType != "daily" || tk.Draws[0].DrawStatus != "open" || tk.Draws[1].PeriodStart != "2026-10-19" ||
+				tk.Draws[2].PeriodStart != "2026-10-01" || tk.Draws[3].PeriodEnd != "2026-12-31" {
+				t.Fatalf("ticket draws %+v", tk.Draws)
+			}
+		}
+	}
+	// six tickets of KES 50: 14, 11, 8 and 7 to the jackpots, 10 to the operator, each counted once
+	if e.account(t, "PRIZE_POOL_DAILY") != 10_084 || e.account(t, "PRIZE_POOL_WEEKLY") != 66 || e.account(t, "PRIZE_POOL_MONTHLY") != 48 ||
+		e.account(t, "PRIZE_POOL_QUARTERLY") != 42 || e.account(t, "TICKET_REVENUE") != 60 || e.account(t, "TICKET_SALES_CLEARING") != 0 {
+		t.Fatal("ticket proceeds not allocated exactly once")
 	}
 
 	e.clk.Set(nairobi(2026, 10, 25, 0, 6)) // after 00:05: the day's draw freezes
 	e.schedule(t)
 	d := e.draw(t, "daily", "2026-10-24", "frozen")
-	if d.Entries != 13 || len(d.SeedCommit) != 64 || d.RoundAt == nil {
+	if d.Entries != 6 || len(d.SeedCommit) != 64 || d.RoundAt == nil || *d.PoolBaseKES != 10_084 || *d.PrizeFundKES != 8_067 || *d.CompanyShareKES != 2_016 {
 		t.Fatalf("frozen: %+v", d)
+	}
+	// 10,084 x 80% = 8,067.2 and x 20% = 2,016.8 round down: the odd shilling stays in the jackpot
+	if e.account(t, "PRIZE_POOL_DAILY") != 1 || e.account(t, "PRIZE_RESERVED_DAILY") != 10_083 {
+		t.Fatal("the reservation did not move the jackpot")
 	}
 	if want := drand.Quicknet.RoundAt(nairobi(2026, 10, 25, 9, 0)); d.BeaconRound != int64(want) { //nolint:gosec // test round
 		t.Fatalf("round %d, want the first at or after 09:00 (%d)", d.BeaconRound, want)
 	}
-	// the entry list hash is reproducible from the entries
-	h := sha256.New()
-	rows, err := e.pool.Query(ctx, `SELECT entry_no, user_id::text, play_date, ticket_id::text FROM draws.draw_entries WHERE draw_id = $1 ORDER BY entry_no`, d.ID)
+	// the entry list hash is reproducible from the entries: one entry per ticket
+	list, err := e.svc.EntryList(ctx, d.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	h := sha256.New()
 	perUser := map[string]int{}
-	for rows.Next() {
-		var no int
-		var u, ticket string
-		var pd time.Time
-		_ = rows.Scan(&no, &u, &pd, &ticket)
-		perUser[u]++
-		_, _ = fmt.Fprintf(h, "%d|%s|%s|%s\n", no, u, pd.Format(time.DateOnly), ticket)
+	for _, en := range list {
+		perUser[en.UserID]++
+		_, _ = fmt.Fprintf(h, "%d|%s|%s|%s\n", en.EntryNo, en.TicketNumber, en.TicketID, en.UserID)
 	}
-	rows.Close()
-	if hex.EncodeToString(h.Sum(nil)) != d.EntryListHash || perUser[a] != 2 || perUser[b] != 10 || perUser[c] != 1 {
+	if hex.EncodeToString(h.Sum(nil)) != d.EntryListHash || perUser[a] != 3 || perUser[b] != 1 || perUser[c] != 2 {
 		t.Fatalf("entries %v, hash %s", perUser, d.EntryListHash)
 	}
+	// a frozen list and its figures cannot be changed through the application's role
+	if _, err := e.pool.Exec(ctx, `UPDATE draws.draws SET prize_fund_kes = prize_fund_kes + 1 WHERE id = $1`, d.ID); err == nil {
+		t.Fatal("a frozen draw's prize fund changed")
+	}
 
-	// two different officials sign before the round
 	if d, err = e.svc.Sign(ctx, d.ID, "operator:alice"); err != nil || d.Status != "frozen" {
 		t.Fatalf("first signature: %v %v", d.Status, err)
 	}
 	if _, err := e.svc.Sign(ctx, d.ID, "operator:alice"); !errors.Is(err, draws.ErrAlreadySigned) {
 		t.Fatalf("same official twice: %v", err)
 	}
-	if d, err = e.svc.Sign(ctx, d.ID, "operator:bob"); err != nil || d.Status != "signed" || len(d.Signoffs) != 2 {
-		t.Fatalf("second signature: %+v %v", d, err)
+	if d, err = e.svc.Sign(ctx, d.ID, "operator:bob"); err != nil || d.Status != "signed" {
+		t.Fatalf("second signature: %v %v", d.Status, err)
 	}
-
-	e.clk.Set(nairobi(2026, 10, 25, 8, 59)) // before the round nothing is drawn
-	e.schedule(t)
-	if e.draw(t, "daily", "2026-10-24", "signed"); e.beacon.calls.Load() != 0 {
-		t.Fatal("asked drand before the round")
-	}
-
 	e.clk.Set(nairobi(2026, 10, 25, 9, 1))
 	e.schedule(t)
 	d = e.draw(t, "daily", "2026-10-24", "conducted")
-	// stakes 7 tickets × 100 = 700; pool 30% = 210; ranks 50/30/20% = 105/63/42; three players, three different winners
-	if len(d.Results) != 3 || d.Results[0].AmountKES != 105 || d.Results[1].AmountKES != 63 || d.Results[2].AmountKES != 42 {
+	// three different players win; 8,067 split 75/50/25 is 4,033.5, 2,689 and 1,344.5: ranks 1 and 3 tie for the spare
+	// shilling and the better rank gets it
+	winners := map[string]bool{}
+	var awarded int64
+	want := []int64{4_034, 2_689, 1_344}
+	for i, r := range d.Results {
+		if r.AmountKES != want[i] || winners[r.UserID] || r.TicketNumber == "" {
+			t.Fatalf("results %+v", d.Results)
+		}
+		winners[r.UserID] = true
+		awarded += r.AmountKES
+	}
+	if len(d.Results) != 3 || awarded != 8_067 {
 		t.Fatalf("results %+v", d.Results)
 	}
-	if d.Results[0].UserID == d.Results[1].UserID || d.Results[1].UserID == d.Results[2].UserID || d.Results[0].UserID == d.Results[2].UserID {
-		t.Fatalf("a player won twice: %+v", d.Results)
-	}
-	// anyone can recompute the winners from the certificate
 	var cert draws.Certificate
-	if err := json.Unmarshal(d.Certificate, &cert); err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(d.Certificate, &cert); err != nil || cert.PrizeFundKES != 8_067 || cert.PoolBaseKES != 10_084 ||
+		len(cert.Weights) != 3 || cert.Prizes[0].TicketNumber != d.Results[0].TicketNumber || strings.Contains(string(d.Certificate), `"user_id":`) {
+		t.Fatalf("certificate %s %v", d.Certificate, err)
 	}
-	if sum := sha256.Sum256(d.Certificate); hex.EncodeToString(sum[:]) != d.CertificateHash || cert.PoolKES != 210 || cert.StakesKES != 700 {
-		t.Fatalf("certificate %s", d.Certificate)
+	if e.account(t, "PRIZES_PAYABLE_DAILY") != 0 {
+		t.Fatal("prizes owed before approval")
 	}
-	seed, _ := hex.DecodeString(cert.RevealedSeed)
-	if c := sha256.Sum256(seed); hex.EncodeToString(c[:]) != d.SeedCommit {
-		t.Fatal("revealed seed does not match the commitment signed by the officials")
-	}
-	randomness, _ := hex.DecodeString(cert.Beacon.Randomness)
-	key := draws.Key(randomness, seed, cert.EntryListHash, d.ID)
-	byNo := map[int]string{}
-	rows, _ = e.pool.Query(ctx, `SELECT entry_no, user_id::text FROM draws.draw_entries WHERE draw_id = $1`, d.ID)
-	for rows.Next() {
-		var no int
-		var u string
-		_ = rows.Scan(&no, &u)
-		byNo[no] = u
-	}
-	rows.Close()
-	won, r := map[string]bool{}, 0
-	for i := 0; r < 3; i++ {
-		u := byNo[draws.Pick(key, i, cert.Entries)]
-		if won[u] {
-			continue
+	for _, official := range []string{"operator:carol", "operator:dave"} {
+		if _, err := e.svc.Approve(ctx, d.ID, official); err != nil {
+			t.Fatal(err)
 		}
-		won[u] = true
-		if d.Results[r].UserID != u {
-			t.Fatalf("rank %d: recomputed %s, stored %s", r+1, u, d.Results[r].UserID)
-		}
-		r++
 	}
+	e.draw(t, "daily", "2026-10-24", "approved")
+	if e.account(t, "PRIZES_PAYABLE_DAILY") != 8_067 || e.account(t, "JACKPOT_COMPANY_SHARE") != 2_016 || e.account(t, "PRIZE_RESERVED_DAILY") != 0 ||
+		e.account(t, "PRIZE_POOL_DAILY") != 1 {
+		t.Fatal("approval did not award the prizes and the company's share")
+	}
+	e.reconcileOK(t)
 
-	if _, err := e.svc.Sign(ctx, d.ID, "operator:carol"); !errors.Is(err, draws.ErrState) {
-		t.Fatalf("signing a conducted draw: %v", err)
+	// a daily winner is still in the weekly draw: the week of 19-25 October freezes on Monday 00:05 with all six tickets
+	e.clk.Set(nairobi(2026, 10, 26, 0, 6))
+	e.schedule(t)
+	w := e.draw(t, "weekly", "2026-10-19", "frozen")
+	if w.Entries != 6 || *w.PoolBaseKES != 66 || *w.PrizeFundKES != 52 || *w.CompanyShareKES != 13 {
+		t.Fatalf("weekly %+v", w)
 	}
-	if _, err := e.svc.Void(ctx, d.ID, "operator:carol", "do not like it"); !errors.Is(err, draws.ErrState) {
-		t.Fatalf("voiding a conducted draw: %v", err)
+	if e.account(t, "PRIZE_POOL_WEEKLY") != 1 { // 66 - 52 - 13: carried forward to next week
+		t.Fatalf("weekly jackpot %d", e.account(t, "PRIZE_POOL_WEEKLY"))
 	}
-	revenueBefore := e.account(t, ledger.StakesRevenue)
-	if d, err = e.svc.Approve(ctx, d.ID, "operator:alice"); err != nil || d.Status != "conducted" {
-		t.Fatalf("first approval: %v %v", d.Status, err)
+	e.draw(t, "daily", "2026-10-25", "voided") // nobody bought on Sunday: no entries, nothing reserved
+	e.reconcileOK(t)
+}
+
+func TestDraw_FewerPlayersThanPrizesCarryTheRestForward(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	e.fund(t, "daily", 1_000)
+	a, b := e.player(t, 500), e.player(t, 500)
+	e.buy(t, a, 2)
+	e.buy(t, b, 1)
+	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
+	e.schedule(t)
+	d := e.draw(t, "daily", "2026-10-24", "frozen")
+	if *d.PoolBaseKES != 1_042 || *d.PrizeFundKES != 833 || *d.CompanyShareKES != 208 {
+		t.Fatalf("figures %+v", d)
 	}
-	if d, err = e.svc.Approve(ctx, d.ID, "operator:dave"); err != nil || d.Status != "approved" {
-		t.Fatalf("second approval: %v %v", d.Status, err)
+	d = e.signConductApprove(t, d, nairobi(2026, 10, 25, 9, 1))
+	// 833 by 75/50/25 = 416, 278, 139 (416.5, 277.67, 138.83: the two spare shillings go to the largest remainders);
+	// only two players, so the third prize returns to the jackpot
+	if len(d.Results) != 2 || d.Results[0].AmountKES != 416 || d.Results[1].AmountKES != 278 || d.Results[0].UserID == d.Results[1].UserID {
+		t.Fatalf("results %+v", d.Results)
 	}
-	if e.account(t, "PRIZE_POOL_DAILY") != 210 || revenueBefore-e.account(t, ledger.StakesRevenue) != 210 {
-		t.Fatalf("pool %d", e.account(t, "PRIZE_POOL_DAILY"))
+	// 1 shilling left at the freeze (1,042 - 833 - 208) and the unawarded 139
+	if e.account(t, "PRIZE_POOL_DAILY") != 140 || e.account(t, "PRIZES_PAYABLE_DAILY") != 694 || e.account(t, "JACKPOT_COMPANY_SHARE") != 208 {
+		t.Fatal("the unawarded prize was not carried forward")
+	}
+	if n := e.count(t, `SELECT count(*)::int FROM ledger.ledger_journals WHERE kind = 'jackpot_carry_forward' AND reference_id = $1`, d.ID); n != 1 {
+		t.Fatalf("%d carry-forward journals", n)
+	}
+	mine, err := e.svc.EntriesOf(ctx, d.ID, a)
+	if err != nil || len(mine.Entries) != 2 || mine.Entries[0].TicketNumber == "" {
+		t.Fatalf("own entries %+v %v", mine, err)
+	}
+	e.reconcileOK(t)
+}
+
+func TestDraw_PeriodsAreSharedCalendarPeriodsInNairobi(t *testing.T) {
+	e := setup(t, nairobi(2026, 12, 31, 23, 59)) // Thursday, the last minute of the year
+	u := e.player(t, 1_000)
+	before := e.buy(t, u, 1)[0]
+	e.clk.Set(nairobi(2027, 1, 1, 0, 0))
+	after := e.buy(t, u, 1)[0]
+	for i, want := range []struct{ before, after string }{
+		{"2026-12-31", "2027-01-01"}, // daily
+		{"2026-12-28", "2026-12-28"}, // the same Monday-to-Sunday week
+		{"2026-12-01", "2027-01-01"}, // monthly
+		{"2026-10-01", "2027-01-01"}, // quarterly
+	} {
+		if before.Draws[i].PeriodStart != want.before || after.Draws[i].PeriodStart != want.after {
+			t.Errorf("%s: %s / %s, want %s / %s", before.Draws[i].DrawType, before.Draws[i].PeriodStart, after.Draws[i].PeriodStart, want.before, want.after)
+		}
+	}
+	if before.PurchaseDate != "2026-12-31" || after.PurchaseDate != "2027-01-01" {
+		t.Fatalf("purchase dates %s %s", before.PurchaseDate, after.PurchaseDate)
+	}
+	// a draw cannot be frozen before its period's cut-off
+	d := e.draw(t, "daily", "2027-01-01", "open")
+	if _, err := e.svc.Freeze(context.Background(), d.ID); !errors.Is(err, draws.ErrTooEarly) {
+		t.Fatalf("early freeze: %v", err)
 	}
 }
 
-func TestDraw_NotSignedBeforeTheRoundIsVoidedAndRerun(t *testing.T) {
+func TestDraw_ARefundedTicketIsNotEnteredAndFrozenTicketsCannotBeRefunded(t *testing.T) {
 	ctx := context.Background()
-	e := setup(t, nairobi(2026, 10, 25, 0, 6))
-	e.playerDay(t, "2026-10-24", 3, false)
-	e.schedule(t) // opens today's draws; yesterday's daily draw is created by freezing below
-	if _, err := e.pool.Exec(ctx, `INSERT INTO draws.draws (draw_type, period_start, period_end) VALUES ('daily', '2026-10-24', '2026-10-24')`); err != nil {
-		t.Fatal(err)
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	a := e.player(t, 500)
+	ts := e.buy(t, a, 2)
+	refunded, err := e.tickets.Refund(ctx, ts[0].ID, "staff:x", "bought twice by mistake")
+	if err != nil || refunded.Status != "refunded" {
+		t.Fatalf("refund %+v %v", refunded, err)
 	}
+	if e.account(t, "PRIZE_POOL_DAILY") != 14 || e.account(t, "TICKET_REVENUE") != 10 {
+		t.Fatal("the refund did not take back the allocation")
+	}
+	if _, err := e.tickets.Refund(ctx, ts[0].ID, "staff:x", "again"); !errors.Is(err, tickets.ErrNotRefundable) {
+		t.Fatalf("second refund: %v", err)
+	}
+	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
+	e.schedule(t)
+	if d := e.draw(t, "daily", "2026-10-24", "frozen"); d.Entries != 1 {
+		t.Fatalf("entries %d", d.Entries)
+	}
+	if _, err := e.tickets.Refund(ctx, ts[1].ID, "staff:x", "too late"); !errors.Is(err, tickets.ErrNotRefundable) {
+		t.Fatalf("refund after the freeze: %v", err)
+	}
+	e.reconcileOK(t)
+}
+
+func TestDraw_NotSignedBeforeTheRoundIsVoidedAndRerunWithItsReservationReleased(t *testing.T) {
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	e.fund(t, "daily", 500)
+	e.buy(t, e.player(t, 500), 1)
+	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
 	e.schedule(t)
 	first := e.draw(t, "daily", "2026-10-24", "frozen")
-	if _, err := e.svc.Sign(ctx, first.ID, "operator:alice"); err != nil {
-		t.Fatal(err)
-	}
-	e.clk.Set(nairobi(2026, 10, 25, 9, 1)) // one signature only when the round is published
-	if _, err := e.svc.Sign(ctx, first.ID, "operator:bob"); !errors.Is(err, draws.ErrTooLate) {
-		t.Fatalf("signing after the round: %v", err)
-	}
+	e.clk.Set(nairobi(2026, 10, 25, 9, 1)) // nobody signed
 	e.schedule(t)
 	voided := e.draw(t, "daily", "2026-10-24", "voided")
 	rerun := e.draw(t, "daily", "2026-10-24", "frozen")
-	if voided.ID != first.ID || rerun.RerunOf != first.ID || rerun.EntryListHash != first.EntryListHash || rerun.SeedCommit == first.SeedCommit {
-		t.Fatalf("rerun %+v of %+v", rerun, voided)
+	if voided.ID != first.ID || rerun.RerunOf != first.ID || rerun.SeedCommit == first.SeedCommit || rerun.BeaconRound <= first.BeaconRound ||
+		*rerun.PoolBaseKES != *first.PoolBaseKES {
+		t.Fatalf("rerun %+v of %+v", rerun, first)
 	}
-	if want := drand.Quicknet.RoundAt(nairobi(2026, 10, 26, 9, 0)); rerun.BeaconRound != int64(want) { //nolint:gosec // test round
-		t.Fatalf("rerun round %d, want the next 09:00 (%d)", rerun.BeaconRound, want)
+	if e.account(t, "PRIZE_RESERVED_DAILY") != *rerun.PrizeFundKES+*rerun.CompanyShareKES {
+		t.Fatal("reserved twice or not at all")
 	}
-	if e.beacon.calls.Load() != 0 {
-		t.Fatal("the beacon was fetched for an unsigned draw")
-	}
-}
-
-func TestDraw_AnOfficialMayVoidBeforeTheRoundButNotAfter(t *testing.T) {
-	ctx := context.Background()
-	e := setup(t, nairobi(2026, 10, 25, 0, 6))
-	e.playerDay(t, "2026-10-24", 1, false)
-	if _, err := e.pool.Exec(ctx, `INSERT INTO draws.draws (draw_type, period_start, period_end) VALUES ('daily', '2026-10-24', '2026-10-24')`); err != nil {
-		t.Fatal(err)
-	}
-	e.schedule(t)
-	d := e.draw(t, "daily", "2026-10-24", "frozen")
-	if _, err := e.svc.Void(ctx, d.ID, "", "x"); !errors.Is(err, draws.ErrOfficial) {
-		t.Fatalf("void without an official: %v", err)
-	}
-	rerun, err := e.svc.Void(ctx, d.ID, "operator:alice", "a ticket was missing")
-	if err != nil || rerun.RerunOf != d.ID || rerun.Status != "frozen" {
-		t.Fatalf("void: %+v %v", rerun, err)
-	}
-	for _, off := range []string{"operator:alice", "operator:bob"} {
-		if _, err := e.svc.Sign(ctx, rerun.ID, off); err != nil {
-			t.Fatal(err)
-		}
-	}
-	e.clk.Set(nairobi(2026, 10, 25, 9, 1))
-	if _, err := e.svc.Void(ctx, rerun.ID, "operator:alice", "after the round"); !errors.Is(err, draws.ErrTooLate) {
-		t.Fatalf("void after the round: %v", err)
-	}
-}
-
-func TestDraw_OnePrizePerPlayerAndEmptyPeriods(t *testing.T) {
-	ctx := context.Background()
-	e := setup(t, nairobi(2026, 10, 25, 0, 6))
-	solo := e.playerDay(t, "2026-10-24", 4, true) // 10 entries, one player, three ranks
-	for _, p := range []string{"2026-10-24", "2026-10-23"} {
-		if _, err := e.pool.Exec(ctx, `INSERT INTO draws.draws (draw_type, period_start, period_end) VALUES ('daily', $1, $1)`, p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	e.schedule(t)
-	if v := e.draw(t, "daily", "2026-10-23", "voided"); v.VoidedReason != "no entries" {
-		t.Fatalf("empty day: %+v", v)
-	}
-	d := e.draw(t, "daily", "2026-10-24", "frozen")
-	for _, off := range []string{"operator:a", "operator:b"} {
-		if _, err := e.svc.Sign(ctx, d.ID, off); err != nil {
-			t.Fatal(err)
-		}
-	}
-	e.clk.Set(nairobi(2026, 10, 25, 9, 1))
-	e.beacon.down.Store(true) // drand down: the draw waits, signed
-	e.schedule(t)
-	e.draw(t, "daily", "2026-10-24", "signed")
-	e.beacon.down.Store(false)
-	e.schedule(t)
-	d = e.draw(t, "daily", "2026-10-24", "conducted")
-	if len(d.Results) != 1 || d.Results[0].UserID != solo || d.Results[0].Rank != 1 || d.Results[0].AmountKES != 60 { // 400 × 30% × 50%
-		t.Fatalf("results %+v", d.Results)
-	}
+	e.reconcileOK(t)
 }
 
 func TestDraw_TheDatabaseRefusesSkippedOrBackwardTransitions(t *testing.T) {
 	ctx := context.Background()
-	e := setup(t, nairobi(2026, 10, 25, 0, 6))
-	e.playerDay(t, "2026-10-24", 1, false)
-	if _, err := e.pool.Exec(ctx, `INSERT INTO draws.draws (draw_type, period_start, period_end) VALUES ('daily', '2026-10-24', '2026-10-24')`); err != nil {
-		t.Fatal(err)
-	}
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	e.buy(t, e.player(t, 500), 1)
+	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
 	e.schedule(t)
 	d := e.draw(t, "daily", "2026-10-24", "frozen")
 	for _, sql := range []string{
@@ -376,6 +459,8 @@ func TestDraw_TheDatabaseRefusesSkippedOrBackwardTransitions(t *testing.T) {
 		`UPDATE draws.draws SET status = 'open' WHERE id = $1`,
 		`UPDATE draws.draws SET entry_list_hash = repeat('0', 64) WHERE id = $1`,
 		`UPDATE draws.draws SET beacon_round = beacon_round + 1 WHERE id = $1`,
+		`UPDATE draws.draws SET pool_base_kes = 0 WHERE id = $1`,
+		`UPDATE draws.draws SET period_end = period_end + 1 WHERE id = $1`,
 		`DELETE FROM draws.draw_entries WHERE draw_id = $1`,
 	} {
 		if _, err := e.pool.Exec(ctx, sql, d.ID); err == nil {
@@ -385,21 +470,16 @@ func TestDraw_TheDatabaseRefusesSkippedOrBackwardTransitions(t *testing.T) {
 	if _, err := e.svc.Get(ctx, "not-a-uuid"); !errors.Is(err, draws.ErrNotFound) {
 		t.Fatalf("get: %v", err)
 	}
-	if _, err := e.svc.Sign(ctx, "0192f000-0000-7000-8000-000000000000", "operator:a"); !errors.Is(err, draws.ErrNotFound) {
-		t.Fatalf("sign unknown: %v", err)
-	}
-	if page, err := e.svc.List(ctx, 10, ""); err != nil || len(page.Draws) == 0 {
+	if page, err := e.svc.List(ctx, 10, "", "daily"); err != nil || len(page.Draws) == 0 {
 		t.Fatalf("list: %+v %v", page, err)
 	}
 }
 
 func TestDraw_StepsRefuseTheWrongStateAndUnknownDraws(t *testing.T) {
 	ctx := context.Background()
-	e := setup(t, nairobi(2026, 10, 25, 0, 6))
-	e.playerDay(t, "2026-10-24", 1, false)
-	if _, err := e.pool.Exec(ctx, `INSERT INTO draws.draws (draw_type, period_start, period_end) VALUES ('daily', '2026-10-24', '2026-10-24')`); err != nil {
-		t.Fatal(err)
-	}
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	e.buy(t, e.player(t, 500), 1)
+	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
 	unknown := "0192f000-0000-7000-8000-000000000000"
 	if _, err := e.svc.Freeze(ctx, unknown); !errors.Is(err, draws.ErrNotFound) {
 		t.Errorf("freeze unknown: %v", err)
@@ -432,170 +512,171 @@ func TestDraw_StepsRefuseTheWrongStateAndUnknownDraws(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// the round is not out: a direct conduct waits for drand
 	if _, err := e.svc.Conduct(ctx, d.ID); !errors.Is(err, drand.ErrNotYet) {
 		t.Errorf("conduct before the round: %v", err)
 	}
-	e.clk.Set(nairobi(2026, 10, 25, 9, 1))
-	if _, err := e.svc.Conduct(ctx, d.ID); err != nil {
+	if _, err := e.svc.Void(ctx, d.ID, "operator:c", "a mistake"); err != nil { // an official may void before the round
+		t.Fatalf("void before the round: %v", err)
+	}
+	rerun := e.draw(t, "daily", "2026-10-24", "frozen")
+	for _, off := range []string{"operator:a", "operator:b"} {
+		if _, err := e.svc.Sign(ctx, rerun.ID, off); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.clk.Set(drand.Quicknet.TimeOf(uint64(rerun.BeaconRound)).Add(time.Minute)) //nolint:gosec // test round
+	if _, err := e.svc.Void(ctx, rerun.ID, "operator:c", "too late"); !errors.Is(err, draws.ErrTooLate) {
+		t.Errorf("void after the round: %v", err)
+	}
+	if _, err := e.svc.Conduct(ctx, rerun.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Conduct(ctx, d.ID); !errors.Is(err, draws.ErrState) {
-		t.Errorf("conduct twice: %v", err)
-	}
-	if _, err := e.svc.Approve(ctx, d.ID, "operator:a"); err != nil {
+	if _, err := e.svc.Approve(ctx, rerun.ID, "operator:a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Approve(ctx, d.ID, "operator:a"); !errors.Is(err, draws.ErrAlreadySigned) {
+	if _, err := e.svc.Approve(ctx, rerun.ID, "operator:a"); !errors.Is(err, draws.ErrAlreadySigned) {
 		t.Errorf("same official approving twice: %v", err)
 	}
+	e.reconcileOK(t)
 }
 
-func (e *env) count(t *testing.T, sql string, args ...any) int {
-	t.Helper()
-	var n int
-	if err := e.pool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
-		t.Fatal(err)
+func TestDraw_UpcomingShowsTheFourCurrentPeriods(t *testing.T) {
+	e := setup(t, nairobi(2026, 11, 18, 12, 0)) // a Wednesday in Q4
+	e.buy(t, e.player(t, 500), 2)
+	up, err := e.svc.Upcoming(context.Background())
+	if err != nil || len(up) != 4 {
+		t.Fatalf("%+v %v", up, err)
 	}
-	return n
+	for i, want := range []struct{ start, end string }{{"2026-11-18", "2026-11-18"}, {"2026-11-16", "2026-11-22"},
+		{"2026-11-01", "2026-11-30"}, {"2026-10-01", "2026-12-31"}} {
+		end, _ := time.Parse(time.DateOnly, want.end)
+		if up[i].PeriodStart != want.start || up[i].PeriodEnd != want.end || up[i].Entries != 2 || up[i].DrawID == "" ||
+			!up[i].ClosesAt.Equal(draws.Cutoff(end)) || !up[i].DrawnAt.After(up[i].ClosesAt) {
+			t.Errorf("%s: %+v", up[i].DrawType, up[i])
+		}
+	}
 }
 
-// entriesOf counts a draw's entries per player.
-func (e *env) entriesOf(t *testing.T, drawID string) map[string]int {
-	t.Helper()
-	rows, err := e.pool.Query(context.Background(), `SELECT user_id::text FROM draws.draw_entries WHERE draw_id = $1`, drawID)
-	if err != nil {
-		t.Fatal(err)
+func TestDraw_TicketsAndFundingAfterTheCutOffStayForTheNextDraw(t *testing.T) {
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	u := e.player(t, 1_000)
+	e.buy(t, u, 1)                         // 14 to the daily jackpot on the 24th
+	e.clk.Set(nairobi(2026, 10, 25, 0, 1)) // after midnight, before the 00:05 freeze
+	e.buy(t, u, 2)                         // 28 more: the 25th's
+	e.fund(t, "daily", 1_000)
+	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
+	e.schedule(t)
+	d := e.draw(t, "daily", "2026-10-24", "frozen")
+	if d.Entries != 1 || *d.PoolBaseKES != 14 || *d.PrizeFundKES != 11 || *d.CompanyShareKES != 2 {
+		t.Fatalf("frozen %+v", d)
 	}
-	defer rows.Close()
-	out := map[string]int{}
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
+	if e.account(t, "PRIZE_POOL_DAILY") != 1_029 { // 1 left from the 24th's draw, 28 from tickets and 1,000 of funding
+		t.Fatalf("the next day's jackpot holds %d", e.account(t, "PRIZE_POOL_DAILY"))
+	}
+	e.reconcileOK(t)
+}
+
+func TestOverdue_EveryLateStepIsReported(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	e.buy(t, e.player(t, 500), 1)
+	late := func(want string) draws.Late {
+		t.Helper()
+		ls, err := e.svc.Overdue(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
-		out[u]++
+		for _, l := range ls {
+			if l.DrawType == "daily" && l.PeriodStart == "2026-10-24" {
+				if want == "" || !strings.Contains(l.Problem, want) {
+					t.Fatalf("want %q, got %+v", want, l)
+				}
+				return l
+			}
+		}
+		if want != "" {
+			t.Fatalf("want %q, got nothing late in %+v", want, ls)
+		}
+		return draws.Late{}
 	}
-	return out
-}
+	late("") // nothing is due yet
 
-func TestPersonalDraws_AWeeklyDrawHoldsThePlayersWhoseOwnWeekEndsThatDay(t *testing.T) {
-	ctx := context.Background()
-	e := setup(t, nairobi(2026, 10, 27, 12, 0))
-	c := e.playerDay(t, "2026-10-27", 1, false) // C's first week: 27 Oct – 2 Nov
-	a := e.playerDay(t, "2026-10-28", 2, false) // A's first week: 28 Oct – 3 Nov
-	b := e.playerDay(t, "2026-10-29", 1, false) // B's first week: 29 Oct – 4 Nov
-	e.playOn(t, a, "2026-11-01", 1, false)
-	e.playOn(t, a, "2026-11-03", 1, false)
-	e.playOn(t, b, "2026-11-03", 1, false)
-	e.playOn(t, c, "2026-11-03", 1, false) // C's second week
+	e.clk.Set(nairobi(2026, 10, 25, 0, 40)) // 35 minutes past the freeze and the worker has not run
+	late("not frozen after its freeze time")
 
-	e.clk.Set(nairobi(2026, 11, 3, 12, 0))
-	e.schedule(t) // A's week ends today: a weekly draw over 28 Oct – 3 Nov opens; no month or quarter ends
-	w := e.draw(t, "weekly", "2026-10-28", "open")
-	if w.PeriodEnd != "2026-11-03" || w.Basis != "personal" {
-		t.Fatalf("weekly draw %+v", w)
-	}
-	if n := e.count(t, `SELECT count(*) FROM draws.draws WHERE draw_type IN ('monthly','quarterly')`); n != 0 {
-		t.Fatalf("%d monthly/quarterly draws opened", n)
-	}
-
-	e.clk.Set(nairobi(2026, 11, 4, 0, 6))
 	e.schedule(t)
-	w = e.draw(t, "weekly", "2026-10-28", "frozen")
-	if got := e.entriesOf(t, w.ID); len(got) != 1 || got[a] != 4 { // A's days: 2 plays → 2 chances, then 1 and 1
-		t.Fatalf("weekly entries %v, want only A's 4", got)
-	}
-	if got := e.entriesOf(t, e.draw(t, "daily", "2026-11-03", "frozen").ID); len(got) != 3 {
-		t.Fatalf("the daily draw is everyone's: %v", got)
+	d := e.draw(t, "daily", "2026-10-24", "frozen")
+	e.clk.Set(nairobi(2026, 10, 25, 8, 30)) // half an hour before the round, nobody has signed
+	if l := late("0 of 2 officials have signed"); l.Status != "frozen" {
+		t.Fatalf("status %s", l.Status)
 	}
 
-	for _, o := range []string{"operator:alice", "operator:bob"} {
-		if _, err := e.svc.Sign(ctx, w.ID, o); err != nil {
+	for _, o := range []string{"operator:a", "operator:b"} {
+		if _, err := e.svc.Sign(ctx, d.ID, o); err != nil {
 			t.Fatal(err)
 		}
 	}
-	e.clk.Set(nairobi(2026, 11, 4, 9, 1))
+	e.clk.Set(nairobi(2026, 10, 25, 9, 40)) // the round is out and the draw was not conducted
+	late("has not been conducted")
+
 	e.schedule(t)
-	w = e.draw(t, "weekly", "2026-10-28", "conducted")
-	var cert draws.Certificate
-	if err := json.Unmarshal(w.Certificate, &cert); err != nil {
-		t.Fatal(err)
-	}
-	// the pool is a share of the stakes of the play days in the draw: A's 4 tickets, not everyone's
-	if cert.Basis != "personal" || cert.StakesKES != 400 || cert.PoolKES != 40 || len(w.Results) != 1 || w.Results[0].UserID != a {
-		t.Fatalf("certificate %s results %+v", w.Certificate, w.Results)
-	}
+	e.draw(t, "daily", "2026-10-24", "conducted")
+	e.clk.Set(nairobi(2026, 10, 26, 9, 30)) // a day after the round, still unapproved
+	late("awaits approval by two officials")
 }
 
-func TestPersonalDraws_APlayDayAlreadyInAFrozenCalendarDrawIsNotEnteredAgain(t *testing.T) {
+func TestSchedule_ADrandOutageOrAForgedBeaconConductsNothing(t *testing.T) {
 	ctx := context.Background()
-	e := setup(t, nairobi(2026, 10, 28, 12, 0))
-	a := e.playerDay(t, "2026-10-28", 1, false)
-	e.playOn(t, a, "2026-11-03", 1, false)
-	// a calendar week from before the switch, frozen with A's 28 October in it
-	var old string
-	if err := e.pool.QueryRow(ctx, `INSERT INTO draws.draws (draw_type, period_start, period_end) VALUES ('weekly', '2026-10-26', '2026-11-01')
-		RETURNING id::text`).Scan(&old); err != nil {
-		t.Fatal(err)
-	}
-	e.clk.Set(nairobi(2026, 11, 2, 0, 6))
-	if _, err := e.svc.Freeze(ctx, old); err != nil {
-		t.Fatal(err)
-	}
-	e.clk.Set(nairobi(2026, 11, 3, 12, 0))
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	e.buy(t, e.player(t, 500), 1)
+	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
 	e.schedule(t)
-	e.clk.Set(nairobi(2026, 11, 4, 0, 6))
-	e.schedule(t)
-	w := e.draw(t, "weekly", "2026-10-28", "frozen")
-	if got := e.entriesOf(t, w.ID); got[a] != 1 {
-		t.Fatalf("entries %v: 28 October is already in the calendar draw, only 3 November enters", got)
-	}
-}
-
-func TestPersonalDraws_PlayersSeeTheirOwnPeriods(t *testing.T) {
-	ctx := context.Background()
-	e := setup(t, nairobi(2026, 10, 30, 12, 0))
-	a := e.playerDay(t, "2026-10-01", 1, false)
-	got, err := e.svc.PeriodsOf(ctx, a)
-	if err != nil || len(got) != 4 {
-		t.Fatalf("periods %+v %v", got, err)
-	}
-	want := map[string][2]string{"daily": {"2026-10-30", "2026-10-30"}, "weekly": {"2026-10-29", "2026-11-04"},
-		"monthly": {"2026-10-01", "2026-10-30"}, "quarterly": {"2026-10-01", "2026-12-29"}}
-	for _, p := range got {
-		if w := want[p.DrawType]; p.Start != w[0] || p.End != w[1] || p.DrawnOn != day(p.End).AddDate(0, 0, 1).Format(time.DateOnly) {
-			t.Errorf("%s: %+v, want %v", p.DrawType, p, w)
+	d := e.draw(t, "daily", "2026-10-24", "frozen")
+	for _, o := range []string{"operator:a", "operator:b"} {
+		if _, err := e.svc.Sign(ctx, d.ID, o); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if got, err := e.svc.PeriodsOf(ctx, e.newUser(t)); err != nil || len(got) != 0 {
-		t.Fatalf("a player who has not played has no periods yet: %+v %v", got, err)
+	// drand is down when the round is due: the schedule waits and tries again, it does not fail or void
+	e.beacon.down.Store(true)
+	e.clk.Set(nairobi(2026, 10, 25, 9, 1))
+	e.schedule(t)
+	e.draw(t, "daily", "2026-10-24", "signed")
+
+	// a beacon that does not verify is refused: the step fails, loudly, and nothing is conducted
+	e.beacon.down.Store(false)
+	e.beacon.forged.Store(true)
+	if err := e.svc.Schedule(ctx); err == nil || !strings.Contains(err.Error(), d.ID) {
+		t.Fatalf("a forged beacon was accepted: %v", err)
 	}
+	e.draw(t, "daily", "2026-10-24", "signed")
+
+	// once drand answers honestly the draw is conducted from the round fixed at freeze
+	e.beacon.forged.Store(false)
+	e.schedule(t)
+	if c := e.draw(t, "daily", "2026-10-24", "conducted"); c.BeaconRound != d.BeaconRound || len(c.Results) != 1 {
+		t.Fatalf("conducted %+v", c)
+	}
+	e.reconcileOK(t)
 }
 
-func (e *env) newUser(t *testing.T) string {
-	t.Helper()
-	n := seq.Add(1)
-	var user string
-	if err := e.pool.QueryRow(context.Background(), `INSERT INTO identity.users (msisdn, kyc_status, national_id_hash, password_hash)
-		VALUES ($1, 'verified', $2, 'x') RETURNING id::text`, fmt.Sprintf("2547%08d", 50_000_000+n), []byte(fmt.Sprint("draw-id-", n))).Scan(&user); err != nil {
-		t.Fatal(err)
+func TestSignAndApprove_OnlyAtTheirOwnStepAndInTime(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	e.buy(t, e.player(t, 500), 1)
+	open := e.draw(t, "daily", "2026-10-24", "open")
+	if _, err := e.svc.Sign(ctx, open.ID, "operator:a"); !errors.Is(err, draws.ErrState) {
+		t.Fatalf("an open draw was signed: %v", err)
 	}
-	return user
-}
-
-// openWeekly opens a personal weekly draw that has not been drawn (the scheduler opens one only when some player's
-// own week ends that day).
-func (e *env) openWeekly(t *testing.T) draws.Draw {
-	t.Helper()
-	var id string
-	if err := e.pool.QueryRow(context.Background(), `INSERT INTO draws.draws (draw_type, basis, period_start, period_end)
-		VALUES ('weekly', 'personal', '2026-10-19', '2026-10-25') RETURNING id::text`).Scan(&id); err != nil {
-		t.Fatal(err)
+	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
+	e.schedule(t)
+	d := e.draw(t, "daily", "2026-10-24", "frozen")
+	if _, err := e.svc.Approve(ctx, d.ID, "operator:c"); !errors.Is(err, draws.ErrState) {
+		t.Fatalf("a draw with no result was approved: %v", err)
 	}
-	d, err := e.svc.Get(context.Background(), id)
-	if err != nil {
-		t.Fatal(err)
+	// once the round is out it is too late to sign: the randomness is public
+	e.clk.Set(nairobi(2026, 10, 25, 9, 0))
+	if _, err := e.svc.Sign(ctx, d.ID, "operator:a"); !errors.Is(err, draws.ErrTooLate) {
+		t.Fatalf("signed after the round: %v", err)
 	}
-	return d
 }

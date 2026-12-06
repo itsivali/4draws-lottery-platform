@@ -76,18 +76,18 @@ func TestAPI_RefuseFailedStopsDevicesThatFailedFromPlayingAndMovingMoney(t *test
 		d.AttestationMode = "refuse_failed"
 	})
 	failed := e.phone(t, "bad", e.challenge(t))
-	e.canPlay(t, failed, 1000)
+	e.canBuy(t, failed, 1000)
 	for _, rt := range []struct {
 		path string
 		body any
-	}{{"/v1/plays", nil}, {"/v1/payments/topups", map[string]any{"amount_kes": 100}}, {"/v1/payouts/withdrawals", map[string]any{"amount_kes": 100}}} {
+	}{{"/v1/tickets", map[string]any{"quantity": 1}}, {"/v1/payments/topups", map[string]any{"amount_kes": 100}}, {"/v1/payouts/withdrawals", map[string]any{"amount_kes": 100}}} {
 		if r := e.do(t, http.MethodPost, rt.path, failed.access, rt.body); r.Code != http.StatusForbidden || !hasType(r, "attestation-required") {
 			t.Errorf("%s from a failed device: %d %s", rt.path, r.Code, r.Raw)
 		}
 	}
 	unattested := e.phone(t, "", "")
-	e.canPlay(t, unattested, 1000)
-	if r := e.do(t, http.MethodPost, "/v1/plays", unattested.access, nil); r.Code != http.StatusCreated {
+	e.canBuy(t, unattested, 1000)
+	if r := e.do(t, http.MethodPost, "/v1/tickets", unattested.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("refuse_failed blocked an unattested phone: %d %s", r.Code, r.Raw)
 	}
 }
@@ -98,18 +98,18 @@ func TestAPI_RequireLetsOnlyAttestedPhonesAndTheWebTransact(t *testing.T) {
 		d.AttestationMode = "require"
 	})
 	unattested := e.phone(t, "", "")
-	e.canPlay(t, unattested, 1000)
-	if r := e.do(t, http.MethodPost, "/v1/plays", unattested.access, nil); r.Code != http.StatusForbidden || !hasType(r, "attestation-required") {
+	e.canBuy(t, unattested, 1000)
+	if r := e.do(t, http.MethodPost, "/v1/tickets", unattested.access, map[string]any{"quantity": 1}); r.Code != http.StatusForbidden || !hasType(r, "attestation-required") {
 		t.Fatalf("unattested phone: %d %s", r.Code, r.Raw)
 	}
 	passed := e.phone(t, "good", e.challenge(t))
-	e.canPlay(t, passed, 1000)
-	if r := e.do(t, http.MethodPost, "/v1/plays", passed.access, nil); r.Code != http.StatusCreated {
+	e.canBuy(t, passed, 1000)
+	if r := e.do(t, http.MethodPost, "/v1/tickets", passed.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("attested phone: %d %s", r.Code, r.Raw)
 	}
 	web := e.signInWeb(t)
-	e.canPlay(t, web, 1000)
-	if r := e.do(t, http.MethodPost, "/v1/plays", web.access, nil); r.Code != http.StatusCreated {
+	e.canBuy(t, web, 1000)
+	if r := e.do(t, http.MethodPost, "/v1/tickets", web.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("web (not attestable): %d %s", r.Code, r.Raw)
 	}
 }
@@ -131,13 +131,13 @@ func TestAPI_WhenTheWebIsRefusedASessionCallingItselfWebCannotTransactEither(t *
 		d.AttestationWeb = "refuse"
 	})
 	web := e.signInWeb(t) // a browser, or a script claiming to be one
-	e.canPlay(t, web, 1000)
-	if r := e.do(t, http.MethodPost, "/v1/plays", web.access, nil); r.Code != http.StatusForbidden || !hasType(r, "attestation-required") {
+	e.canBuy(t, web, 1000)
+	if r := e.do(t, http.MethodPost, "/v1/tickets", web.access, map[string]any{"quantity": 1}); r.Code != http.StatusForbidden || !hasType(r, "attestation-required") {
 		t.Fatalf("web session with the web refused: %d %s", r.Code, r.Raw)
 	}
 	passed := e.phone(t, "good", e.challenge(t))
-	e.canPlay(t, passed, 1000)
-	if r := e.do(t, http.MethodPost, "/v1/plays", passed.access, nil); r.Code != http.StatusCreated {
+	e.canBuy(t, passed, 1000)
+	if r := e.do(t, http.MethodPost, "/v1/tickets", passed.access, map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("attested phone: %d %s", r.Code, r.Raw)
 	}
 }

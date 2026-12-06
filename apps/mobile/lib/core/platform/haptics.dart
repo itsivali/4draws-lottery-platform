@@ -2,16 +2,7 @@ import 'package:flutter/services.dart';
 
 /// The feedback moments the app uses (design-system MASTER.md §9). Widgets never call [HapticFeedback] directly.
 enum HapticEvent {
-  /// A play was accepted locally and the wheel starts.
-  start,
-
-  /// The pointer crossed a segment boundary while the wheel slows.
-  tick,
-
-  /// The wheel came to rest on the server's slot.
-  stop,
-
-  /// The server confirmed a money or state change (credited, paid).
+  /// The server confirmed a money or state change (tickets issued, a top-up credited, a payout paid).
   confirmed,
 }
 
@@ -35,16 +26,13 @@ class PlatformHaptics implements Haptics {
   @override
   void play(HapticEvent event) {
     final Future<void> f = switch (event) {
-      HapticEvent.start => HapticFeedback.lightImpact(),
-      HapticEvent.tick => HapticFeedback.selectionClick(),
-      HapticEvent.stop => HapticFeedback.mediumImpact(),
       HapticEvent.confirmed => HapticFeedback.lightImpact(),
     };
-    f.ignore(); // feedback is best effort; a platform that cannot vibrate must never break a play
+    f.ignore(); // feedback is best effort; a platform that cannot vibrate must never break a purchase
   }
 }
 
-/// Feedback only while the player's *Wheel haptics* setting is on. The setting never touches an outcome.
+/// Feedback only while the player's *Haptics* setting is on. The setting never touches an outcome.
 class GatedHaptics implements Haptics {
   const GatedHaptics(this.inner, {required this.enabled});
 

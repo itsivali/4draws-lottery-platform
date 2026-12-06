@@ -34,18 +34,18 @@ class MemoryPreferenceStore implements PreferenceStore {
 
 final preferenceStoreProvider = Provider<PreferenceStore>((ref) => SharedPreferenceStore());
 
-/// The *Wheel haptics* setting as stored, loaded before the app starts (so a player who turned haptics off never
-/// feels the first spin after a launch). Null when never set.
+/// The *Haptics* setting as stored, loaded before the app starts (so a player who turned haptics off never feels a
+/// vibration after a launch). Null when never set.
 final storedHapticsPreferenceProvider = Provider<bool?>((ref) => null);
 
 /// Reads the stored setting; main() awaits it and overrides [storedHapticsPreferenceProvider].
 Future<bool?> loadStoredHapticsPreference(PreferenceStore store) => store.getBool(HapticsEnabled.key);
 
-/// The *Wheel haptics* setting (on by default where the device supports it).
+/// The *Haptics* setting (on by default where the device supports it).
 final hapticsEnabledProvider = NotifierProvider<HapticsEnabled, bool>(HapticsEnabled.new);
 
 class HapticsEnabled extends Notifier<bool> {
-  static const key = 'wheel_haptics';
+  static const key = 'haptics';
 
   @override
   bool build() => ref.read(storedHapticsPreferenceProvider) ?? true;

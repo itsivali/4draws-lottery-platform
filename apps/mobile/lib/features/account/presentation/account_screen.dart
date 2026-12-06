@@ -109,9 +109,8 @@ class AccountScreen extends ConsumerWidget {
               Icons.menu_book_rounded,
               'How it works',
               '/account/how-it-works',
-              subtitle: 'Plays, chances, draws and prizes',
+              subtitle: 'Tickets, jackpots, draws and prizes',
             ),
-            link(Icons.verified_rounded, 'Fairness', '/account/fairness', subtitle: 'Check your spins yourself'),
           ],
         ),
         const SectionHeader(title: 'About'),
@@ -139,9 +138,9 @@ class AccountScreen extends ConsumerWidget {
           children: [
             ListRow(
               icon: Icons.vibration_rounded,
-              title: 'Wheel haptics',
+              title: 'Haptics',
               subtitle: hapticsSupported
-                  ? 'Gentle vibrations as the wheel slows and stops. Your phone’s own settings still apply.'
+                  ? 'A short vibration when tickets are bought or money arrives. Your phone’s own settings still apply.'
                   : 'Not available in the browser.',
               trailing: Switch(
                 value: hapticsSupported && hapticsOn,

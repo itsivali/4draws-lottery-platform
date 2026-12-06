@@ -42,7 +42,7 @@ func (e *env) gate(mode compliance.Mode, licence string) *compliance.Gate {
 
 func (e *env) assert(t *testing.T, g *compliance.Gate) error {
 	t.Helper()
-	return pgx.BeginFunc(context.Background(), e.pool, func(tx pgx.Tx) error { return g.Assert(context.Background(), tx, compliance.OpPlay) })
+	return pgx.BeginFunc(context.Background(), e.pool, func(tx pgx.Tx) error { return g.Assert(context.Background(), tx, compliance.OpBuyTickets) })
 }
 
 func (e *env) mode(t *testing.T, g *compliance.Gate) compliance.Mode {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,7 +34,7 @@ func TestDraw_VerifiesTheGoldenCertificateWithItsEntryList(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	for _, want := range []string{"certificate hash ok", "entry list ok: 14 entries", "beacon ok: quicknet round 1000000", "seed commitment ok",
-		"pool and prizes ok: pool 420", "winners ok: 3 prizes", "0 unconfirmed"} {
+		"pool and prizes ok: base 1250, prize fund 1000", "winners ok: 3 prizes", "0 unconfirmed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in\n%s", want, out.String())
 		}
@@ -75,44 +76,21 @@ func tampered(t *testing.T, change func(map[string]any)) string {
 
 func prize(c map[string]any, i int) map[string]any { return c["prizes"].([]any)[i].(map[string]any) }
 
-// named adds each winning entry's holder to the prizes, as certificates issued before winners' ids were left out did.
-func named(c map[string]any) {
-	raw, err := os.ReadFile(goldenEntries)
-	if err != nil {
-		panic(err)
-	}
-	holder := map[float64]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		var e struct {
-			EntryNo float64 `json:"entry_no"`
-			UserID  string  `json:"user_id"`
-		}
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			panic(err)
-		}
-		holder[e.EntryNo] = e.UserID
-	}
-	for i := range c["prizes"].([]any) {
-		p := prize(c, i)
-		p["user_id"] = holder[p["entry_no"].(float64)]
-	}
-}
-
-func TestDraw_CertificatesNameNoPlayersAndOlderOnesThatDoStillVerify(t *testing.T) {
+func TestDraw_CertificatesNameNoPlayers(t *testing.T) {
 	raw, err := os.ReadFile(goldenCert)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(raw, []byte("user_id")) {
-		t.Fatal("the certificate names its winners")
+	var c struct {
+		Prizes []map[string]any `json:"prizes"`
 	}
-	var out bytes.Buffer
-	if err := run([]string{"draw", "-certificate", tampered(t, named), "-entries", goldenEntries}, &out); err != nil {
-		t.Fatalf("an older certificate naming its winners: %v\n%s", err, out.String())
+	if err := json.Unmarshal(raw, &c); err != nil || len(c.Prizes) == 0 {
+		t.Fatal(err)
 	}
-	out.Reset()
-	if err := run([]string{"draw", "-certificate", tampered(t, named)}, &out); err != nil || !strings.Contains(out.String(), "winners ok") {
-		t.Fatalf("without the entry list: %v\n%s", err, out.String())
+	for _, p := range c.Prizes {
+		if _, ok := p["user_id"]; ok {
+			t.Fatal("the certificate names its winners")
+		}
 	}
 }
 
@@ -120,25 +98,19 @@ func TestDraw_RefusesEveryKindOfTampering(t *testing.T) {
 	for name, change := range map[string]func(map[string]any){
 		"winner swapped":         func(c map[string]any) { p := prize(c, 0); p["entry_no"] = float64(int(p["entry_no"].(float64))%14 + 1) },
 		"ranks reordered":        func(c map[string]any) { ps := c["prizes"].([]any); ps[0], ps[1] = ps[1], ps[0] },
-		"prize inflated":         func(c map[string]any) { prize(c, 0)["amount_kes"] = float64(211) },
-		"pool inflated":          func(c map[string]any) { c["pool_kes"] = float64(421) },
-		"stakes changed":         func(c map[string]any) { c["stakes_kes"] = float64(1500) },
+		"prize inflated":         func(c map[string]any) { prize(c, 0)["amount_kes"] = float64(501) },
+		"fund inflated":          func(c map[string]any) { c["prize_fund_kes"] = float64(1001) },
+		"base changed":           func(c map[string]any) { c["pool_base_kes"] = float64(1300) },
+		"company share taken":    func(c map[string]any) { c["company_share_kes"] = float64(300) },
+		"weights changed":        func(c map[string]any) { c["weights"] = []any{float64(80), float64(50), float64(20)} },
+		"ticket relabelled":      func(c map[string]any) { prize(c, 0)["ticket_number"] = "ZZZZ-ZZZZ-ZZZZ" },
 		"other seed":             func(c map[string]any) { c["revealed_seed"] = strings.Repeat("ab", 32) },
 		"other randomness":       func(c map[string]any) { c["beacon"].(map[string]any)["randomness"] = strings.Repeat("0", 64) },
 		"relabelled round":       func(c map[string]any) { c["beacon"].(map[string]any)["round"] = float64(1000001) },
 		"other chain":            func(c map[string]any) { c["drand_chain_hash"] = strings.Repeat("0", 64) },
 		"other entry list":       func(c map[string]any) { c["entry_list_hash"] = strings.Repeat("1", 64) },
 		"rank to another player": func(c map[string]any) { prize(c, 2)["entry_no"] = float64(14) },
-		// certificates issued before winners' ids were left out name them; a wrong name is caught
-		"named repeat winner": func(c map[string]any) {
-			named(c)
-			prize(c, 1)["user_id"] = prize(c, 0)["user_id"]
-		},
-		"named wrong holder": func(c map[string]any) {
-			named(c)
-			prize(c, 2)["user_id"] = "0192f3a0-0000-7000-8000-00000000000d"
-		},
-		"fewer ranks awarded": func(c map[string]any) { c["prizes"] = c["prizes"].([]any)[:1] }, // a structure with one rank: still the right pick
+		"fewer ranks awarded":    func(c map[string]any) { c["prizes"] = c["prizes"].([]any)[:1] }, // a structure with one rank: still the right pick
 	} {
 		path := tampered(t, change)
 		err := run([]string{"draw", "-certificate", path, "-entries", goldenEntries}, &bytes.Buffer{})
@@ -184,25 +156,21 @@ func TestDraw_RefusesAnEntryListThatIsNotTheFrozenOne(t *testing.T) {
 	}
 }
 
-func TestApply_RoundsLikeTheLedger(t *testing.T) {
+func TestSplit_MatchesTheServer(t *testing.T) {
 	for _, tc := range []struct {
-		amount   int64
-		rate, rd string
-		want     int64
+		total int64
+		w     []int64
+		want  []int64
 	}{
-		{1400, "0.30000", "down", 420}, {105, "0.5", "down", 52}, {105, "0.5", "half_up", 53}, {101, "0.33", "up", 34},
-		{700, "1", "down", 700}, {700, "0", "up", 0},
+		{1000, []int64{75, 50, 25}, []int64{500, 333, 167}}, {1001, []int64{75, 50, 25}, []int64{500, 334, 167}},
+		{2, []int64{1, 1, 1}, []int64{1, 1, 0}}, {1, []int64{75, 50, 25}, []int64{1, 0, 0}},
 	} {
-		if got, err := apply(tc.amount, tc.rate, tc.rd); err != nil || got != tc.want {
-			t.Errorf("%d × %s %s = %d %v, want %d", tc.amount, tc.rate, tc.rd, got, err, tc.want)
+		got, err := split(tc.total, tc.w)
+		if err != nil || fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%d by %v = %v %v, want %v", tc.total, tc.w, got, err, tc.want)
 		}
 	}
-	for _, bad := range []string{"1.5", "0.123456", "2", "0.+1234", "x"} {
-		if _, err := apply(100, bad, "down"); err == nil {
-			t.Errorf("rate %q accepted", bad)
-		}
-	}
-	if _, err := apply(100, "0.5", "sideways"); err == nil {
-		t.Error("unknown rounding accepted")
+	if _, err := split(10, []int64{0}); err == nil {
+		t.Error("a zero weight accepted")
 	}
 }

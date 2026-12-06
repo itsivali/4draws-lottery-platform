@@ -3,12 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/account/application/account_providers.dart';
 import '../features/draws/application/draws_providers.dart';
-import '../features/play/application/play_providers.dart';
+import '../features/tickets/application/tickets_providers.dart';
 import '../features/wallet/application/wallet_providers.dart';
 import 'providers.dart';
 import 'theme/tokens.dart';
 
-/// Re-reads what the screens show (the balance, the day's plays, the account, the draws): after the connection comes
+/// Re-reads what the screens show (the balance, the tickets, the jackpots, the account, the draws): after the connection comes
 /// back, and when the app returns from the background.
 void refreshAll(WidgetRef ref) {
   ref
@@ -16,7 +16,9 @@ void refreshAll(WidgetRef ref) {
     ..invalidate(topUpsProvider)
     ..invalidate(payoutsProvider)
     ..invalidate(accountProvider)
-    ..invalidate(todayProvider)
+    ..invalidate(ticketConfigProvider)
+    ..invalidate(myTicketsProvider)
+    ..invalidate(jackpotsProvider)
     ..invalidate(drawsProvider);
 }
 
