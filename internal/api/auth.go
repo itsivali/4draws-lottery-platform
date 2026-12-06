@@ -75,7 +75,7 @@ func authError(w http.ResponseWriter, err error) {
 		httpx.WriteProblem(w, http.StatusBadRequest, "device-required", "Device information required", "")
 	case errors.Is(err, identity.ErrAttestationFailed):
 		httpx.WriteProblem(w, http.StatusForbidden, "attestation-required", "This device could not be verified",
-			"install the app from the official store and sign in again; plays, top-ups and withdrawals need a verified device")
+			"install the app from the official store and sign in again; ticket purchases, top-ups and withdrawals need a verified device")
 	case errors.Is(err, identity.ErrDeviceCap):
 		httpx.WriteProblem(w, http.StatusForbidden, "device-limit", "Too many accounts on this device", "")
 	case errors.Is(err, identity.ErrAccountSuspended):
@@ -510,7 +510,7 @@ func (h *handlers) attestationChallenge(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"challenge": c, "expires_at": exp})
 }
 
-// deviceTrusted applies ATTESTATION_MODE before plays, top-ups and withdrawals: refuse_failed stops devices that
+// deviceTrusted applies ATTESTATION_MODE before ticket purchases, top-ups and withdrawals: refuse_failed stops devices that
 // failed attestation; require also stops phones that were never attested. Web sessions cannot be attested (and anyone
 // can claim to be one): ATTESTATION_WEB decides whether they may transact under those modes.
 func (h *handlers) deviceTrusted(w http.ResponseWriter, r *http.Request) bool {

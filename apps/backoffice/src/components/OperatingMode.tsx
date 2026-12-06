@@ -53,14 +53,14 @@ export function OperatingMode() {
                 <div className="flex flex-wrap gap-2">
                   {o.status.mode !== 'disabled' ? (
                     <Button type="button" variant="destructive" disabled={busy} onClick={() => {
-                      ask({ title: 'Stop all money operations?', body: <p>Top-ups, plays, withdrawals and payouts are refused until an admin resumes them. Money already moving is still accounted for.</p>,
+                      ask({ title: 'Stop all money operations?', body: <p>Top-ups, ticket purchases, withdrawals and payouts are refused until an admin resumes them. Money already moving is still accounted for.</p>,
                         fields: [{ name: 'reason', label: 'Why', required: true }], confirmLabel: 'Stop now', danger: true, success: 'Stopped.',
                         act: (v) => api.post('/v1/staff/operating/stop', { reason: v.reason }) })
                     }}><CirclePause aria-hidden="true" /> Stop money operations</Button>
                   ) : null}
                   {o.status.mode === 'disabled' && admin && o.status.configured === 'sandbox' ? (
                     <Button type="button" disabled={busy} onClick={() => {
-                      ask({ title: 'Resume in sandbox?', body: <p>Top-ups, plays and withdrawals start again, with sandbox money.</p>,
+                      ask({ title: 'Resume in sandbox?', body: <p>Top-ups, ticket purchases and withdrawals start again, with sandbox money.</p>,
                         fields: [{ name: 'reason', label: 'What was found', required: true }], confirmLabel: 'Resume', success: 'Resumed in sandbox.',
                         act: (v) => api.post('/v1/staff/operating/resume', { mode: 'sandbox', reason: v.reason }) })
                     }}><CirclePlay aria-hidden="true" /> Resume (sandbox)</Button>

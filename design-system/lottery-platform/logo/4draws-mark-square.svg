@@ -8,7 +8,7 @@
   </defs>
   <rect width="64" height="64" fill="url(#indigo)"/>
   <g transform="translate(32 32) scale(0.84) translate(-32 -32)">
-    <!-- four draws (daily, weekly, monthly, quarterly) as four segments of a wheel; the gold one is being drawn -->
+    <!-- four draws (daily, weekly, monthly, quarterly) as four segments of a ring; the gold one is being drawn -->
     <g fill="none" stroke-linecap="round" stroke-width="4.5">
       <path d="M36.68 9.99 A22.5 22.5 0 0 1 54.01 27.32" stroke="#FFC53D"/>
       <path d="M54.01 36.68 A22.5 22.5 0 0 1 36.68 54.01" stroke="#FFFFFF" stroke-opacity="0.92"/>

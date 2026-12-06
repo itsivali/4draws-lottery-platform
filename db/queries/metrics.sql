@@ -30,7 +30,7 @@ FROM (SELECT (r.issued_at AT TIME ZONE 'Africa/Nairobi')::date AS day, coalesce(
 GROUP BY 1, 2;
 
 -- name: Money :many
--- plays, top-ups and withdrawals per day, attributed to the platform the player used that day (the device of their
+-- ticket purchases, top-ups and withdrawals per day, attributed to the platform the player used that day (the device of their
 -- latest token that day), else their latest session, else unknown. Money comes from the wallet's own transactions.
 WITH presence AS (
   SELECT DISTINCT ON (s.user_id, (r.issued_at AT TIME ZONE 'Africa/Nairobi')::date)

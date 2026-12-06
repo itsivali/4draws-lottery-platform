@@ -54,7 +54,7 @@ type StaffServices struct {
 	Members  *staff.Service    // sign-in, sessions and members (ADR 0018, 0019)
 	Finance  *finance.Service  // the financial dashboard
 	Metrics  *metrics.Service  // the app metrics (admins)
-	// Oversight reads plays, top-ups, the audit trail and the system's state for the back office.
+	// Oversight reads tickets, top-ups, the audit trail and the system's state for the back office.
 	Oversight *oversight.Service
 	// Jobs retries or cancels a background job (ADR 0036).
 	Jobs *oversight.JobControl

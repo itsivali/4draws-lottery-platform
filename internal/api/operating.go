@@ -41,7 +41,7 @@ func (h *handlers) status(w http.ResponseWriter, r *http.Request) {
 
 // operationsStopped answers a player whose money operation the operating mode refused.
 func operationsStopped(w http.ResponseWriter) {
-	httpx.WriteProblemRetry(w, http.StatusServiceUnavailable, "operations-stopped", "Top-ups, plays and withdrawals are paused",
+	httpx.WriteProblemRetry(w, http.StatusServiceUnavailable, "operations-stopped", "Top-ups, ticket purchases and withdrawals are paused",
 		"your balance is safe; try again later", 300)
 }
 

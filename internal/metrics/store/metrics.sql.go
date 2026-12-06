@@ -95,7 +95,7 @@ type MoneyRow struct {
 	Kes      int64
 }
 
-// plays, top-ups and withdrawals per day, attributed to the platform the player used that day (the device of their
+// ticket purchases, top-ups and withdrawals per day, attributed to the platform the player used that day (the device of their
 // latest token that day), else their latest session, else unknown. Money comes from the wallet's own transactions.
 func (q *Queries) Money(ctx context.Context, arg MoneyParams) ([]MoneyRow, error) {
 	rows, err := q.db.Query(ctx, money,
