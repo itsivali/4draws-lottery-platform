@@ -186,8 +186,18 @@ void main() {
       "pending":{"amount_kes":1000,"effective_from":"2026-10-27T00:00:00Z"}},"weekly":{"current":null,"pending":null}}}''',
       ),
     );
-    expect(l['daily']!.current!.amountKes, 500);
-    expect(l['daily']!.pending!.amountKes, 1000);
-    expect(l['weekly']!.current, isNull);
+    expect(l.deposit['daily']!.current!.amountKes, 500);
+    expect(l.deposit['daily']!.pending!.amountKes, 1000);
+    expect(l.deposit['weekly']!.current, isNull);
+    expect(l.spend, isEmpty, reason: 'a server from before spending limits sends none');
+  });
+
+  test('spending limits on tickets come beside the deposit limits', () {
+    final l = limitsFromJson(
+      j('''{"limits":{},"spend_limits":{"weekly":{"current":{"amount_kes":700,"effective_from":"2026-10-25T00:00:00Z"},
+      "pending":null}}}'''),
+    );
+    expect(l.deposit, isEmpty);
+    expect(l.spend['weekly']!.current!.amountKes, 700);
   });
 }

@@ -80,17 +80,22 @@ func (h *handlers) playerTimeline(r *http.Request, all bool, viewer string) (*ov
 		}
 	}
 	if h.StaffServices.RG != nil {
-		limits, err := h.StaffServices.RG.Limits(r.Context(), p.Player.UserID)
-		if err != nil {
-			return nil, err
-		}
-		for _, period := range []rg.Period{rg.Daily, rg.Weekly, rg.Monthly} {
-			st := limits[period]
-			if st.Current != nil {
-				p.Limits.Deposit = append(p.Limits.Deposit, oversight.DepositLimit{Period: string(period), AmountKES: st.Current.AmountKES, EffectiveFrom: st.Current.EffectiveFrom})
+		for _, k := range []struct {
+			kind rg.LimitKind
+			into *[]oversight.DepositLimit
+		}{{rg.Deposit, &p.Limits.Deposit}, {rg.Spend, &p.Limits.Spend}} {
+			limits, err := h.StaffServices.RG.LimitsOf(r.Context(), p.Player.UserID, k.kind)
+			if err != nil {
+				return nil, err
 			}
-			if st.Pending != nil {
-				p.Limits.Deposit = append(p.Limits.Deposit, oversight.DepositLimit{Period: string(period), AmountKES: st.Pending.AmountKES, EffectiveFrom: st.Pending.EffectiveFrom, Pending: true})
+			for _, period := range []rg.Period{rg.Daily, rg.Weekly, rg.Monthly} {
+				st := limits[period]
+				if st.Current != nil {
+					*k.into = append(*k.into, oversight.DepositLimit{Period: string(period), AmountKES: st.Current.AmountKES, EffectiveFrom: st.Current.EffectiveFrom})
+				}
+				if st.Pending != nil {
+					*k.into = append(*k.into, oversight.DepositLimit{Period: string(period), AmountKES: st.Pending.AmountKES, EffectiveFrom: st.Pending.EffectiveFrom, Pending: true})
+				}
 			}
 		}
 		restricted, err := h.StaffServices.RG.Restriction(r.Context(), p.Player.UserID)

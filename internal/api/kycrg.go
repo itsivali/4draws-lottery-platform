@@ -92,30 +92,41 @@ func toLimitJSON(l *rg.Limit) *limitJSON {
 	return &limitJSON{AmountKES: l.AmountKES, EffectiveFrom: l.EffectiveFrom}
 }
 
+// rgLimits answers the player's deposit limits under "limits" (as before spending limits existed) and their spending
+// limits on tickets under "spend_limits".
 func (h *handlers) rgLimits(w http.ResponseWriter, r *http.Request) {
 	p, _ := principalFrom(r.Context())
-	m, err := h.RG.Limits(r.Context(), p.UserID)
-	if err != nil {
-		internalError(w, err)
-		return
+	body := map[string]any{}
+	for key, kind := range map[string]rg.LimitKind{"limits": rg.Deposit, "spend_limits": rg.Spend} {
+		m, err := h.RG.LimitsOf(r.Context(), p.UserID, kind)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		out := map[string]map[string]*limitJSON{}
+		for period, st := range m {
+			out[string(period)] = map[string]*limitJSON{"current": toLimitJSON(st.Current), "pending": toLimitJSON(st.Pending)}
+		}
+		body[key] = out
 	}
-	out := map[string]map[string]*limitJSON{}
-	for period, st := range m {
-		out[string(period)] = map[string]*limitJSON{"current": toLimitJSON(st.Current), "pending": toLimitJSON(st.Pending)}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"limits": out})
+	httpx.WriteJSON(w, http.StatusOK, body)
 }
 
 func (h *handlers) rgSetLimit(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Kind      string `json:"kind"` // deposit (the default) or spend
 		Period    string `json:"period"`
 		AmountKES int64  `json:"amount_kes"`
 	}
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
+	kind := rg.LimitKind(in.Kind)
+	if in.Kind == "" {
+		kind = rg.Deposit
+	}
 	p, _ := principalFrom(r.Context())
-	l, err := h.RG.SetLimit(r.Context(), p.UserID, rg.Period(in.Period), in.AmountKES)
+	l, err := h.RG.SetLimitOf(r.Context(), p.UserID, kind, rg.Period(in.Period), in.AmountKES)
 	switch {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, toLimitJSON(&l))

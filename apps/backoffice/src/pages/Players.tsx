@@ -458,20 +458,23 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
               <TabsContent value="limits" className="mt-3 grid gap-3">
                 {t.limits.restriction ? (
                   <p className="rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
-                    {t.limits.restriction.kind === 'timeout' ? 'In a time-out' : 'Self-excluded'}{t.limits.restriction.until ? ` until ${eat(t.limits.restriction.until)}` : ' permanently'}. Top-ups and plays are refused.
+                    {t.limits.restriction.kind === 'timeout' ? 'In a time-out' : 'Self-excluded'}{t.limits.restriction.until ? ` until ${eat(t.limits.restriction.until)}` : ' permanently'}. Top-ups and ticket purchases are refused.
                   </p>
                 ) : <p className="text-sm text-muted-foreground">No time-out or self-exclusion in force.</p>}
-                {t.limits.deposit.length === 0 ? <p className="text-sm text-muted-foreground">No deposit limits set.</p> : (
-                  <Rows caption="Deposit limits" description="The deposit limits the player set, and raises waiting out their cooling-off.">
-                    {t.limits.deposit.map((x) => (
-                      <tr key={`${x.period}-${x.pending ? 'pending' : 'current'}`}>
-                        <td className="px-3 py-2 capitalize">{x.period}</td>
-                        <td className="px-3 py-2 tabular-nums">{kes(x.amount_kes)}</td>
-                        <td className="px-3 py-2 text-muted-foreground">{x.pending ? `a raise, from ${eat(x.effective_from)}` : `since ${eat(x.effective_from)}`}</td>
-                      </tr>
-                    ))}
-                  </Rows>
-                )}
+                {([['deposit', 'Deposit limits', 'No deposit limits set.', 'The deposit limits the player set, and raises waiting out their cooling-off.', t.limits.deposit],
+                  ['spend', 'Spending limits', 'No spending limits set.', 'What the player allows themselves to spend on tickets, and raises waiting out their cooling-off.', t.limits.spend ?? []]] as const).map(([key, caption, none, description, list]) => (
+                  list.length === 0 ? <p key={key} className="text-sm text-muted-foreground">{none}</p> : (
+                    <Rows key={key} caption={caption} description={description}>
+                      {list.map((x) => (
+                        <tr key={`${x.period}-${x.pending ? 'pending' : 'current'}`}>
+                          <td className="px-3 py-2 capitalize">{x.period}</td>
+                          <td className="px-3 py-2 tabular-nums">{kes(x.amount_kes)}</td>
+                          <td className="px-3 py-2 text-muted-foreground">{x.pending ? `a raise, from ${eat(x.effective_from)}` : `since ${eat(x.effective_from)}`}</td>
+                        </tr>
+                      ))}
+                    </Rows>
+                  )
+                ))}
               </TabsContent>
               <TabsContent value="activity" className="mt-3 grid gap-2">
                 <p className="text-sm text-muted-foreground">The last {t.events.length} audit records about this player. <Link to={`/activity?entity_id=${encodeURIComponent(p.user_id)}`}>Everything, in the activity log</Link>.</p>

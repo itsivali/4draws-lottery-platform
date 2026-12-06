@@ -175,9 +175,24 @@ class LimitState {
   final DepositLimit? pending;
 }
 
-/// Deposit limits by period (`daily`, `weekly`, `monthly`).
-Map<String, LimitState> limitsFromJson(JsonObject j) {
-  final raw = j.object('limits').raw;
+/// The player's deposit limits and spending limits on tickets, each by period (`daily`, `weekly`, `monthly`).
+class LimitSets {
+  const LimitSets({required this.deposit, required this.spend});
+
+  final Map<String, LimitState> deposit;
+  final Map<String, LimitState> spend;
+}
+
+/// GET /v1/rg/limits: deposit limits under `limits`, spending limits under `spend_limits` (absent from older servers).
+LimitSets limitsFromJson(JsonObject j) => LimitSets(
+  deposit: _limitsByPeriod(j.object('limits').raw),
+  spend: switch (j.objectOrNull('spend_limits')) {
+    final s? => _limitsByPeriod(s.raw),
+    null => const {},
+  },
+);
+
+Map<String, LimitState> _limitsByPeriod(Map<String, Object?> raw) {
   return {
     for (final MapEntry(:key, :value) in raw.entries)
       if (value is Map<String, Object?>)

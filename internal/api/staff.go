@@ -58,7 +58,7 @@ type StaffServices struct {
 	Oversight *oversight.Service
 	// Jobs retries or cancels a background job (ADR 0036).
 	Jobs *oversight.JobControl
-	// RG reads a player's deposit limits and restrictions for their timeline (owner, 2026-10-31).
+	// RG reads a player's deposit and spending limits and restrictions for their timeline (owner, 2026-10-31).
 	RG *rg.Service
 	// Gate is the operating mode (ADR 0027): its state, stop, resume and the two-admin live approval.
 	Gate *compliance.Gate

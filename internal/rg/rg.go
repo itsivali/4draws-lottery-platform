@@ -53,16 +53,31 @@ func (e *RestrictedError) Error() string { return "rg: account is restricted (" 
 
 // LimitError says a deposit would exceed a limit.
 type LimitError struct {
+	Kind      LimitKind
 	Period    Period
 	Limit     int64
 	Remaining int64
 }
 
 func (e *LimitError) Error() string {
+	if e.Kind == Spend {
+		return "rg: ticket purchase would exceed the " + string(e.Period) + " spending limit"
+	}
 	return "rg: deposit would exceed the " + string(e.Period) + " limit"
 }
 
-// Limit is one deposit limit version.
+// LimitKind is what a limit caps: money put into the wallet, or money spent on tickets.
+type LimitKind string
+
+// Limit kinds.
+const (
+	Deposit LimitKind = "deposit"
+	Spend   LimitKind = "spend" // ticket purchases, net of refunds
+)
+
+func validKind(k LimitKind) bool { return k == Deposit || k == Spend }
+
+// Limit is one limit version.
 type Limit struct {
 	Period        Period
 	AmountKES     int64
@@ -107,9 +122,15 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock, a *audit.Writer, cfg Config
 
 func validPeriod(p Period) bool { return p == Daily || p == Weekly || p == Monthly }
 
-// SetLimit lowers a limit immediately or raises it after the cooling-off. Any pending raise is voided.
+// SetLimit sets a deposit limit (SetLimitOf with Deposit).
 func (s *Service) SetLimit(ctx context.Context, userID string, p Period, amountKES int64) (Limit, error) {
-	if !validPeriod(p) || amountKES <= 0 || amountKES > maxLimitKES {
+	return s.SetLimitOf(ctx, userID, Deposit, p, amountKES)
+}
+
+// SetLimitOf lowers a limit of a kind immediately or raises it after the cooling-off. Any pending raise of the same
+// kind and period is voided.
+func (s *Service) SetLimitOf(ctx context.Context, userID string, kind LimitKind, p Period, amountKES int64) (Limit, error) {
+	if !validKind(kind) || !validPeriod(p) || amountKES <= 0 || amountKES > maxLimitKES {
 		return Limit{}, ErrInvalidLimit
 	}
 	var out Limit
@@ -119,29 +140,29 @@ func (s *Service) SetLimit(ctx context.Context, userID string, p Period, amountK
 			return err
 		}
 		q := store.New(tx)
-		state, err := s.state(ctx, q, userID, now)
+		state, err := s.state(ctx, q, userID, kind, now)
 		if err != nil {
 			return err
 		}
-		if err := q.CancelPendingLimits(ctx, store.CancelPendingLimitsParams{At: &now, UserID: userID, Period: string(p)}); err != nil {
+		if err := q.CancelPendingLimits(ctx, store.CancelPendingLimitsParams{At: &now, UserID: userID, Kind: string(kind), Period: string(p)}); err != nil {
 			return err
 		}
 		eff := now
 		if c := state[p].Current; c != nil && amountKES > c.AmountKES {
 			eff = now.Add(s.cfg.CoolingOff)
 		}
-		if err := q.UpsertLimit(ctx, store.UpsertLimitParams{UserID: userID, Period: string(p), AmountKes: amountKES, EffectiveFrom: eff, RequestedAt: now}); err != nil {
+		if err := q.UpsertLimit(ctx, store.UpsertLimitParams{UserID: userID, Kind: string(kind), Period: string(p), AmountKes: amountKES, EffectiveFrom: eff, RequestedAt: now}); err != nil {
 			return err
 		}
 		out = Limit{Period: p, AmountKES: amountKES, EffectiveFrom: eff}
 		return s.audit.Record(ctx, tx, audit.Event{ActorType: audit.Player, ActorID: userID, Action: "rg.limit.set", EntityType: "user", EntityID: userID,
-			Details: map[string]any{"period": string(p), "amount_kes": amountKES, "effective_from": eff}})
+			Details: map[string]any{"kind": string(kind), "period": string(p), "amount_kes": amountKES, "effective_from": eff}})
 	})
 	return out, err
 }
 
-func (s *Service) state(ctx context.Context, q *store.Queries, userID string, now time.Time) (map[Period]LimitState, error) {
-	rows, err := q.ListLimits(ctx, userID)
+func (s *Service) state(ctx context.Context, q *store.Queries, userID string, kind LimitKind, now time.Time) (map[Period]LimitState, error) {
+	rows, err := q.ListLimits(ctx, store.ListLimitsParams{UserID: userID, Kind: string(kind)})
 	if err != nil {
 		return nil, err
 	}
@@ -161,13 +182,21 @@ func (s *Service) state(ctx context.Context, q *store.Queries, userID string, no
 	return out, nil
 }
 
-// Limits returns the limits in force and any pending raises for every period that has one.
+// Limits returns the deposit limits in force and any pending raises (LimitsOf with Deposit).
 func (s *Service) Limits(ctx context.Context, userID string) (map[Period]LimitState, error) {
+	return s.LimitsOf(ctx, userID, Deposit)
+}
+
+// LimitsOf returns the limits of a kind in force and any pending raises for every period that has one.
+func (s *Service) LimitsOf(ctx context.Context, userID string, kind LimitKind) (map[Period]LimitState, error) {
+	if !validKind(kind) {
+		return nil, ErrInvalidLimit
+	}
 	now, err := s.clk.Now(ctx, s.pool)
 	if err != nil {
 		return nil, err
 	}
-	return s.state(ctx, store.New(s.pool), userID, now)
+	return s.state(ctx, store.New(s.pool), userID, kind, now)
 }
 
 var timeoutDurations = map[string]time.Duration{"24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour}
@@ -276,11 +305,22 @@ func (s *Service) AssertNotRestricted(ctx context.Context, tx pgx.Tx, userID str
 // force. deposited reports what the player has deposited since a window start; the payments module, which owns
 // deposits, supplies it. Called in the same transaction as the top-up (invariant 12).
 func (s *Service) AssertDepositAllowed(ctx context.Context, tx pgx.Tx, userID string, amount int64, deposited func(since time.Time) (int64, error)) error {
+	return s.assertWithin(ctx, tx, userID, Deposit, amount, deposited)
+}
+
+// AssertSpendAllowed returns a *LimitError if spending amount on tickets would take the player past any spending limit
+// in force. spent reports what the player has spent on tickets since a window start; the tickets module, which owns
+// purchases, supplies it. Called in the same transaction as the purchase.
+func (s *Service) AssertSpendAllowed(ctx context.Context, tx pgx.Tx, userID string, amount int64, spent func(since time.Time) (int64, error)) error {
+	return s.assertWithin(ctx, tx, userID, Spend, amount, spent)
+}
+
+func (s *Service) assertWithin(ctx context.Context, tx pgx.Tx, userID string, kind LimitKind, amount int64, used func(since time.Time) (int64, error)) error {
 	now, err := s.clk.Now(ctx, tx)
 	if err != nil {
 		return err
 	}
-	state, err := s.state(ctx, store.New(tx), userID, now)
+	state, err := s.state(ctx, store.New(tx), userID, kind, now)
 	if err != nil {
 		return err
 	}
@@ -294,12 +334,12 @@ func (s *Service) AssertDepositAllowed(ctx context.Context, tx pgx.Tx, userID st
 		if err != nil {
 			return err
 		}
-		if spent[p], err = deposited(since); err != nil {
+		if spent[p], err = used(since); err != nil {
 			return err
 		}
 		limits[p] = c.AmountKES
 	}
-	return CheckDeposit(limits, spent, amount)
+	return CheckLimits(kind, limits, spent, amount)
 }
 
 // WindowStart returns the start of the limit window containing now, on Africa/Nairobi calendar boundaries
@@ -318,11 +358,16 @@ func WindowStart(p Period, now time.Time) (time.Time, error) {
 	return time.Time{}, ErrInvalidLimit
 }
 
-// CheckDeposit refuses a deposit that would push any period past its limit. spent is what the player has already
-// deposited in each current window (supplied by the wallet), limits the amounts in force.
+// CheckDeposit refuses a deposit that would push any period past its limit (CheckLimits with Deposit).
 func CheckDeposit(limits, spent map[Period]int64, amount int64) error {
+	return CheckLimits(Deposit, limits, spent, amount)
+}
+
+// CheckLimits refuses an amount that would push any period past its limit of a kind. spent is what the player has
+// already deposited or spent in each current window, limits the amounts in force.
+func CheckLimits(kind LimitKind, limits, spent map[Period]int64, amount int64) error {
 	if amount <= 0 {
-		return errors.New("rg: deposit must be positive")
+		return errors.New("rg: amount must be positive")
 	}
 	for _, p := range periods {
 		lim, ok := limits[p]
@@ -330,7 +375,7 @@ func CheckDeposit(limits, spent map[Period]int64, amount int64) error {
 			continue
 		}
 		if spent[p]+amount > lim {
-			return &LimitError{Period: p, Limit: lim, Remaining: max(lim-spent[p], 0)}
+			return &LimitError{Kind: kind, Period: p, Limit: lim, Remaining: max(lim-spent[p], 0)}
 		}
 	}
 	return nil

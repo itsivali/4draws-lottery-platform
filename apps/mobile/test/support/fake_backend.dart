@@ -40,6 +40,10 @@ class FakeBackend {
 
   /// Tickets bought today (the daily limit is 50, the price KES 50).
   int ticketsToday = 0;
+
+  /// The player's spending limits on tickets by period (PUT /v1/rg/limits with kind spend). Only the daily one is
+  /// enforced here, against today's tickets; lowering and raising both apply at once.
+  final spendLimits = <String, int>{};
   final tickets = <Map<String, Object?>>[];
   final txs = <Map<String, Object?>>[];
   int purchases = 0;
@@ -512,13 +516,25 @@ class FakeBackend {
       case ('GET', '/v1/draws'):
         return _ok({'draws': draws});
       case ('GET', '/v1/rg/limits'):
+        Map<String, Object?> spend(String p) => {
+          'current': spendLimits[p] == null
+              ? null
+              : {'amount_kes': spendLimits[p], 'effective_from': '2026-10-26T10:00:00+03:00'},
+          'pending': null,
+        };
         return _ok({
           'limits': {
             'daily': {'current': null, 'pending': null},
             'weekly': {'current': null, 'pending': null},
             'monthly': {'current': null, 'pending': null},
           },
+          'spend_limits': {
+            for (final p in const ['daily', 'weekly', 'monthly']) p: spend(p),
+          },
         });
+      case ('PUT', '/v1/rg/limits'):
+        if (body['kind'] == 'spend') spendLimits[body['period']! as String] = body['amount_kes']! as int;
+        return _ok({'amount_kes': body['amount_kes'], 'effective_from': '2026-10-26T10:00:00+03:00'});
       case ('POST', '/v1/rg/timeout'):
         restriction = {'kind': 'timeout', 'until': '2026-10-27T12:00:00+03:00'};
         return http.Response('', 204);
@@ -621,6 +637,14 @@ class FakeBackend {
       return _problem(409, 'daily-limit', 'Daily ticket limit reached', 'tickets reset at midnight Nairobi time');
     }
     final total = 50 * quantity;
+    if (spendLimits['daily'] case final limit? when ticketsToday * 50 + total > limit) {
+      return _problem(
+        403,
+        'spend-limit',
+        'This purchase would go over your daily spending limit',
+        'you can still spend KES ${limit - ticketsToday * 50} on tickets in this period',
+      );
+    }
     if (balance < total) {
       return _problem(409, 'insufficient-funds', 'Your balance is below the price of these tickets', 'top up first');
     }

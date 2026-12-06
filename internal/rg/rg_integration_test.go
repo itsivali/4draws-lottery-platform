@@ -299,3 +299,59 @@ func TestAssertDepositAllowed_WithoutLimitsNeverAsksAndAlwaysAllows(t *testing.T
 		t.Fatal(err)
 	}
 }
+
+func TestSpendLimits_AreTheirOwnKindWithTheSameCoolingOff(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if _, err := e.svc.SetLimit(ctx, e.user, rg.Daily, 5000); err != nil { // a deposit limit
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetLimitOf(ctx, e.user, rg.Spend, rg.Daily, 300); err != nil {
+		t.Fatal(err)
+	}
+	spend := func() rg.LimitState {
+		m, err := e.svc.LimitsOf(ctx, e.user, rg.Spend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m[rg.Daily]
+	}
+	if s := spend(); s.Current == nil || s.Current.AmountKES != 300 || e.limit(t, rg.Daily).Current.AmountKES != 5000 {
+		t.Fatalf("the two kinds mixed: spend %+v, deposit %+v", s, e.limit(t, rg.Daily))
+	}
+	// a raise waits out the cooling-off; the deposit limit is untouched
+	e.clk.Advance(time.Minute)
+	now, _ := e.clk.Now(ctx, nil)
+	if l, err := e.svc.SetLimitOf(ctx, e.user, rg.Spend, rg.Daily, 1000); err != nil || !l.EffectiveFrom.Equal(now.Add(24*time.Hour)) {
+		t.Fatalf("raise %+v %v", l, err)
+	}
+	if s := spend(); s.Current.AmountKES != 300 || s.Pending == nil || s.Pending.AmountKES != 1000 {
+		t.Fatalf("pending raise %+v", s)
+	}
+
+	// what has been spent in the window decides; the error names the kind and what is left
+	check := func(amount, spent int64) error {
+		return pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+			return e.svc.AssertSpendAllowed(ctx, tx, e.user, amount, func(time.Time) (int64, error) { return spent, nil })
+		})
+	}
+	if err := check(100, 200); err != nil {
+		t.Fatalf("exactly at the limit: %v", err)
+	}
+	var le *rg.LimitError
+	if err := check(150, 200); !errors.As(err, &le) || le.Kind != rg.Spend || le.Period != rg.Daily || le.Remaining != 100 {
+		t.Fatalf("over the limit: %v %+v", err, le)
+	}
+	// a deposit check ignores spending limits
+	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+		return e.svc.AssertDepositAllowed(ctx, tx, e.user, 4000, func(time.Time) (int64, error) { return 0, nil })
+	}); err != nil {
+		t.Fatalf("a deposit within its own limit: %v", err)
+	}
+	if _, err := e.svc.SetLimitOf(ctx, e.user, "loss", rg.Daily, 100); !errors.Is(err, rg.ErrInvalidLimit) {
+		t.Fatalf("an unknown kind: %v", err)
+	}
+	if _, err := e.svc.LimitsOf(ctx, e.user, "loss"); !errors.Is(err, rg.ErrInvalidLimit) {
+		t.Fatalf("listing an unknown kind: %v", err)
+	}
+}

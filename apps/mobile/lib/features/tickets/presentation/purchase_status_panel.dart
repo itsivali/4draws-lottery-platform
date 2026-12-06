@@ -96,6 +96,7 @@ class PurchaseStatusPanel extends StatelessWidget {
     final route = switch (failure) {
       ProblemFailure(slug: 'insufficient-funds' || 'phone-not-verified') => ('Top up', '/wallet/top-up'),
       ProblemFailure(slug: 'kyc-required') => ('Verify my ID', '/account/verify'),
+      ProblemFailure(slug: 'spend-limit') => ('See my limits', '/account/limits'),
       _ => null,
     };
     return _Panel(

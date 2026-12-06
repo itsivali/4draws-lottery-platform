@@ -151,3 +151,8 @@ FROM tickets.tickets;
 
 -- name: InsertReconciliationRun :exec
 INSERT INTO tickets.reconciliation_runs (ran_at, ok, report) VALUES ($1, $2, $3);
+
+-- name: SpentSince :one
+-- what a player has spent on tickets since an instant (refunded tickets do not count): a spending limit's window
+SELECT coalesce(sum(price_kes), 0)::bigint FROM tickets.tickets
+WHERE user_id = sqlc.arg(user_id) AND status = 'paid' AND created_at >= sqlc.arg(since)::timestamptz;

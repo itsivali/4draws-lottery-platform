@@ -168,6 +168,7 @@ type Restriction struct {
 // PlayerLimits are the responsible-gaming controls in force, filled in by the API from the rg service.
 type PlayerLimits struct {
 	Deposit     []DepositLimit `json:"deposit"`
+	Spend       []DepositLimit `json:"spend"` // the player's spending limits on tickets, the same shape
 	Restriction *Restriction   `json:"restriction"`
 }
 
@@ -259,7 +260,7 @@ func (s *Service) Player(ctx context.Context, userID string, all bool, viewer st
 	p.Wallet.Transactions = []WalletTx{}
 	p.Tickets.Last = []PlayerTicket{}
 	p.Identity.KYC, p.Identity.Sessions, p.Identity.StatusHistory, p.Identity.Locations = []KYCCheck{}, []Session{}, []StatusChange{}, []GeoSignal{}
-	p.Limits.Deposit = []DepositLimit{}
+	p.Limits.Deposit, p.Limits.Spend = []DepositLimit{}, []DepositLimit{}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		row := &p.Player
 		err := tx.QueryRow(ctx, playerSQL, userID).Scan(&row.UserID, &row.MSISDN, &row.Email, &row.KYCStatus, &row.Status, &row.PhoneVerified,

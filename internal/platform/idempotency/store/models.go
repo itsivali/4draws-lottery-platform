@@ -617,6 +617,7 @@ type RgLimit struct {
 	EffectiveFrom pgtype.Timestamptz
 	RequestedAt   pgtype.Timestamptz
 	CancelledAt   pgtype.Timestamptz
+	Kind          string
 }
 
 type RgRestriction struct {

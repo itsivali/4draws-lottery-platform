@@ -76,6 +76,11 @@ code=$(post /v1/tickets e2e-5 '{"quantity":2}' "$token")
   || { echo "a replayed purchase was not answered as before ($code)"; cat /tmp/e2e.body; exit 1; }
 [ "$(curl -fsS localhost:8080/v1/wallet -H "Authorization: Bearer $token" | jq -r .balance_kes)" = "$balance" ] || { echo "a replayed purchase charged again"; exit 1; }
 [ "$(curl -fsS localhost:8080/v1/account -H "Authorization: Bearer $token" | jq -r .phone_verified)" = true ] || { echo "phone not proved by the top-up"; exit 1; }
+# a daily spending limit of KES 100 (the two tickets already spent it) refuses the next purchase (responsible gambling)
+[ "$(curl -sS -o /tmp/e2e.body -w '%{http_code}' -X PUT localhost:8080/v1/rg/limits -H "Idempotency-Key: e2e-5c" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $token" -d '{"kind":"spend","period":"daily","amount_kes":100}')" = 200 ] || { echo "spending limit not set"; cat /tmp/e2e.body; exit 1; }
+[ "$(post /v1/tickets e2e-5d '{"quantity":1}' "$token")" = 403 ] && jq -e '.type | endswith("/spend-limit")' /tmp/e2e.body >/dev/null \
+  || { echo "a purchase over the spending limit was not refused"; cat /tmp/e2e.body; exit 1; }
 echo "bought: $number and one more, balance $balance"
 
 # A withdrawal: debited at once, paid only when M-Pesa's answer is confirmed with Transaction Status (the payout looks
