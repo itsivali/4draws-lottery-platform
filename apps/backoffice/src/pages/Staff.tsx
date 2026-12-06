@@ -17,6 +17,14 @@ const roleField: ConfirmField = {
   options: (['staff', 'admin'] as Role[]).map((r) => ({ value: r, label: roleLabels[r], description: roleDescriptions[r] })),
 }
 
+// granted on its own, beside the main role (ADR 0044): an admin is not a jackpot manager unless given it
+const managerField: ConfirmField = {
+  name: 'jackpot_manager', label: roleLabels.jackpot_manager, type: 'checkbox', help: roleDescriptions.jackpot_manager,
+}
+
+/** The roles a dialog's answers stand for: the main role, and jackpot manager when ticked. */
+const rolesOf = (v: Record<string, string>): Role[] => [v.role as Role, ...(v.jackpot_manager === 'true' ? ['jackpot_manager' as const] : [])]
+
 const nameField: ConfirmField = { name: 'name', label: 'Name', required: true, help: 'As colleagues know them. The back office shows it in place of their email address.' }
 
 /** How the back office names a member: by name, or by email address only until they have one. */
@@ -69,11 +77,11 @@ export function StaffPage() {
                 ask({
                   title: `Role of ${who(m)}`,
                   body: <p>Choose what {who(m)} may do. It applies from their next request.</p>,
-                  fields: [roleField],
-                  initial: { role: m.roles.includes('admin') ? 'admin' : 'staff' },
+                  fields: [roleField, managerField],
+                  initial: { role: m.roles.includes('admin') ? 'admin' : 'staff', ...(m.roles.includes('jackpot_manager') ? { jackpot_manager: 'true' } : {}) },
                   confirmLabel: 'Save role',
                   success: `Role of ${who(m)} saved.`,
-                  act: (v) => api.put(`/v1/staff/members/${m.id}/roles`, { roles: [v.role] }),
+                  act: (v) => api.put(`/v1/staff/members/${m.id}/roles`, { roles: rolesOf(v) }),
                 })
               }}
             >
@@ -163,12 +171,13 @@ export function StaffPage() {
                   { name: 'email', label: 'Email address', required: true, type: 'email' },
                   { ...nameField },
                   { ...roleField },
+                  { ...managerField },
                   { name: 'password', label: 'Temporary password', type: 'password', help: passwordHelp },
                 ],
                 initial: { role: 'staff' },
                 confirmLabel: 'Invite',
                 success: 'Invited.',
-                act: (v) => api.post('/v1/staff/members', { email: v.email, name: v.name, roles: [v.role], ...(v.password ? { password: v.password } : {}) }),
+                act: (v) => api.post('/v1/staff/members', { email: v.email, name: v.name, roles: rolesOf(v), ...(v.password ? { password: v.password } : {}) }),
               })
             }}
           >
@@ -177,7 +186,8 @@ export function StaffPage() {
         }
       >
         Two roles: <strong>Staff</strong> work every queue and see Finance; <strong>Administrators</strong> also manage
-        staff and see App metrics. A role applies from the member’s next request; disabling a member or resetting their
+        staff and see App metrics. <strong>Jackpot manager</strong> is given on its own, beside either, to whoever records
+        jackpot funding. A role applies from the member’s next request; disabling a member or resetting their
         password ends their sessions at once. Every change is recorded in the audit log.
       </PageHeader>
       {view}

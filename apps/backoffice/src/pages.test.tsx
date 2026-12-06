@@ -272,6 +272,23 @@ describe('staff', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Kim has a temporary password.')
     const resetCall = fetch.mock.calls.find(([u, init]) => init?.method === 'POST' && (u as string).endsWith('/s2/password'))
     expect(JSON.parse(resetCall?.[1]?.body as string)).toEqual({ password: 'another temporary one' })
+    // jackpot manager is ticked on its own, beside the main role, and kept when the main role changes
+    await user.click(within(screen.getByRole('row', { name: /kim@staff.local/ })).getByRole('button', { name: 'Change role' }))
+    const grant = screen.getByRole('dialog', { name: 'Role of Kim' })
+    expect(within(grant).getByRole('checkbox', { name: /^Jackpot manager/ })).not.toBeChecked()
+    await user.click(within(grant).getByRole('checkbox', { name: /^Jackpot manager/ }))
+    await user.click(within(grant).getByRole('button', { name: 'Save role' }))
+    expect(await screen.findByRole('row', { name: /kim@staff.local/ })).toHaveTextContent('Jackpot manager')
+    const puts = () => fetch.mock.calls.filter(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(puts().at(-1)?.[1]?.body as string)).toEqual({ roles: ['admin', 'jackpot_manager'] })
+    await user.click(within(screen.getByRole('row', { name: /kim@staff.local/ })).getByRole('button', { name: 'Change role' }))
+    const again = screen.getByRole('dialog', { name: 'Role of Kim' })
+    expect(within(again).getByRole('checkbox', { name: /^Jackpot manager/ })).toBeChecked()
+    await user.click(within(again).getByRole('radio', { name: /^Staff/ }))
+    await user.click(within(again).getByRole('button', { name: 'Save role' }))
+    await screen.findByRole('row', { name: /kim@staff.local/ })
+    await waitFor(() => { expect(JSON.parse(puts().at(-1)?.[1]?.body as string)).toEqual({ roles: ['staff', 'jackpot_manager'] }) })
+
     // nobody changes their own role or resets their own password here
     const alice = screen.getByRole('row', { name: /alice@staff.local/ })
     expect(within(alice).queryByRole('button', { name: 'Change role' })).not.toBeInTheDocument()
