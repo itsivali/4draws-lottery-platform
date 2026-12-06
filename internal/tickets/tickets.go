@@ -75,13 +75,14 @@ type Service struct {
 	wallet     Wallet
 	ledger     Ledger
 	audit      *audit.Writer
-	gate       *compliance.Gate // the operating mode (ADR 0027); nil allows everything (tests)
-	lowBalance error            // the wallet's insufficient-funds error
+	gate       *compliance.Gate       // the operating mode (ADR 0027); nil allows everything (tests)
+	lowBalance error                  // the wallet's insufficient-funds error
+	numbers    func() (string, error) // draws ticket numbers: NewNumber, replaced only by tests to force collisions
 }
 
 // NewService returns a Service. lowBalance is the wallet's error for a balance below the debit.
 func NewService(pool *pgxpool.Pool, clk clock.Clock, ids Identity, r RG, w Wallet, l Ledger, aw *audit.Writer, lowBalance error) *Service {
-	return &Service{pool: pool, clk: clk, ids: ids, rg: r, wallet: w, ledger: l, audit: aw, lowBalance: lowBalance}
+	return &Service{pool: pool, clk: clk, ids: ids, rg: r, wallet: w, ledger: l, audit: aw, lowBalance: lowBalance, numbers: NewNumber}
 }
 
 // WithGate makes purchases ask the operating mode (ADR 0027).
@@ -329,7 +330,7 @@ func (s *Service) Buy(ctx context.Context, userID string, quantity int, key stri
 // issue inserts one ticket under a fresh random number, drawing again in the (vanishingly rare) case of a collision.
 func (s *Service) issue(ctx context.Context, q *store.Queries, p store.InsertRaffleTicketParams) (string, string, error) {
 	for range MaxNumberAttempts {
-		n, err := NewNumber()
+		n, err := s.numbers()
 		if err != nil {
 			return "", "", err
 		}

@@ -33,8 +33,9 @@ import (
 
 // fakeBeacon answers any published round with deterministic randomness; verifying real beacons is drand's own test.
 type fakeBeacon struct {
-	down  atomic.Bool
-	calls atomic.Int32
+	down   atomic.Bool
+	forged atomic.Bool // the relays serve only beacons that do not verify
+	calls  atomic.Int32
 }
 
 func (*fakeBeacon) Chain() drand.Chain { return drand.Quicknet }
@@ -56,6 +57,9 @@ func (f *fakeBeacon) Fetch(_ context.Context, now time.Time, round uint64) (dran
 	}
 	if f.down.Load() {
 		return drand.Beacon{}, drand.ErrUnavailable
+	}
+	if f.forged.Load() { // as drand.Client does: a beacon that does not verify is never returned, whichever relay sent it
+		return drand.Beacon{}, drand.ErrInvalid
 	}
 	var r [8]byte
 	binary.BigEndian.PutUint64(r[:], round)
@@ -570,4 +574,109 @@ func TestDraw_TicketsAndFundingAfterTheCutOffStayForTheNextDraw(t *testing.T) {
 		t.Fatalf("the next day's jackpot holds %d", e.account(t, "PRIZE_POOL_DAILY"))
 	}
 	e.reconcileOK(t)
+}
+
+func TestOverdue_EveryLateStepIsReported(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	e.buy(t, e.player(t, 500), 1)
+	late := func(want string) draws.Late {
+		t.Helper()
+		ls, err := e.svc.Overdue(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range ls {
+			if l.DrawType == "daily" && l.PeriodStart == "2026-10-24" {
+				if want == "" || !strings.Contains(l.Problem, want) {
+					t.Fatalf("want %q, got %+v", want, l)
+				}
+				return l
+			}
+		}
+		if want != "" {
+			t.Fatalf("want %q, got nothing late in %+v", want, ls)
+		}
+		return draws.Late{}
+	}
+	late("") // nothing is due yet
+
+	e.clk.Set(nairobi(2026, 10, 25, 0, 40)) // 35 minutes past the freeze and the worker has not run
+	late("not frozen after its freeze time")
+
+	e.schedule(t)
+	d := e.draw(t, "daily", "2026-10-24", "frozen")
+	e.clk.Set(nairobi(2026, 10, 25, 8, 30)) // half an hour before the round, nobody has signed
+	if l := late("0 of 2 officials have signed"); l.Status != "frozen" {
+		t.Fatalf("status %s", l.Status)
+	}
+
+	for _, o := range []string{"operator:a", "operator:b"} {
+		if _, err := e.svc.Sign(ctx, d.ID, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.clk.Set(nairobi(2026, 10, 25, 9, 40)) // the round is out and the draw was not conducted
+	late("has not been conducted")
+
+	e.schedule(t)
+	e.draw(t, "daily", "2026-10-24", "conducted")
+	e.clk.Set(nairobi(2026, 10, 26, 9, 30)) // a day after the round, still unapproved
+	late("awaits approval by two officials")
+}
+
+func TestSchedule_ADrandOutageOrAForgedBeaconConductsNothing(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	e.buy(t, e.player(t, 500), 1)
+	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
+	e.schedule(t)
+	d := e.draw(t, "daily", "2026-10-24", "frozen")
+	for _, o := range []string{"operator:a", "operator:b"} {
+		if _, err := e.svc.Sign(ctx, d.ID, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// drand is down when the round is due: the schedule waits and tries again, it does not fail or void
+	e.beacon.down.Store(true)
+	e.clk.Set(nairobi(2026, 10, 25, 9, 1))
+	e.schedule(t)
+	e.draw(t, "daily", "2026-10-24", "signed")
+
+	// a beacon that does not verify is refused: the step fails, loudly, and nothing is conducted
+	e.beacon.down.Store(false)
+	e.beacon.forged.Store(true)
+	if err := e.svc.Schedule(ctx); err == nil || !strings.Contains(err.Error(), d.ID) {
+		t.Fatalf("a forged beacon was accepted: %v", err)
+	}
+	e.draw(t, "daily", "2026-10-24", "signed")
+
+	// once drand answers honestly the draw is conducted from the round fixed at freeze
+	e.beacon.forged.Store(false)
+	e.schedule(t)
+	if c := e.draw(t, "daily", "2026-10-24", "conducted"); c.BeaconRound != d.BeaconRound || len(c.Results) != 1 {
+		t.Fatalf("conducted %+v", c)
+	}
+	e.reconcileOK(t)
+}
+
+func TestSignAndApprove_OnlyAtTheirOwnStepAndInTime(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, nairobi(2026, 10, 24, 12, 0))
+	e.buy(t, e.player(t, 500), 1)
+	open := e.draw(t, "daily", "2026-10-24", "open")
+	if _, err := e.svc.Sign(ctx, open.ID, "operator:a"); !errors.Is(err, draws.ErrState) {
+		t.Fatalf("an open draw was signed: %v", err)
+	}
+	e.clk.Set(nairobi(2026, 10, 25, 0, 6))
+	e.schedule(t)
+	d := e.draw(t, "daily", "2026-10-24", "frozen")
+	if _, err := e.svc.Approve(ctx, d.ID, "operator:c"); !errors.Is(err, draws.ErrState) {
+		t.Fatalf("a draw with no result was approved: %v", err)
+	}
+	// once the round is out it is too late to sign: the randomness is public
+	e.clk.Set(nairobi(2026, 10, 25, 9, 0))
+	if _, err := e.svc.Sign(ctx, d.ID, "operator:a"); !errors.Is(err, draws.ErrTooLate) {
+		t.Fatalf("signed after the round: %v", err)
+	}
 }

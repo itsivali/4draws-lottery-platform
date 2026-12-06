@@ -90,6 +90,8 @@ func TestReconcile_CatchesEveryKindOfTampering(t *testing.T) {
 		"company changed":    {`UPDATE draws.draws SET company_share_kes = company_share_kes - 5 WHERE id = $1`, "pool_figures"},
 		"award journal gone": {`DELETE FROM ledger.ledger_entries WHERE journal_id = (SELECT id FROM ledger.ledger_journals WHERE kind = 'prize_award' AND reference_id = $1)`, "journal_mismatch"},
 		"certificate edited": {`UPDATE draws.draws SET certificate_json = replace(certificate_json::text, '"entries":6', '"entries":7')::json WHERE id = $1`, "certificate_hash_mismatch"},
+		"seed swapped":       {`UPDATE draws.draws SET revealed_seed = repeat('0', 64) WHERE id = $1`, "certificate_vs_draw"},
+		"certificate broken": {`UPDATE draws.draws SET certificate_json = '"not a certificate"'::jsonb WHERE id = $1`, "certificate_unreadable"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t, nairobi(2026, 10, 24, 12, 0))

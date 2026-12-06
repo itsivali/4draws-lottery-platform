@@ -339,3 +339,163 @@ func TestSavePlan_TheSplitAndEveryPoolRuleTakeEffectTogether(t *testing.T) {
 		t.Fatalf("reconciliation %+v %v", r, err)
 	}
 }
+
+// refuseSpend stands in for the responsible-gambling spending limits: it refuses any purchase over a ceiling.
+type refuseSpend struct{ ceiling int64 }
+
+var errOverLimit = errors.New("over the player's spending limit")
+
+func (r refuseSpend) AssertCanSpend(_ context.Context, _ pgx.Tx, _ string, amount int64) error {
+	if amount > r.ceiling {
+		return errOverLimit
+	}
+	return nil
+}
+
+func TestBuy_SpendingLimitsAndALowBalanceRefuseWithNothingCharged(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	e.svc.WithSpendLimits(refuseSpend{ceiling: 100})
+	u := e.player(t, 500)
+	if _, err := e.svc.Buy(ctx, u, 3, "over"); !errors.Is(err, errOverLimit) {
+		t.Fatalf("KES 150 over a KES 100 limit: %v", err)
+	}
+	if p, err := e.svc.Buy(ctx, u, 2, "within"); err != nil || p.TotalKES != 100 {
+		t.Fatalf("within the limit: %+v %v", p, err)
+	}
+	poor := e.player(t, 30)
+	if _, err := e.svc.Buy(ctx, poor, 1, "short"); !errors.Is(err, tickets.ErrInsufficientFunds) {
+		t.Fatalf("KES 30 for a KES 50 ticket: %v", err)
+	}
+	if e.balance(t, u) != 400 || e.balance(t, poor) != 30 || e.count(t, `SELECT count(*) FROM tickets.tickets`) != 2 {
+		t.Fatal("a refused purchase charged or issued something")
+	}
+	if r, err := e.svc.Reconcile(ctx); err != nil || !r.OK {
+		t.Fatalf("reconciliation %+v %v", r, err)
+	}
+}
+
+func TestReads_ConfigsCurrentAndRefusedLookups(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	cs, err := e.svc.Configs(ctx)
+	if err != nil || len(cs) != 1 || cs[0].Version != 1 || cs[0].DailyKES != 14 || cs[0].OperatorKES != 10 {
+		t.Fatalf("configs %+v %v", cs, err)
+	}
+	// without a player: the whole day's allowance
+	if cfg, left, err := e.svc.Current(ctx, ""); err != nil || cfg.Version != 1 || left != cfg.MaxPerDay {
+		t.Fatalf("current %+v %d %v", cfg, left, err)
+	}
+	u := e.player(t, 500)
+	p, err := e.svc.Buy(ctx, u, 1, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Get(ctx, u, "0000-0000-0000"); err == nil {
+		t.Fatal("a ticket that does not exist was found")
+	}
+	if _, err := e.svc.GetAny(ctx, "not-a-ticket"); err == nil {
+		t.Fatal("GetAny found nothing as something")
+	}
+	if got, err := e.svc.GetAny(ctx, p.Tickets[0].Number); err != nil || got.ID != p.Tickets[0].ID {
+		t.Fatalf("by number %+v %v", got, err)
+	}
+	if _, err := e.svc.List(ctx, u, 10, "not a cursor"); !errors.Is(err, tickets.ErrBadCursor) {
+		t.Fatalf("a bad cursor: %v", err)
+	}
+	if _, err := e.svc.Refund(ctx, p.Tickets[0].ID, " ", "reason"); !errors.Is(err, tickets.ErrOperator) {
+		t.Fatalf("a refund without an operator: %v", err)
+	}
+	if _, err := e.svc.Refund(ctx, p.Tickets[0].ID, "staff:admin", " "); !errors.Is(err, tickets.ErrReason) {
+		t.Fatalf("a refund without a reason: %v", err)
+	}
+	if _, err := e.svc.NewConfig(ctx, tickets.Config{PriceKES: 50, DailyKES: 50, MaxPerPurchase: 1, MaxPerDay: 1}, " ", "x"); !errors.Is(err, tickets.ErrOperator) {
+		t.Fatalf("a configuration without an operator: %v", err)
+	}
+	// four rules, but one of an unknown type in place of the quarterly
+	plan := middlePlan(time.Time{})
+	plan.Rules[3].DrawType = "yearly"
+	if _, _, err := e.svc.SavePlan(ctx, plan, "staff:admin", "x"); !errors.Is(err, tickets.ErrPlan) {
+		t.Fatalf("a plan without a quarterly rule: %v", err)
+	}
+}
+
+// tamper changes rows as the database owner with triggers off, the way only an attacker with superuser could.
+func (e *env) tamper(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	ctx := context.Background()
+	c, err := e.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Release()
+	if _, err := c.Exec(ctx, "RESET ROLE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Exec(ctx, "SET session_replication_role = replica"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Exec(ctx, sql, args...)
+	_, _ = c.Exec(ctx, "SET session_replication_role = origin")
+	_, _ = c.Exec(ctx, "SET ROLE app_api")
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReconcile_CatchesTicketsTamperedWith(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sql  string
+		want string
+	}{
+		"a draw dropped":         {`DELETE FROM tickets.ticket_draws WHERE draw_type = 'weekly'`, "tickets_without_four_draws"},
+		"refunded on paper only": {`UPDATE tickets.tickets SET status = 'refunded', refunded_at = now(), refund_reason = 'x', refunded_by = 'x'`, "refund_mismatch"},
+		"clearing left holding": {`INSERT INTO ledger.ledger_entries (journal_id, account_id, direction, amount_kes)
+			SELECT (SELECT id FROM ledger.ledger_journals WHERE kind = 'ticket_purchase' LIMIT 1), id, 'C', 5 FROM ledger.ledger_accounts WHERE code = 'TICKET_SALES_CLEARING'`, "clearing_not_empty"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			e := setup(t)
+			if _, err := e.svc.Buy(ctx, e.player(t, 500), 2, "k"); err != nil {
+				t.Fatal(err)
+			}
+			e.tamper(t, tc.sql)
+			r, err := e.svc.Reconcile(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.OK || len(r.Mismatches[tc.want]) == 0 {
+				t.Fatalf("want %s, got %+v", tc.want, r.Mismatches)
+			}
+		})
+	}
+}
+
+func TestBuy_DebtAndTwoSplitsForOneInstantAreRefused(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	owes := e.player(t, 500)
+	// a reversed top-up left KES 20 owed
+	e.tamper(t, `INSERT INTO ledger.ledger_entries (journal_id, account_id, direction, amount_kes, user_id)
+		SELECT (SELECT id FROM ledger.ledger_journals ORDER BY created_at LIMIT 1), id, 'D', 20, $1 FROM ledger.ledger_accounts WHERE code = 'PLAYER_DEBT'`, owes)
+	if _, err := e.svc.Buy(ctx, owes, 1, "in-debt"); !errors.Is(err, tickets.ErrInDebt) {
+		t.Fatalf("a player in debt bought: %v", err)
+	}
+
+	if e.balance(t, owes) != 500 {
+		t.Fatal("a refused purchase charged")
+	}
+
+	// two splits cannot start at the same instant: the second is refused whole
+	at := time.Date(2030, 2, 1, 0, 0, 0, 0, time.UTC)
+	if _, _, err := e.svc.SavePlan(ctx, middlePlan(at), "staff:admin", "first"); err != nil {
+		t.Fatal(err)
+	}
+	rules := e.count(t, `SELECT count(*) FROM draws.pool_rules`)
+	if _, _, err := e.svc.SavePlan(ctx, middlePlan(at), "staff:admin", "second"); !errors.Is(err, tickets.ErrConfig) {
+		t.Fatalf("a second split from the same instant: %v", err)
+	}
+	if e.count(t, `SELECT count(*) FROM draws.pool_rules`) != rules {
+		t.Fatal("the refused split left pool rules behind")
+	}
+}
