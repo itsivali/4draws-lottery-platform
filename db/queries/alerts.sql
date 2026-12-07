@@ -145,3 +145,10 @@ SELECT id, amount_requested_kes, msisdn, claimed_receipt, claim_status, claim_no
 FROM payments.payments
 WHERE claim_status IN ('claimed','checking','unverified') AND claimed_at IS NOT NULL
 ORDER BY claimed_at, id;
+
+-- name: PromptsAnsweredBetween :one
+-- STK prompts Safaricom accepted in a window, and how many of them M-Pesa has answered (a callback): none answered
+-- out of several means the prompts are not reaching phones
+SELECT count(*)::int AS sent, count(*) FILTER (WHERE raw_callback IS NOT NULL)::int AS answered
+FROM payments.payments
+WHERE checkout_request_id IS NOT NULL AND created_at >= sqlc.arg(since)::timestamptz AND created_at < sqlc.arg(before)::timestamptz;

@@ -165,6 +165,7 @@ class TopUp {
     required this.amountConfirmedKes,
     required this.createdAt,
     this.claim,
+    this.reason,
   });
 
   factory TopUp.fromJson(JsonObject j) => TopUp(
@@ -177,10 +178,15 @@ class TopUp {
       final c? => ReceiptClaim.fromJson(c),
       null => null,
     },
+    reason: j.raw['reason'] as String?,
   );
 
   final String id;
   final TopUpStatus status;
+
+  /// Why a failed or unconfirmed top-up did not credit (cancelled, no_answer, wrong_pin, mpesa_busy, ...); null
+  /// otherwise and from servers before it.
+  final String? reason;
   final int amountRequestedKes;
 
   /// What M-Pesa confirmed the player paid (gross, before excise); null until credited.

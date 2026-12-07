@@ -414,8 +414,15 @@ func TestTopUp_ACancelledPromptFailsAndCreditsNothing(t *testing.T) {
 	e.mock.SetNextFault(darajamock.Fault{ResultCode: 1032})
 	tu := e.topUp(t, user, 100)
 	e.pushAndComplete(t)
-	if got := e.get(t, user, tu.ID); got.Status != payments.StatusFailed {
+	if got := e.get(t, user, tu.ID); got.Status != payments.StatusFailed || got.Reason != payments.ReasonCancelled {
 		t.Fatalf("payment = %+v", got)
+	}
+	// the list and the recent top-ups say why too
+	if list, err := e.svc.List(context.Background(), user, 5); err != nil || len(list) != 1 || list[0].Reason != payments.ReasonCancelled {
+		t.Fatalf("list %+v %v", list, err)
+	}
+	if recent, err := e.svc.Recent(context.Background(), user); err != nil || len(recent) != 1 || recent[0].Reason != payments.ReasonCancelled {
+		t.Fatalf("recent %+v %v", recent, err)
 	}
 	if st, _ := e.status(t, tu.ID); st != "cancelled" {
 		t.Fatalf("status = %s", st)

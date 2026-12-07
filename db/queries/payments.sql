@@ -258,14 +258,16 @@ SELECT trans_id FROM payments.c2b_confirmations WHERE conflicting AND status = '
 
 -- What a player's live stream starts from: payments still being settled, and those that changed recently.
 -- name: RecentPayments :many
-SELECT id, status, amount_requested_kes, amount_confirmed_kes, created_at, claimed_receipt, claim_status, claim_note
+SELECT id, status, amount_requested_kes, amount_confirmed_kes, created_at, claimed_receipt, claim_status, claim_note,
+       failure_reason, result_code
 FROM payments.payments
 WHERE user_id = sqlc.arg(user_id)
   AND (updated_at >= sqlc.arg(since) OR status IN ('initiated','stk_sent','callback_received','verified'))
 ORDER BY created_at DESC LIMIT 20;
 
 -- name: ListPayments :many
-SELECT id, status, amount_requested_kes, amount_confirmed_kes, created_at, claimed_receipt, claim_status, claim_note
+SELECT id, status, amount_requested_kes, amount_confirmed_kes, created_at, claimed_receipt, claim_status, claim_note,
+       failure_reason, result_code
 FROM payments.payments
 WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(lim);

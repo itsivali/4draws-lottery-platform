@@ -163,6 +163,26 @@ void main() {
     await t.pumpAndSettle();
   });
 
+  testWidgets('a failed top-up says why, in M-Pesa\'s terms', (t) async {
+    final backend = FakeBackend()
+      ..topUpOutcome = 'failed'
+      ..topUpReason = 'no_answer';
+    await pumpApp(t, backend, size: const Size(390, 1600));
+    await t.tap(find.text('Wallet').last);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Top up'));
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextFormField, 'Amount'), '500');
+    await t.tap(find.widgetWithText(FilledButton, 'Continue'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Send M-Pesa prompt'));
+    await pumpUntilFound(t, find.text('Not completed'), step: const Duration(milliseconds: 500));
+    expect(find.textContaining('was not answered in time, or did not reach your phone'), findsOneWidget);
+    expect(find.textContaining('Usually nothing was taken'), findsNothing);
+    expect(backend.balance, 1000);
+    await t.pumpAndSettle();
+  });
+
   testWidgets('a loss limit counts prizes won and stops a purchase that could go over it', (t) async {
     final backend = FakeBackend()
       ..ticketsToday = 4

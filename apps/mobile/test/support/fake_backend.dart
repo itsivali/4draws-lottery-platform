@@ -101,8 +101,12 @@ class FakeBackend {
   /// How many status checks a top-up stays pending for before it is credited (null: stays pending).
   int? topUpPendingPolls = 2;
 
-  /// How a top-up ends after [topUpPendingPolls]: `credited` (default) or `unconfirmed` (M-Pesa never confirmed it).
+  /// How a top-up ends after [topUpPendingPolls]: `credited` (default), `unconfirmed` (M-Pesa never confirmed it) or
+  /// `failed`, each but the first with [topUpReason] when set.
   String topUpOutcome = 'credited';
+
+  /// Why a top-up that did not credit failed, as the server says it (`no_answer`, `mpesa_busy`, ...).
+  String? topUpReason;
 
   /// What M-Pesa says about a receipt the player gives for an uncredited top-up, on the next read: `confirmed`
   /// (credited), `unverified` (left for the team) or `checking` (no answer yet).
@@ -611,8 +615,8 @@ class FakeBackend {
       final polls = _topUpPolls[id] = _topUpPolls[id]! + 1;
       if (topUpPendingPolls != null && polls >= topUpPendingPolls! && t['status'] == 'pending') {
         final amount = t['amount_requested_kes']! as int;
-        if (topUpOutcome == 'unconfirmed') {
-          topUps[id] = topUpJson(id: id, status: 'unconfirmed', amount: amount);
+        if (topUpOutcome == 'unconfirmed' || topUpOutcome == 'failed') {
+          topUps[id] = {...topUpJson(id: id, status: topUpOutcome, amount: amount), 'reason': ?topUpReason};
         } else {
           topUps[id] = topUpJson(id: id, status: 'credited', amount: amount, confirmed: amount);
           balance += amount; // the operator pays the deposit excise

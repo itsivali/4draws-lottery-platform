@@ -5111,6 +5111,14 @@ components:
         next_top_up_in_s:
           type: integer
           description: On a new top-up only, seconds until another prompt may be asked for (the top-up cooldown).
+        reason:
+          type: string
+          enum: [cancelled, no_answer, wrong_pin, insufficient_funds, declined, mpesa_refused, mpesa_busy, mpesa_unreachable, no_reply, not_allowed, unconfirmed]
+          description: |
+            Why a failed or unconfirmed top-up did not credit; absent otherwise. From M-Pesa's result code where it
+            gave one (1032 cancelled, 1037 no_answer, 2001 wrong_pin, 1 insufficient_funds), else from what the
+            platform saw: mpesa_refused, mpesa_busy and mpesa_unreachable when the prompt could not be sent, no_reply
+            when it was sent but M-Pesa never said what happened.
         receipt_claim:
           type: object
           description: |

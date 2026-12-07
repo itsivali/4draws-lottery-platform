@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -503,5 +504,45 @@ func TestTopUpsCheck_ReceiptClaimsMpesaDidNotConfirmReachAPerson(t *testing.T) {
 	}
 	if n := len(e.inbox.got); n < 2 {
 		t.Fatalf("both claim alerts resolve: %v", kindsOf(e.inbox.got))
+	}
+}
+
+func TestTopUpsCheck_PromptsSafaricomAcceptedButNobodyAnsweredPage(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	svc := e.service(alerts.TopUpsCheck(e.pool, e.clk, 15*time.Minute, alerts.DefaultThresholds()))
+	user := seed(t, e, "254705000002")
+	at := now(t, e)
+	prompt := func(key string, ago time.Duration) {
+		exec(t, e, `INSERT INTO payments.payments (user_id, channel, status, amount_requested_kes, msisdn, idempotency_key, checkout_request_id,
+			failure_reason, created_at, updated_at)
+			VALUES ($1, 'stk', 'unconfirmed', 50, '254705000002', $2, 'ws_CO_'||$2, 'still_pending_at_expiry', $3, $3)`, user, key, at.Add(-ago))
+	}
+	prompt("p1", 10*time.Minute)
+	prompt("p2", 20*time.Minute)
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.inbox.take(); len(got) != 0 {
+		t.Fatalf("two unanswered prompts are not yet a pattern: %v", got)
+	}
+	prompt("p3", 30*time.Minute)
+	prompt("p0", 2*time.Hour) // outside the hour: not counted
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := kindsOf(e.inbox.got)
+	e.inbox.take()
+	a := got["raised "+alerts.KindPromptsUnanswered]
+	if a.Alert.Severity != alerts.Page || !strings.Contains(a.Alert.Summary, "3 M-Pesa prompts") {
+		t.Fatalf("unanswered prompts %+v (all: %v)", a.Alert, got)
+	}
+	// one answer is enough: M-Pesa is reaching phones
+	exec(t, e, `UPDATE payments.payments SET raw_callback = '{}' WHERE idempotency_key = 'p2'`)
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.inbox.take(); !slices.Contains(got, "resolved "+alerts.KindPromptsUnanswered) {
+		t.Fatalf("not resolved after an answer: %v", got)
 	}
 }

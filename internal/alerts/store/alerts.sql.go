@@ -699,6 +699,31 @@ func (q *Queries) PendingTopUpsStartedBefore(ctx context.Context, before time.Ti
 	return items, nil
 }
 
+const promptsAnsweredBetween = `-- name: PromptsAnsweredBetween :one
+SELECT count(*)::int AS sent, count(*) FILTER (WHERE raw_callback IS NOT NULL)::int AS answered
+FROM payments.payments
+WHERE checkout_request_id IS NOT NULL AND created_at >= $1::timestamptz AND created_at < $2::timestamptz
+`
+
+type PromptsAnsweredBetweenParams struct {
+	Since  time.Time
+	Before time.Time
+}
+
+type PromptsAnsweredBetweenRow struct {
+	Sent     int32
+	Answered int32
+}
+
+// STK prompts Safaricom accepted in a window, and how many of them M-Pesa has answered (a callback): none answered
+// out of several means the prompts are not reaching phones
+func (q *Queries) PromptsAnsweredBetween(ctx context.Context, arg PromptsAnsweredBetweenParams) (PromptsAnsweredBetweenRow, error) {
+	row := q.db.QueryRow(ctx, promptsAnsweredBetween, arg.Since, arg.Before)
+	var i PromptsAnsweredBetweenRow
+	err := row.Scan(&i.Sent, &i.Answered)
+	return i, err
+}
+
 const raiseAlert = `-- name: RaiseAlert :one
 INSERT INTO audit.alerts (kind, subject, severity, freezes, summary, details, first_seen_at, last_seen_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
