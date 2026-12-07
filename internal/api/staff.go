@@ -66,6 +66,8 @@ type StaffServices struct {
 	Gate *compliance.Gate
 	// AML is transaction monitoring (ADR 0033): its cases, holds and rule settings.
 	AML *aml.Service
+	// Register is the compliance register (ADR 0049): requirements, evidence and licences; nil answers 503.
+	Register *compliance.Register
 }
 
 type staffKey struct{}
@@ -271,6 +273,7 @@ func (h *handlers) mountStaff(r chi.Router) {
 
 	r.With(anyStaff).Get("/players", h.staffPlayers)
 	h.mountAML(r, anyStaff, admin)
+	h.mountRegister(r, anyStaff, admin)
 	r.With(anyStaff).Get("/players/{user}", h.needs(h.StaffServices.Oversight != nil, "Players", h.staffPlayer))
 	r.With(anyStaff).Get("/players/{user}/export", h.needs(h.StaffServices.Oversight != nil, "Players", h.staffPlayerExport))
 	r.With(anyStaff).Post("/players/{user}/suspend", h.staffSuspend(true))

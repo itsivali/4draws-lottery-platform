@@ -546,3 +546,44 @@ func TestTopUpsCheck_PromptsSafaricomAcceptedButNobodyAnsweredPage(t *testing.T)
 		t.Fatalf("not resolved after an answer: %v", got)
 	}
 }
+
+func TestRegisterCheck_LicencesNearExpiryWarnExpiredOnesPageReviewsOverdueWarn(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	svc := e.service(alerts.RegisterCheck(e.pool, e.clk))
+	at := now(t, e)
+	day := func(d int) string { return at.AddDate(0, 0, d).Format("2006-01-02") }
+	exec(t, e, `INSERT INTO compliance.licences (name, issuer, status, expires_on, created_at, updated_at, updated_by) VALUES
+		('Soon', 'GRA', 'active', $1::date, now(), now(), 'test'),
+		('Gone', 'GRA', 'active', $2::date, now(), now(), 'test'),
+		('Far', 'GRA', 'active', $3::date, now(), now(), 'test'),
+		('Old, already recorded expired', 'GRA', 'expired', $2::date, now(), now(), 'test')`, day(30), day(-3), day(200))
+	exec(t, e, `UPDATE compliance.requirements SET review_due = $1::date, owner = 'Counsel' WHERE id = 'GCA-16'`, day(-1))
+	exec(t, e, `UPDATE compliance.requirements SET review_due = $1::date WHERE id = 'TAX-01'`, day(-1)) // not applicable: no review
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var soon, gone, review []alerts.Message
+	for _, m := range e.inbox.got {
+		if m.Event != "raised" {
+			continue
+		}
+		switch m.Alert.Kind {
+		case alerts.KindLicenceExpiring:
+			soon = append(soon, m)
+		case alerts.KindLicenceExpired:
+			gone = append(gone, m)
+		case alerts.KindReviewOverdue:
+			review = append(review, m)
+		}
+	}
+	if len(soon) != 1 || soon[0].Alert.Severity != alerts.Warn || !strings.Contains(soon[0].Alert.Summary, "Soon expires in 30 days") {
+		t.Fatalf("expiring %+v", soon)
+	}
+	if len(gone) != 1 || gone[0].Alert.Severity != alerts.Page || !strings.Contains(gone[0].Alert.Summary, "Gone expired 3 days ago") {
+		t.Fatalf("expired %+v", gone)
+	}
+	if len(review) != 1 || review[0].Alert.Subject != "GCA-16" || !strings.Contains(review[0].Alert.Summary, "Counsel should review it") {
+		t.Fatalf("reviews %+v", review)
+	}
+}

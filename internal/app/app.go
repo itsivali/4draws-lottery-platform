@@ -297,6 +297,7 @@ func (a *App) staff(ctx context.Context, sh shared, base services) (staff.Authen
 		Alerts: a.alertsOn(pool, svc.draws), Members: members, Finance: finance.NewService(pool, sh.clk, sh.aw), Metrics: metrics.NewService(pool, sh.clk),
 		Oversight: oversight.NewService(pool, sh.clk, oversightSettings(sh.cfg)), Jobs: oversight.NewJobControl(pool, sh.insertOnly, sh.aw), RG: svc.rg, Gate: svc.gate, AML: svc.aml,
 		AuditChain: audit.NewChain(pool, sh.clk, audit.ChainKey(sh.cfg.API.AuthKey)),
+		Register:   compliance.NewRegister(pool, sh.clk, sh.aw),
 	}, nil
 }
 
@@ -515,6 +516,7 @@ func AlertChecks(pool *pgxpool.Pool, clk clock.Clock, ds *draws.Service, all con
 		alerts.JobsCheck(pool, clk, th),
 		alerts.KYCQueueCheck(pool, clk, th),
 		alerts.ClosuresCheck(pool, clk, th),
+		alerts.RegisterCheck(pool, clk),
 		OperatingCheck(compliance.NewGate(pool, clk, audit.NewWriter(), compliance.Config{Mode: compliance.Mode(all.Operating.Mode),
 			LicenceReference: all.Operating.LicenceReference})),
 	}

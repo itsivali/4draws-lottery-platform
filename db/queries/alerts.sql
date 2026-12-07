@@ -152,3 +152,14 @@ ORDER BY claimed_at, id;
 SELECT count(*)::int AS sent, count(*) FILTER (WHERE raw_callback IS NOT NULL)::int AS answered
 FROM payments.payments
 WHERE checkout_request_id IS NOT NULL AND created_at >= sqlc.arg(since)::timestamptz AND created_at < sqlc.arg(before)::timestamptz;
+-- name: LicencesExpiringBy :many
+-- licences held (or being renewed) that expire on or before a date (ADR 0049)
+SELECT id, name, issuer, reference, status, expires_on FROM compliance.licences
+WHERE status IN ('active','renewal_due') AND expires_on IS NOT NULL AND expires_on <= sqlc.arg(by)::date
+ORDER BY expires_on;
+
+-- name: RequirementReviewsOverdue :many
+-- requirements whose review date has passed (those externally approved or not applicable need none)
+SELECT id, requirement, owner, review_due FROM compliance.requirements
+WHERE review_due IS NOT NULL AND review_due < sqlc.arg(today)::date AND status NOT IN ('externally_approved','not_applicable')
+ORDER BY review_due, id;

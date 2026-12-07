@@ -278,6 +278,56 @@ export interface Reconciliation {
   totals: Record<string, number> | null
 }
 
+/** One requirement of the compliance register (ADR 0049). */
+export interface Requirement {
+  id: string
+  area: string
+  requirement: string
+  source: string
+  basis: string
+  kind: string
+  control: string
+  status: string
+  owner: string
+  /** YYYY-MM-DD */
+  review_due: string | null
+  notes: string
+  updated_at: string
+  updated_by: string
+  evidence: number
+}
+
+/** A kept change: each field's value before and after, and why. */
+export interface ChangeRecord {
+  id: number
+  changes: Record<string, [unknown, unknown]>
+  reason: string
+  changed_by: string
+  at: string
+}
+
+export interface RequirementDetail extends Requirement {
+  evidence_list: { id: string; title: string; location: string; sha256: string | null; added_by: string; added_at: string }[]
+  history: ChangeRecord[]
+}
+
+/** A licence, permit or registration (ADR 0049). */
+export interface Licence {
+  id: string
+  name: string
+  issuer: string
+  reference: string
+  status: string
+  issued_on: string | null
+  expires_on: string | null
+  document_location: string
+  document_sha256: string | null
+  notes: string
+  created_at: string
+  updated_at: string
+  updated_by: string
+}
+
 /** A check of the audit log's chain (ADR 0048). */
 export interface AuditChainReport {
   ran_at: string

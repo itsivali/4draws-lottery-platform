@@ -248,6 +248,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		Audit:    aw,
 		// the chain as the app keys it, on the database's clock as in the app (audit rows are dated by the database)
 		AuditChain: audit.NewChain(staffPool, clock.Postgres{}, audit.ChainKey([]byte("0123456789abcdef0123456789abcdef"))),
+		Register:   compliance.NewRegister(staffPool, clk, aw),
 		Gate:       sGate,
 		Members:    staff.NewService(staffPool, clk, staffIDTokens{}, aw, []byte("staff-pepper")),
 		Metrics:    metrics.NewService(staffPool, clk),
@@ -261,7 +262,8 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 			alerts.PayoutsCheck(staffPool, clk, alerts.DefaultThresholds()),
 			alerts.JobsCheck(staffPool, clk, alerts.DefaultThresholds()),
 			alerts.KYCQueueCheck(staffPool, clk, alerts.DefaultThresholds()),
-			alerts.ClosuresCheck(staffPool, clk, alerts.DefaultThresholds())),
+			alerts.ClosuresCheck(staffPool, clk, alerts.DefaultThresholds()),
+			alerts.RegisterCheck(staffPool, clk)),
 	}
 	staffAuth := &fakeStaff{members: map[string]staff.Member{}}
 	deps := api.Deps{

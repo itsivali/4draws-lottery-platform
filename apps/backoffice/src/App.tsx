@@ -1,6 +1,6 @@
 import {
   Banknote, Bell, ChartSpline, ChevronsUpDown, Coins, Gauge, History, IdCard, KeyRound, Landmark, LayoutDashboard, LogOut, Receipt, Search, Siren, Smartphone, Ticket,
-  ShieldAlert, Trophy, UserPen, UserRound, UserX, Users, Wallet,
+  ShieldAlert, ClipboardCheck, Trophy, UserPen, UserRound, UserX, Users, Wallet,
 } from 'lucide-react'
 import { useEffect, useState, type ComponentType } from 'react'
 import { BrandGlyph } from './components/BrandGlyph'
@@ -14,6 +14,7 @@ import { ActivityPage } from './pages/Activity'
 import { AlertsPage } from './pages/Alerts'
 import { ClosuresPage } from './pages/Closures'
 import { CompliancePage } from './pages/Compliance'
+import { RegisterPage } from './pages/Register'
 import { DrawsPage } from './pages/Draws'
 import { FinancePage } from './pages/Finance'
 import { KycPage } from './pages/Kyc'
@@ -58,6 +59,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   '/alerts': AlertsPage,
   '/closures': ClosuresPage,
   '/compliance': CompliancePage,
+  '/register': RegisterPage,
 }
 
 const icons: Record<string, ComponentType<{ className?: string }>> = {
@@ -77,6 +79,7 @@ const icons: Record<string, ComponentType<{ className?: string }>> = {
   '/alerts': Bell,
   '/closures': UserX,
   '/compliance': ShieldAlert,
+  '/register': ClipboardCheck,
   '/staff': Users,
 }
 
@@ -87,7 +90,7 @@ const groups: { label: string; paths: string[] }[] = [
   { label: 'Raffle', paths: ['/tickets', '/draws', '/jackpots'] },
   { label: 'Players', paths: ['/players', '/kyc', '/compliance', '/closures'] },
   { label: 'Operations', paths: ['/alerts', '/system'] },
-  { label: 'Administration', paths: ['/staff', '/activity'] },
+  { label: 'Administration', paths: ['/staff', '/register', '/activity'] },
 ]
 
 /** The Google account's photo (ADR 0035) over the member's initials, which show when there is none or it fails. */

@@ -8,6 +8,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const areaPaused = `-- name: AreaPaused :one
@@ -130,6 +132,34 @@ func (q *Queries) InsertAreaSwitch(ctx context.Context, arg InsertAreaSwitchPara
 	return id, err
 }
 
+const insertEvidence = `-- name: InsertEvidence :one
+INSERT INTO compliance.requirement_evidence (requirement_id, title, location, sha256, added_by, added_at)
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING id
+`
+
+type InsertEvidenceParams struct {
+	RequirementID string
+	Title         string
+	Location      string
+	Sha256        *string
+	AddedBy       string
+	AddedAt       time.Time
+}
+
+func (q *Queries) InsertEvidence(ctx context.Context, arg InsertEvidenceParams) (string, error) {
+	row := q.db.QueryRow(ctx, insertEvidence,
+		arg.RequirementID,
+		arg.Title,
+		arg.Location,
+		arg.Sha256,
+		arg.AddedBy,
+		arg.AddedAt,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertGeoSignal = `-- name: InsertGeoSignal :exec
 INSERT INTO compliance.geo_signals (user_id, action, country, refused, observed_at)
 VALUES ($1, $2, $3, $4, $5)
@@ -149,6 +179,70 @@ func (q *Queries) InsertGeoSignal(ctx context.Context, arg InsertGeoSignalParams
 		arg.Action,
 		arg.Country,
 		arg.Refused,
+		arg.At,
+	)
+	return err
+}
+
+const insertLicence = `-- name: InsertLicence :one
+INSERT INTO compliance.licences (name, issuer, reference, status, issued_on, expires_on, document_location, document_sha256,
+  notes, created_at, updated_at, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6,
+  $7, $8, $9, $10, $10, $11)
+RETURNING id
+`
+
+type InsertLicenceParams struct {
+	Name             string
+	Issuer           string
+	Reference        string
+	Status           string
+	IssuedOn         pgtype.Date
+	ExpiresOn        pgtype.Date
+	DocumentLocation string
+	DocumentSha256   *string
+	Notes            string
+	At               time.Time
+	By               string
+}
+
+func (q *Queries) InsertLicence(ctx context.Context, arg InsertLicenceParams) (string, error) {
+	row := q.db.QueryRow(ctx, insertLicence,
+		arg.Name,
+		arg.Issuer,
+		arg.Reference,
+		arg.Status,
+		arg.IssuedOn,
+		arg.ExpiresOn,
+		arg.DocumentLocation,
+		arg.DocumentSha256,
+		arg.Notes,
+		arg.At,
+		arg.By,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertLicenceChange = `-- name: InsertLicenceChange :exec
+INSERT INTO compliance.licence_changes (licence_id, changes, reason, changed_by, at) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertLicenceChangeParams struct {
+	LicenceID string
+	Changes   []byte
+	Reason    string
+	ChangedBy string
+	At        time.Time
+}
+
+func (q *Queries) InsertLicenceChange(ctx context.Context, arg InsertLicenceChangeParams) error {
+	_, err := q.db.Exec(ctx, insertLicenceChange,
+		arg.LicenceID,
+		arg.Changes,
+		arg.Reason,
+		arg.ChangedBy,
 		arg.At,
 	)
 	return err
@@ -228,6 +322,29 @@ func (q *Queries) InsertModeChange(ctx context.Context, arg InsertModeChangePara
 	return id, err
 }
 
+const insertRequirementChange = `-- name: InsertRequirementChange :exec
+INSERT INTO compliance.requirement_changes (requirement_id, changes, reason, changed_by, at) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertRequirementChangeParams struct {
+	RequirementID string
+	Changes       []byte
+	Reason        string
+	ChangedBy     string
+	At            time.Time
+}
+
+func (q *Queries) InsertRequirementChange(ctx context.Context, arg InsertRequirementChangeParams) error {
+	_, err := q.db.Exec(ctx, insertRequirementChange,
+		arg.RequirementID,
+		arg.Changes,
+		arg.Reason,
+		arg.ChangedBy,
+		arg.At,
+	)
+	return err
+}
+
 const latestAreaSwitches = `-- name: LatestAreaSwitches :many
 SELECT DISTINCT ON (area) id, area, paused, reason, changed_by, created_at
 FROM compliance.area_switches
@@ -288,6 +405,199 @@ func (q *Queries) LatestModeChange(ctx context.Context) (LatestModeChangeRow, er
 		&i.ChangedBy,
 		&i.CreatedAt,
 		&i.LicenceReference,
+	)
+	return i, err
+}
+
+const licenceChanges = `-- name: LicenceChanges :many
+SELECT id, changes, reason, changed_by, at FROM compliance.licence_changes WHERE licence_id = $1 ORDER BY id DESC LIMIT 100
+`
+
+type LicenceChangesRow struct {
+	ID        int64
+	Changes   []byte
+	Reason    string
+	ChangedBy string
+	At        time.Time
+}
+
+func (q *Queries) LicenceChanges(ctx context.Context, licenceID string) ([]LicenceChangesRow, error) {
+	rows, err := q.db.Query(ctx, licenceChanges, licenceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LicenceChangesRow
+	for rows.Next() {
+		var i LicenceChangesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Changes,
+			&i.Reason,
+			&i.ChangedBy,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLicences = `-- name: ListLicences :many
+SELECT id, name, issuer, reference, status, issued_on, expires_on, document_location, document_sha256, notes, created_at,
+       updated_at, updated_by
+FROM compliance.licences ORDER BY expires_on NULLS LAST, name
+`
+
+func (q *Queries) ListLicences(ctx context.Context) ([]ComplianceLicence, error) {
+	rows, err := q.db.Query(ctx, listLicences)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ComplianceLicence
+	for rows.Next() {
+		var i ComplianceLicence
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Issuer,
+			&i.Reference,
+			&i.Status,
+			&i.IssuedOn,
+			&i.ExpiresOn,
+			&i.DocumentLocation,
+			&i.DocumentSha256,
+			&i.Notes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.UpdatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRequirements = `-- name: ListRequirements :many
+
+SELECT r.id, r.area, r.requirement, r.source, r.basis, r.kind, r.control, r.status, r.owner, r.review_due, r.notes,
+       r.updated_at, r.updated_by,
+       (SELECT count(*) FROM compliance.requirement_evidence e WHERE e.requirement_id = r.id)::int AS evidence
+FROM compliance.requirements r
+ORDER BY array_position(ARRAY['Gambling law','Data protection','AML','Store policy'], r.area), r.area, r.id
+`
+
+type ListRequirementsRow struct {
+	ID          string
+	Area        string
+	Requirement string
+	Source      string
+	Basis       string
+	Kind        string
+	Control     string
+	Status      string
+	Owner       string
+	ReviewDue   pgtype.Date
+	Notes       string
+	UpdatedAt   time.Time
+	UpdatedBy   string
+	Evidence    int32
+}
+
+// The compliance register (ADR 0049).
+func (q *Queries) ListRequirements(ctx context.Context) ([]ListRequirementsRow, error) {
+	rows, err := q.db.Query(ctx, listRequirements)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRequirementsRow
+	for rows.Next() {
+		var i ListRequirementsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Area,
+			&i.Requirement,
+			&i.Source,
+			&i.Basis,
+			&i.Kind,
+			&i.Control,
+			&i.Status,
+			&i.Owner,
+			&i.ReviewDue,
+			&i.Notes,
+			&i.UpdatedAt,
+			&i.UpdatedBy,
+			&i.Evidence,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockLicence = `-- name: LockLicence :one
+SELECT id, name, issuer, reference, status, issued_on, expires_on, document_location, document_sha256, notes, created_at,
+       updated_at, updated_by
+FROM compliance.licences WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockLicence(ctx context.Context, id string) (ComplianceLicence, error) {
+	row := q.db.QueryRow(ctx, lockLicence, id)
+	var i ComplianceLicence
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Issuer,
+		&i.Reference,
+		&i.Status,
+		&i.IssuedOn,
+		&i.ExpiresOn,
+		&i.DocumentLocation,
+		&i.DocumentSha256,
+		&i.Notes,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UpdatedBy,
+	)
+	return i, err
+}
+
+const lockRequirement = `-- name: LockRequirement :one
+SELECT id, area, requirement, source, basis, kind, control, status, owner, review_due, notes, updated_at, updated_by
+FROM compliance.requirements WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockRequirement(ctx context.Context, id string) (ComplianceRequirement, error) {
+	row := q.db.QueryRow(ctx, lockRequirement, id)
+	var i ComplianceRequirement
+	err := row.Scan(
+		&i.ID,
+		&i.Area,
+		&i.Requirement,
+		&i.Source,
+		&i.Basis,
+		&i.Kind,
+		&i.Control,
+		&i.Status,
+		&i.Owner,
+		&i.ReviewDue,
+		&i.Notes,
+		&i.UpdatedAt,
+		&i.UpdatedBy,
 	)
 	return i, err
 }
@@ -371,4 +681,156 @@ func (q *Queries) OpenLiveRequests(ctx context.Context, since time.Time) ([]Comp
 		return nil, err
 	}
 	return items, nil
+}
+
+const requirementChanges = `-- name: RequirementChanges :many
+SELECT id, changes, reason, changed_by, at FROM compliance.requirement_changes WHERE requirement_id = $1 ORDER BY id DESC LIMIT 100
+`
+
+type RequirementChangesRow struct {
+	ID        int64
+	Changes   []byte
+	Reason    string
+	ChangedBy string
+	At        time.Time
+}
+
+func (q *Queries) RequirementChanges(ctx context.Context, requirementID string) ([]RequirementChangesRow, error) {
+	rows, err := q.db.Query(ctx, requirementChanges, requirementID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RequirementChangesRow
+	for rows.Next() {
+		var i RequirementChangesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Changes,
+			&i.Reason,
+			&i.ChangedBy,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requirementEvidence = `-- name: RequirementEvidence :many
+SELECT id, title, location, sha256, added_by, added_at FROM compliance.requirement_evidence
+WHERE requirement_id = $1 ORDER BY added_at DESC, id DESC
+`
+
+type RequirementEvidenceRow struct {
+	ID       string
+	Title    string
+	Location string
+	Sha256   *string
+	AddedBy  string
+	AddedAt  time.Time
+}
+
+func (q *Queries) RequirementEvidence(ctx context.Context, requirementID string) ([]RequirementEvidenceRow, error) {
+	rows, err := q.db.Query(ctx, requirementEvidence, requirementID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RequirementEvidenceRow
+	for rows.Next() {
+		var i RequirementEvidenceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Location,
+			&i.Sha256,
+			&i.AddedBy,
+			&i.AddedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateLicence = `-- name: UpdateLicence :exec
+UPDATE compliance.licences
+   SET name = $1, issuer = $2, reference = $3, status = $4,
+       issued_on = $5, expires_on = $6, document_location = $7,
+       document_sha256 = $8, notes = $9, updated_at = $10, updated_by = $11
+ WHERE id = $12
+`
+
+type UpdateLicenceParams struct {
+	Name             string
+	Issuer           string
+	Reference        string
+	Status           string
+	IssuedOn         pgtype.Date
+	ExpiresOn        pgtype.Date
+	DocumentLocation string
+	DocumentSha256   *string
+	Notes            string
+	At               time.Time
+	By               string
+	ID               string
+}
+
+func (q *Queries) UpdateLicence(ctx context.Context, arg UpdateLicenceParams) error {
+	_, err := q.db.Exec(ctx, updateLicence,
+		arg.Name,
+		arg.Issuer,
+		arg.Reference,
+		arg.Status,
+		arg.IssuedOn,
+		arg.ExpiresOn,
+		arg.DocumentLocation,
+		arg.DocumentSha256,
+		arg.Notes,
+		arg.At,
+		arg.By,
+		arg.ID,
+	)
+	return err
+}
+
+const updateRequirement = `-- name: UpdateRequirement :exec
+UPDATE compliance.requirements
+   SET status = $1, owner = $2, review_due = $3, notes = $4,
+       control = $5, updated_at = $6, updated_by = $7
+ WHERE id = $8
+`
+
+type UpdateRequirementParams struct {
+	Status    string
+	Owner     string
+	ReviewDue pgtype.Date
+	Notes     string
+	Control   string
+	At        time.Time
+	By        string
+	ID        string
+}
+
+func (q *Queries) UpdateRequirement(ctx context.Context, arg UpdateRequirementParams) error {
+	_, err := q.db.Exec(ctx, updateRequirement,
+		arg.Status,
+		arg.Owner,
+		arg.ReviewDue,
+		arg.Notes,
+		arg.Control,
+		arg.At,
+		arg.By,
+		arg.ID,
+	)
+	return err
 }
