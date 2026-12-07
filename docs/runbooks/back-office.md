@@ -168,6 +168,13 @@ The draw entry list (which ties entries to players) is not in the back office: i
 
 ## Running an audit (owner, 2026-10-31; ADR 0026)
 
+**The tamper check (ADR 0048).** Within a minute of being written, every audit record is sealed into a chain whose
+links are keyed with the api's `AUTH_KEY`. A record changed, removed or slipped in afterwards, even by someone with the
+database's owner password, breaks the chain. The chain is checked every day; *Activity log* → *Tamper check* shows the
+last check and checks again (admins), as does `lotteryctl audit verify`. Note the **head** shown after a check in
+your own records (a monthly email to yourself is enough): it pins the whole log up to that point, so even a complete
+rewrite of the database with the key would not match the head you kept.
+
 The back office answers "what happened to this player, this money, or on this day, and who did it", and lets you
 take the evidence away as files. Every file carries its SHA-256 (`X-File-SHA256`, shown after the download) and
 its row count, and the download itself is recorded in the activity log, so a file can later be tied to the log it

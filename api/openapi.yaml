@@ -4370,6 +4370,45 @@ paths:
                   ResultDesc: { type: string }
         "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/staff/activity/chain:
+    get:
+      operationId: staffAuditChain
+      tags: [back-office]
+      summary: The latest check of the audit chain (ADR 0048)
+      description: "Role: `admin`. Null before the first check; the chain is checked every day and on request."
+      security: [{ staffBearer: [] }]
+      responses:
+        "200":
+          description: The latest check
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [last_check]
+                properties:
+                  last_check:
+                    oneOf: [{ $ref: "#/components/schemas/AuditChainReport" }, { type: "null" }]
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/activity/chain/verify:
+    post:
+      operationId: staffVerifyAuditChain
+      tags: [back-office]
+      summary: Seal what is waiting and check every link of the audit chain now
+      description: "Role: `admin`. Audited (audit.chain.verified). Six checks an hour."
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200":
+          description: The check
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditChainReport" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/activity/export:
     get:
       operationId: staffActivityExport
@@ -4882,6 +4921,19 @@ components:
       type: string
       enum: [admin, staff, jackpot_manager]
       description: "admin: the whole back office, staff management and app metrics; staff: every operational queue and the finance dashboard (ADR 0019); jackpot_manager: records and reverses manual jackpot funding (ADR 0044), never held implicitly."
+    AuditChainReport:
+      type: object
+      required: [ran_at, ok, links, head, head_seq, problems]
+      properties:
+        ran_at: { type: string, format: date-time }
+        ok: { type: boolean }
+        links: { type: integer, format: int64, description: "How many audit rows the chain seals" }
+        head: { type: string, description: "The last link, hex. Noting it down elsewhere pins the log up to it." }
+        head_seq: { type: integer, format: int64 }
+        problems:
+          type: object
+          description: "By kind: row_or_link_changed, row_removed, gap, never_sealed. Up to 100 of each. Any one is tampering to investigate."
+          additionalProperties: { type: array, items: { type: string } }
     StaffMe:
       type: object
       required: [id, name, email, roles, must_change_password]

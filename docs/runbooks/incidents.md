@@ -33,7 +33,8 @@ fix. Every staff action is audited; write what you did in the alert's acknowledg
 
 | Symptom | Do |
 |---|---|
-| A staff account may be compromised | Disable the user in Keycloak (its tokens expire within 10 minutes); review the audit log for `staff:<id>`; check two-person steps it took. |
+| A staff account may be compromised | Disable the member on the *Staff* page (their sessions end at once) and reset their two-step sign-in; review the activity log for `staff:<id>`; check the two-person steps it took. |
+| The audit log's tamper check failed (*Activity log* → *Tamper check*, or `lotteryctl audit verify`, or `audit chain broken` in the logs) | Treat it as a breach (ADR 0048). Do not change anything in the database. Note the head of the last good check and the rows the check names, export the activity log around them, and find who had owner access to the database (Render dashboard, database credentials) at that time. Rotate the database credentials and `AUTH_KEY` only after the evidence is kept: a new `AUTH_KEY` makes every existing link unverifiable. |
 | A player account may be taken over | Suspend the account (support, back office later; today `UPDATE identity.users SET status = 'suspended'` by the owner with the incident noted); sessions end with it. |
 | A secret may have leaked (API keys, Daraja, database) | Follow `docs/runbooks/secrets-and-keys.md` to rotate; Daraja credentials first, then the Render API key. |
 | Unusual sign-up or play volume | Check rate-limit 429s and per-address patterns; consider `ATTESTATION_MODE=refuse_failed` and `ATTESTATION_WEB=refuse` once attestation is live (ADR 0014). |

@@ -7,7 +7,91 @@ package store
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const chainHead = `-- name: ChainHead :one
+SELECT coalesce(max(seq), 0)::bigint AS seq,
+       coalesce((SELECT c.mac FROM audit.audit_chain c ORDER BY c.seq DESC LIMIT 1), ''::bytea)::bytea AS mac,
+       (SELECT c.sealed_at FROM audit.audit_chain c ORDER BY c.seq DESC LIMIT 1)::timestamptz AS sealed_at
+FROM audit.audit_chain
+`
+
+type ChainHeadRow struct {
+	Seq      int64
+	Mac      []byte
+	SealedAt pgtype.Timestamptz
+}
+
+// the last link, or seq 0 when nothing is sealed yet
+func (q *Queries) ChainHead(ctx context.Context) (ChainHeadRow, error) {
+	row := q.db.QueryRow(ctx, chainHead)
+	var i ChainHeadRow
+	err := row.Scan(&i.Seq, &i.Mac, &i.SealedAt)
+	return i, err
+}
+
+const chainPage = `-- name: ChainPage :many
+SELECT c.seq, c.audit_id, c.mac, l.id AS row_id, l.at, l.actor_type, l.actor_id, l.action, l.entity_type, l.entity_id,
+       coalesce(l.details::text, '')::text AS details
+FROM audit.audit_chain c LEFT JOIN audit.audit_log l ON l.id = c.audit_id
+WHERE c.seq > $1
+ORDER BY c.seq
+LIMIT $2
+`
+
+type ChainPageParams struct {
+	After   int64
+	MaxRows int32
+}
+
+type ChainPageRow struct {
+	Seq        int64
+	AuditID    int64
+	Mac        []byte
+	RowID      pgtype.Int8
+	At         pgtype.Timestamptz
+	ActorType  *string
+	ActorID    *string
+	Action     *string
+	EntityType *string
+	EntityID   *string
+	Details    string
+}
+
+// links after a seq with the rows they seal (a row missing from the log comes back with a null id)
+func (q *Queries) ChainPage(ctx context.Context, arg ChainPageParams) ([]ChainPageRow, error) {
+	rows, err := q.db.Query(ctx, chainPage, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChainPageRow
+	for rows.Next() {
+		var i ChainPageRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.AuditID,
+			&i.Mac,
+			&i.RowID,
+			&i.At,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Action,
+			&i.EntityType,
+			&i.EntityID,
+			&i.Details,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const insertAuditEvent = `-- name: InsertAuditEvent :exec
 INSERT INTO audit.audit_log (actor_type, actor_id, action, entity_type, entity_id, details)
@@ -33,4 +117,140 @@ func (q *Queries) InsertAuditEvent(ctx context.Context, arg InsertAuditEventPara
 		arg.Details,
 	)
 	return err
+}
+
+const insertChainCheck = `-- name: InsertChainCheck :exec
+INSERT INTO audit.audit_chain_checks (ran_at, ok, report) VALUES ($1, $2, $3)
+`
+
+type InsertChainCheckParams struct {
+	RanAt  pgtype.Timestamptz
+	Ok     bool
+	Report []byte
+}
+
+func (q *Queries) InsertChainCheck(ctx context.Context, arg InsertChainCheckParams) error {
+	_, err := q.db.Exec(ctx, insertChainCheck, arg.RanAt, arg.Ok, arg.Report)
+	return err
+}
+
+const insertChainLink = `-- name: InsertChainLink :exec
+INSERT INTO audit.audit_chain (seq, audit_id, mac, sealed_at) VALUES ($1, $2, $3, $4)
+`
+
+type InsertChainLinkParams struct {
+	Seq      int64
+	AuditID  int64
+	Mac      []byte
+	SealedAt pgtype.Timestamptz
+}
+
+func (q *Queries) InsertChainLink(ctx context.Context, arg InsertChainLinkParams) error {
+	_, err := q.db.Exec(ctx, insertChainLink,
+		arg.Seq,
+		arg.AuditID,
+		arg.Mac,
+		arg.SealedAt,
+	)
+	return err
+}
+
+const latestChainCheck = `-- name: LatestChainCheck :one
+SELECT ran_at, ok, report FROM audit.audit_chain_checks ORDER BY ran_at DESC, id DESC LIMIT 1
+`
+
+type LatestChainCheckRow struct {
+	RanAt  pgtype.Timestamptz
+	Ok     bool
+	Report []byte
+}
+
+func (q *Queries) LatestChainCheck(ctx context.Context) (LatestChainCheckRow, error) {
+	row := q.db.QueryRow(ctx, latestChainCheck)
+	var i LatestChainCheckRow
+	err := row.Scan(&i.RanAt, &i.Ok, &i.Report)
+	return i, err
+}
+
+const unsealedAudit = `-- name: UnsealedAudit :many
+SELECT l.id, l.at, l.actor_type, l.actor_id, l.action, l.entity_type, l.entity_id, l.details::text AS details
+FROM audit.audit_log l
+WHERE l.at >= $1::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM audit.audit_chain c WHERE c.audit_id = l.id)
+ORDER BY l.id
+LIMIT $2
+`
+
+type UnsealedAuditParams struct {
+	Since   pgtype.Timestamptz
+	MaxRows int32
+}
+
+type UnsealedAuditRow struct {
+	ID         int64
+	At         pgtype.Timestamptz
+	ActorType  string
+	ActorID    *string
+	Action     string
+	EntityType string
+	EntityID   *string
+	Details    string
+}
+
+// audit rows not yet in the chain, oldest first; only rows from after since are looked at (the last seal less a
+// margin for transactions that committed late)
+func (q *Queries) UnsealedAudit(ctx context.Context, arg UnsealedAuditParams) ([]UnsealedAuditRow, error) {
+	rows, err := q.db.Query(ctx, unsealedAudit, arg.Since, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnsealedAuditRow
+	for rows.Next() {
+		var i UnsealedAuditRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Action,
+			&i.EntityType,
+			&i.EntityID,
+			&i.Details,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unsealedBefore = `-- name: UnsealedBefore :many
+SELECT l.id FROM audit.audit_log l
+WHERE l.at < $1::timestamptz AND NOT EXISTS (SELECT 1 FROM audit.audit_chain c WHERE c.audit_id = l.id)
+ORDER BY l.id LIMIT 100
+`
+
+// audit rows older than before that no link seals: written after the log was sealed past them, or slipped in
+func (q *Queries) UnsealedBefore(ctx context.Context, before pgtype.Timestamptz) ([]int64, error) {
+	rows, err := q.db.Query(ctx, unsealedBefore, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

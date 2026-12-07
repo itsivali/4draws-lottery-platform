@@ -16,6 +16,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ExportReceipt, type SavedFile } from '../components/polish'
+import { AuditChain } from '../components/AuditChain'
 
 const actors = [['', 'Everyone'], ['staff', 'Staff'], ['player', 'Players'], ['system', 'System']] as const
 const actorTone: Record<AuditEvent['actor_type'], Tone> = { staff: 'pending', player: 'neutral', system: 'success' }
@@ -25,7 +26,7 @@ const actionFamilies: [string, string][] = [
   ['identity.', 'Identity (accounts, sign-ins, closures)'], ['auth.', 'Authentication'], ['sso.', 'Google sign-in'], ['user.', 'Player self-service'],
   ['kyc.', 'Identity verification'], ['payment.', 'Payments and top-ups'], ['wallet.', 'Wallet'], ['payout.', 'Payouts'], ['draw.', 'Draws'], ['game.', 'Game'],
   ['kra.', 'KRA tax'], ['alert.', 'Alerts'], ['rg.', 'Responsible gaming'], ['staff.', 'Staff members'], ['finance.', 'Finance exports'],
-  ['ledger.', 'Ledger exports'], ['activity.', 'Activity exports'],
+  ['ledger.', 'Ledger exports'], ['activity.', 'Activity exports'], ['audit.', 'Tamper checks'],
 ]
 
 /** The filters as the API takes them; empty strings mean "any". */
@@ -159,6 +160,7 @@ export function ActivityPage() {
         Everything the platform recorded, newest first: staff decisions, player actions and the system’s own work. The
         log cannot be changed or deleted. Narrow it, then download what you see as a file; the download is recorded here too.
       </PageHeader>
+      <AuditChain />
       <form className="mb-4 grid gap-3" onSubmit={(e) => { e.preventDefault(); apply() }}>
         <div className="flex flex-wrap items-end gap-3">
           <div className="relative w-full max-w-sm">

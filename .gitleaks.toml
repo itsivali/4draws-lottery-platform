@@ -15,5 +15,9 @@ regexTarget = "secret"
 # use phrases named once. The scan covers every commit of a pull request, so that one value stays allowed.
 # "4draws-split-assumptions" is the browser-storage name under which the back office's split calculator keeps its
 # assumptions (commit 0b960c5 named its constant ASSUMPTIONS_KEY); it is a label, not a credential.
+# "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" is base64 of the public test string "0123456789abcdef0123456789abcdef",
+# the key lotteryctl's integration tests set (commit d2fab98 repeated it; the new test builds its key at runtime).
+# Newer gitleaks decodes base64 and reports the decoded string too, so both forms are allowed.
 regexes = ['''^bG9jYWwtZGV2LW''', '''^mock-access-token$''', '''^temporary-nairobi-2026$''', '''^4draws-split-assumptions$''',
+  '''^MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=$''', '''^0123456789abcdef0123456789abcdef$''',
   '''^83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a$''']

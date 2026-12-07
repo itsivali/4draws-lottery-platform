@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -187,5 +188,32 @@ func TestRun_StaffPasswordLetsALockedOutOwnerBackIn(t *testing.T) {
 	}
 	if !bytes.Contains(out.Bytes(), []byte("Temporary password")) || !bytes.Contains(out.Bytes(), []byte("has a temporary password")) {
 		t.Fatalf("output: %s", out.String())
+	}
+}
+
+func TestRun_AuditVerifySealsAndChecksTheChain(t *testing.T) {
+	t.Setenv("DATABASE_URL", testpg.Migrated(t))
+	for _, k := range []string{"AUTH_KEY", "TOKEN_SEED", "DATA_KEY", "DATA_KEYS", "IDENTITY_KEY", "VALKEY_ADDR", "DARAJA_CONSUMER_KEY"} {
+		t.Setenv(k, "")
+	}
+	var out bytes.Buffer
+	if err := run(context.Background(), command{name: "audit verify"}, &out); err == nil || !strings.Contains(err.Error(), "AUTH_KEY") {
+		t.Fatalf("without the api's key: %v", err)
+	}
+	// a test key built here, so no key-shaped literal sits in the source
+	fake := base64.StdEncoding.EncodeToString([]byte("not a real key, 32 bytes long..."))
+	for k, v := range map[string]string{"AUTH_KEY": fake, "TOKEN_SEED": fake, "DATA_KEYS": "1:" + fake, "IDENTITY_KEY": fake,
+		"VALKEY_ADDR": "valkey:6379", "TRUSTED_PROXY_HEADER": "none"} {
+		t.Setenv(k, v)
+	}
+	if err := run(context.Background(), command{name: "audit verify"}, &out); err != nil {
+		t.Fatalf("verify: %v\n%s", err, out.String())
+	}
+	var r struct {
+		OK    bool  `json:"ok"`
+		Links int64 `json:"links"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil || !r.OK {
+		t.Fatalf("report %s: %v", out.String(), err)
 	}
 }

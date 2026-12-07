@@ -123,6 +123,9 @@ alice=$(staff_token alice)
 [ "$(post /v1/staff/operating/resume e2e-op-4 '{"mode":"sandbox","reason":"e2e: drill over"}' "$alice")" = 200 ] \
   || { echo "an admin could not resume"; cat /tmp/e2e.body; exit 1; }
 [ "$(curl -fsS localhost:8080/v1/status | jq -r .money_moves)" = true ] || { echo "money does not move after the resume"; exit 1; }
+# the audit log's tamper check (ADR 0048): everything the journey wrote so far is sealed and verifies
+[ "$(post /v1/staff/activity/chain/verify e2e-chain '{}' "$alice")" = 200 ] && jq -e '.ok and .links > 0' /tmp/e2e.body >/dev/null \
+  || { echo "the audit chain does not verify"; cat /tmp/e2e.body; exit 1; }
 # email and password sign-in (ADR 0019): the seeded temporary password opens a session that may only change it
 pw_session=$(curl -fsS -X POST localhost:8080/v1/staff/session -H 'Content-Type: application/json' -H "Idempotency-Key: e2e-pw-$(date +%s%N)" \
   -d '{"provider":"password","email":"otis@staff.local","password":"local-dev-staff-2026"}')

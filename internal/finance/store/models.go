@@ -31,6 +31,20 @@ type AuditAlert struct {
 	ResolutionNotifiedAt pgtype.Timestamptz
 }
 
+type AuditAuditChain struct {
+	Seq      int64
+	AuditID  int64
+	Mac      []byte
+	SealedAt time.Time
+}
+
+type AuditAuditChainCheck struct {
+	ID     int64
+	RanAt  time.Time
+	Ok     bool
+	Report []byte
+}
+
 type AuditAuditLog struct {
 	ID         int64
 	At         time.Time

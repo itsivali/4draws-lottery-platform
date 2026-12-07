@@ -57,6 +57,7 @@ const usage = `usage:
   lotteryctl kyc pending -operator EMAIL
   lotteryctl kyc approve|reject -user ID -reason TEXT -operator EMAIL
   lotteryctl tickets reconcile
+  lotteryctl audit verify              (seals the audit log, then checks every link of its chain; needs the api's AUTH_KEY)
   lotteryctl draws list
   lotteryctl draws show -draw ID
   lotteryctl draws sign|approve -draw ID -operator EMAIL
@@ -114,6 +115,7 @@ var flagsOf = map[string][]string{
 	"kyc approve":              {"user", "reason", "operator"},
 	"kyc reject":               {"user", "reason", "operator"},
 	"tickets reconcile":        nil,
+	"audit verify":             nil,
 	"draws list":               nil,
 	"draws show":               {"draw"},
 	"draws sign":               {"draw", "operator"},
@@ -260,6 +262,8 @@ func run(ctx context.Context, cmd command, out io.Writer) error {
 		return kycReview(ctx, cfg, cmd, out)
 	case "tickets reconcile":
 		return ticketsReconcile(ctx, cfg, out)
+	case "audit verify":
+		return auditVerify(ctx, cfg, out)
 	case "draws list", "draws show", "draws sign", "draws approve", "draws void", "draws entries", "draws reconcile", "draws overdue":
 		return drawsCmd(ctx, cfg, cmd, out)
 	case "payouts list", "payouts approve", "payouts reject", "payouts settle-paid", "payouts settle-failed", "payouts retry-prize",
@@ -446,6 +450,35 @@ func ticketsReconcile(ctx context.Context, cfg config.Config, out io.Writer) err
 	}
 	if !r.OK {
 		return errors.New("ticket reconciliation found mismatches")
+	}
+	return nil
+}
+
+// auditVerify seals what is waiting and checks the audit chain (ADR 0048). The links are keyed from the api's AUTH_KEY.
+func auditVerify(ctx context.Context, cfg config.Config, out io.Writer) error {
+	if len(cfg.API.AuthKey) == 0 {
+		return errors.New("the audit chain is keyed from the api's AUTH_KEY: set the api's configuration")
+	}
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	chain := audit.NewChain(pool, clock.Postgres{}, audit.ChainKey(cfg.API.AuthKey))
+	if _, err := chain.Seal(ctx); err != nil {
+		return err
+	}
+	r, err := chain.Verify(ctx)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(r); err != nil {
+		return err
+	}
+	if !r.OK {
+		return errors.New("the audit chain is broken: see problems")
 	}
 	return nil
 }
