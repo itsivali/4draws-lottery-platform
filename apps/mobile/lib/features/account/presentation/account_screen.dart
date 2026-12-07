@@ -113,6 +113,17 @@ class AccountScreen extends ConsumerWidget {
             ),
           ],
         ),
+        const SectionHeader(title: 'Help'),
+        RowGroup(
+          children: [
+            link(
+              Icons.forum_outlined,
+              'Complaints',
+              '/account/complaints',
+              subtitle: 'Tell us what went wrong; we answer within 14 days',
+            ),
+          ],
+        ),
         const SectionHeader(title: 'About'),
         const RowGroup(
           children: [

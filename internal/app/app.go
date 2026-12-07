@@ -26,6 +26,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/aml"
 	"github.com/itsivali/4draws-lottery-platform/internal/api"
 	"github.com/itsivali/4draws-lottery-platform/internal/audit"
+	"github.com/itsivali/4draws-lottery-platform/internal/complaints"
 	"github.com/itsivali/4draws-lottery-platform/internal/compliance"
 	"github.com/itsivali/4draws-lottery-platform/internal/dataexport"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
@@ -149,6 +150,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) (*App, erro
 
 	a.Mount = api.Mount(api.Deps{
 		Identity: idSvc, KYC: a.kyc, RG: rgSvc, Payments: a.payments, Tickets: a.tickets, Jackpots: a.jackpots, Draws: a.draws, Payouts: a.payouts, Live: a.live, CallbackPath: cfg.Payments.CallbackPath,
+		Complaints:         complaints.NewService(pool, clk, aw),
 		Idem:               idempotency.NewStore(pool),
 		Limiter:            ratelimit.New(vk),
 		TrustedProxyHeader: c.TrustedProxyHeader, TrustedProxyHops: c.TrustedProxyHops,
@@ -298,6 +300,7 @@ func (a *App) staff(ctx context.Context, sh shared, base services) (staff.Authen
 		Oversight: oversight.NewService(pool, sh.clk, oversightSettings(sh.cfg)), Jobs: oversight.NewJobControl(pool, sh.insertOnly, sh.aw), RG: svc.rg, Gate: svc.gate, AML: svc.aml,
 		AuditChain: audit.NewChain(pool, sh.clk, audit.ChainKey(sh.cfg.API.AuthKey)),
 		Register:   compliance.NewRegister(pool, sh.clk, sh.aw),
+		Complaints: complaints.NewService(pool, sh.clk, sh.aw),
 	}, nil
 }
 
@@ -517,6 +520,7 @@ func AlertChecks(pool *pgxpool.Pool, clk clock.Clock, ds *draws.Service, all con
 		alerts.KYCQueueCheck(pool, clk, th),
 		alerts.ClosuresCheck(pool, clk, th),
 		alerts.RegisterCheck(pool, clk),
+		alerts.ComplaintsCheck(pool, clk),
 		OperatingCheck(compliance.NewGate(pool, clk, audit.NewWriter(), compliance.Config{Mode: compliance.Mode(all.Operating.Mode),
 			LicenceReference: all.Operating.LicenceReference})),
 	}

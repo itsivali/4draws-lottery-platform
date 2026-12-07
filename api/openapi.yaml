@@ -17,7 +17,8 @@ tags:
   - { name: ops, description: "The home page, this contract and the health probes." }
   - { name: auth, description: "Sign-up, sign-in, sessions and linked identities." }
   - { name: kyc, description: "Identity verification (reviewed by staff)." }
-  - { name: responsible-gaming, description: "Deposit limits, time-outs and self-exclusion." }
+  - { name: responsible-gaming, description: "Deposit, spending and loss limits, reality checks, time-outs and self-exclusion." }
+  - { name: complaints, description: "Complaints and disputes: lodged in the app, acknowledged within 48 hours, answered within 14 days (ADR 0050)." }
   - { name: payments, description: "M-Pesa top-ups and their live updates." }
   - { name: tickets, description: "Numbered raffle tickets: buying, history and details (ADR 0043)." }
   - { name: draws, description: "Daily, weekly, monthly and quarterly draws, their results and certificates." }
@@ -574,6 +575,75 @@ paths:
               schema: { $ref: "#/components/schemas/RealityCheck" }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
+  /v1/complaints:
+    get:
+      operationId: myComplaints
+      tags: [complaints]
+      summary: The player's complaints, newest first (ADR 0050)
+      responses:
+        "200": { description: "complaints (without their steps) and the categories a complaint may have" }
+        "401": { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: lodgeComplaint
+      tags: [complaints]
+      summary: Lodge a complaint; it is acknowledged within 48 hours and answered within 14 days
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, subject, description]
+              properties:
+                category: { type: string, enum: [payment, ticket, draw, prize, withdrawal, account, responsible_gambling, other] }
+                subject: { type: string, maxLength: 200 }
+                description: { type: string, maxLength: 4000 }
+                related: { type: string, maxLength: 200, description: "An M-Pesa receipt, ticket number, draw or payout it concerns" }
+      responses:
+        "201":
+          description: The complaint as the player sees it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Complaint" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /v1/complaints/{id}:
+    get:
+      operationId: myComplaint
+      tags: [complaints]
+      summary: One of the player's complaints with the steps meant for them (staff notes and who handles it stay with staff)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: The complaint
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Complaint" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/complaints/{id}/messages:
+    post:
+      operationId: complaintMessage
+      tags: [complaints]
+      summary: Answer the team on an open complaint; one awaiting the player goes back to them
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string, maxLength: 4000 } } }
+      responses:
+        "200":
+          description: The complaint
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Complaint" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /v1/rg/timeout:
     post:
       operationId: startTimeout
@@ -4370,6 +4440,99 @@ paths:
                   ResultDesc: { type: string }
         "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/staff/complaints:
+    get:
+      operationId: staffComplaints
+      tags: [back-office]
+      summary: The complaints queue; open ones by the soonest answer-by time, or closed ones (view=closed)
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: view, in: query, required: false, schema: { type: string, enum: [open, closed] } }]
+      responses:
+        "200": { description: "complaints, categories and channels" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: staffLogComplaint
+      tags: [back-office]
+      summary: Log a complaint that came by email, phone or otherwise, for a player (user_id) or a contact without an account
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, category, subject, description]
+              properties:
+                user_id: { type: [string, "null"] }
+                contact: { type: string }
+                channel: { type: string, enum: [app, email, phone, other] }
+                category: { type: string }
+                subject: { type: string }
+                description: { type: string }
+                related: { type: string }
+      responses:
+        "201":
+          description: The complaint
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Complaint" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/complaints/{id}:
+    get:
+      operationId: staffComplaint
+      tags: [back-office]
+      summary: A complaint with every step
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: The complaint
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Complaint" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/complaints/{id}/actions:
+    post:
+      operationId: staffComplaintAction
+      tags: [back-office]
+      summary: "A step on a complaint: acknowledge, assign, note, reply, resolve, escalate or reopen"
+      description: "Every step is kept and audited (complaint.<step>). Replies, the outcome and an escalation are shown to the player; notes are not. Resolving needs the outcome and whether the complaint was upheld; escalating records the referral to the regulator. assign without assign_to takes it oneself."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string, enum: [acknowledge, assign, note, reply, resolve, escalate, reopen] }
+                body: { type: string, maxLength: 4000 }
+                assign_to: { type: string, description: "staff:<id>" }
+                upheld: { type: boolean }
+                await_player: { type: boolean, description: "On a reply: wait for the player's answer" }
+      responses:
+        "200":
+          description: The complaint
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Complaint" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/register/requirements:
     get:
       operationId: staffRequirements
@@ -5053,6 +5216,41 @@ components:
       type: string
       enum: [admin, staff, jackpot_manager]
       description: "admin: the whole back office, staff management and app metrics; staff: every operational queue and the finance dashboard (ADR 0019); jackpot_manager: records and reverses manual jackpot funding (ADR 0044), never held implicitly."
+    Complaint:
+      type: object
+      required: [id, reference, channel, category, subject, description, status, acknowledge_by, answer_by, created_at]
+      properties:
+        id: { type: string }
+        reference: { type: string, description: "C-<year>-<number>, to quote" }
+        user_id: { type: [string, "null"] }
+        contact: { type: string, description: "Staff only: who to answer when there is no account" }
+        channel: { type: string, enum: [app, email, phone, other] }
+        category: { type: string }
+        subject: { type: string }
+        description: { type: string }
+        related: { type: string }
+        status: { type: string, enum: [open, acknowledged, awaiting_player, resolved, escalated] }
+        assigned_to: { type: [string, "null"], description: Staff only }
+        acknowledge_by: { type: string, format: date-time }
+        answer_by: { type: string, format: date-time }
+        acknowledged_at: { type: [string, "null"], format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+        outcome: { type: string }
+        upheld: { type: [boolean, "null"] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        events:
+          type: array
+          description: "The steps; to a player only those meant for them, with the actor shown as you or 4draws"
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              kind: { type: string, enum: [lodged, acknowledged, assigned, note, reply, player_message, resolved, escalated, reopened] }
+              body: { type: string }
+              to_player: { type: boolean }
+              actor: { type: string }
+              at: { type: string, format: date-time }
     RequirementPatch:
       type: object
       required: [reason]

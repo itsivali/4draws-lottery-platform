@@ -163,3 +163,10 @@ ORDER BY expires_on;
 SELECT id, requirement, owner, review_due FROM compliance.requirements
 WHERE review_due IS NOT NULL AND review_due < sqlc.arg(today)::date AND status NOT IN ('externally_approved','not_applicable')
 ORDER BY review_due, id;
+
+-- name: ComplaintsLate :many
+-- complaints not acknowledged by their acknowledge-by time, or not answered by their answer-by time (ADR 0050)
+SELECT id, reference, category, status, acknowledge_by, answer_by, acknowledged_at, assigned_to FROM complaints.complaints
+WHERE status NOT IN ('resolved','escalated')
+  AND ((acknowledged_at IS NULL AND acknowledge_by < sqlc.arg(now)::timestamptz) OR answer_by < sqlc.arg(now)::timestamptz)
+ORDER BY answer_by;

@@ -82,6 +82,39 @@ type AuditKraOutbox struct {
 	BatchID    pgtype.UUID
 }
 
+type ComplaintsComplaint struct {
+	ID             string
+	Reference      string
+	UserID         pgtype.UUID
+	Contact        string
+	Channel        string
+	Category       string
+	Subject        string
+	Description    string
+	Related        string
+	Status         string
+	AssignedTo     *string
+	AcknowledgeBy  time.Time
+	AnswerBy       time.Time
+	AcknowledgedAt *time.Time
+	ResolvedAt     *time.Time
+	Outcome        string
+	Upheld         pgtype.Bool
+	CreatedBy      string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type ComplaintsEvent struct {
+	ID          int64
+	ComplaintID string
+	Kind        string
+	Body        string
+	ToPlayer    bool
+	Actor       string
+	At          time.Time
+}
+
 type ComplianceAmlCase struct {
 	ID        string
 	UserID    string

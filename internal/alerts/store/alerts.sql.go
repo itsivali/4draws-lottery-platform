@@ -142,6 +142,54 @@ func (q *Queries) B2CFloatBalance(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
+const complaintsLate = `-- name: ComplaintsLate :many
+SELECT id, reference, category, status, acknowledge_by, answer_by, acknowledged_at, assigned_to FROM complaints.complaints
+WHERE status NOT IN ('resolved','escalated')
+  AND ((acknowledged_at IS NULL AND acknowledge_by < $1::timestamptz) OR answer_by < $1::timestamptz)
+ORDER BY answer_by
+`
+
+type ComplaintsLateRow struct {
+	ID             string
+	Reference      string
+	Category       string
+	Status         string
+	AcknowledgeBy  time.Time
+	AnswerBy       time.Time
+	AcknowledgedAt *time.Time
+	AssignedTo     *string
+}
+
+// complaints not acknowledged by their acknowledge-by time, or not answered by their answer-by time (ADR 0050)
+func (q *Queries) ComplaintsLate(ctx context.Context, now time.Time) ([]ComplaintsLateRow, error) {
+	rows, err := q.db.Query(ctx, complaintsLate, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ComplaintsLateRow
+	for rows.Next() {
+		var i ComplaintsLateRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Reference,
+			&i.Category,
+			&i.Status,
+			&i.AcknowledgeBy,
+			&i.AnswerBy,
+			&i.AcknowledgedAt,
+			&i.AssignedTo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const failedPayoutsSince = `-- name: FailedPayoutsSince :many
 SELECT id, kind, net_kes, reason, updated_at FROM payouts.payouts WHERE status = 'failed' AND updated_at >= $1 ORDER BY updated_at, id
 `

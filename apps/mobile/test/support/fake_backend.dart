@@ -50,6 +50,9 @@ class FakeBackend {
   final lossLimits = <String, int>{};
   int wonToday = 0;
 
+  /// The player's complaints (POST /v1/complaints), by id, each with its steps.
+  final complaints = <String, Map<String, Object?>>{};
+
   /// How often the app reminds the player (PUT /v1/rg/reality-check), and the session starts it was asked about.
   int realityCheckMinutes = 60;
   final realityCheckSince = <String>[];
@@ -550,6 +553,53 @@ class FakeBackend {
         if (body['kind'] == 'spend') spendLimits[body['period']! as String] = body['amount_kes']! as int;
         if (body['kind'] == 'loss') lossLimits[body['period']! as String] = body['amount_kes']! as int;
         return _ok({'amount_kes': body['amount_kes'], 'effective_from': '2026-10-26T10:00:00+03:00'});
+      case ('GET', '/v1/complaints'):
+        return _ok({
+          'complaints': [
+            for (final c in complaints.values.toList().reversed) {...c, 'events': null},
+          ],
+          'categories': [
+            'payment',
+            'ticket',
+            'draw',
+            'prize',
+            'withdrawal',
+            'account',
+            'responsible_gambling',
+            'other',
+          ],
+        });
+      case ('POST', '/v1/complaints'):
+        if ((body['subject'] as String? ?? '').trim().isEmpty ||
+            (body['description'] as String? ?? '').trim().isEmpty) {
+          return _problem(400, 'invalid-complaint', 'Check the complaint');
+        }
+        final id = 'cmp-${++_ids}';
+        complaints[id] = {
+          'id': id,
+          'reference': 'C-2026-0000${complaints.length + 1}',
+          'category': body['category'],
+          'subject': body['subject'],
+          'description': body['description'],
+          'related': body['related'] ?? '',
+          'status': 'open',
+          'acknowledge_by': '2026-10-28T10:00:00+03:00',
+          'answer_by': '2026-11-09T10:00:00+03:00',
+          'created_at': '2026-10-26T10:00:00+03:00',
+          'outcome': '',
+          'upheld': null,
+          'events': [
+            {
+              'id': 1,
+              'kind': 'lodged',
+              'body': body['description'],
+              'to_player': true,
+              'actor': 'you',
+              'at': '2026-10-26T10:00:00+03:00',
+            },
+          ],
+        };
+        return _ok(complaints[id]!, 201);
       case ('GET', '/v1/rg/reality-check'):
         final since = r.url.queryParameters['since'];
         if (since != null) realityCheckSince.add(since);
@@ -624,6 +674,24 @@ class FakeBackend {
         }
       }
       return _ok(topUps[id]!);
+    }
+    if (path.startsWith('/v1/complaints/')) {
+      final parts = path.split('/');
+      final c = complaints[parts[3]];
+      if (c == null) return _problem(404, 'not-found', 'No such complaint');
+      if (method == 'POST' && parts.length == 5 && parts[4] == 'messages') {
+        final events = (c['events']! as List).cast<Map<String, Object?>>();
+        events.add({
+          'id': events.length + 1,
+          'kind': 'player_message',
+          'body': body['body'],
+          'to_player': true,
+          'actor': 'you',
+          'at': '2026-10-26T11:00:00+03:00',
+        });
+        if (c['status'] == 'awaiting_player') c['status'] = 'acknowledged';
+      }
+      return _ok(c);
     }
     if (method == 'GET' && path.startsWith('/v1/payouts/')) {
       final p = payouts[path.split('/').last];

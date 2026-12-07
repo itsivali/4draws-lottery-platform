@@ -19,6 +19,7 @@ import '../features/auth/presentation/password_reset_screens.dart';
 import '../features/auth/presentation/session_screens.dart';
 import '../features/auth/presentation/sign_in_screen.dart';
 import '../features/auth/presentation/verify_email_screen.dart';
+import '../features/complaints/presentation/complaints_screens.dart';
 import '../features/draws/presentation/draw_detail_screen.dart';
 import '../features/draws/presentation/draws_screen.dart';
 import '../features/home/presentation/home_screen.dart';
@@ -193,6 +194,17 @@ final routerProvider = Provider<GoRouter>((ref) {
                   GoRoute(path: 'how-it-works', pageBuilder: _page((_, _) => const HowItWorksScreen())),
                   GoRoute(path: 'data', pageBuilder: _page((_, _) => const DataCopyScreen())),
                   GoRoute(path: 'close', pageBuilder: _page((_, _) => const ClosureScreen())),
+                  GoRoute(
+                    path: 'complaints',
+                    pageBuilder: _page((_, _) => const ComplaintsScreen()),
+                    routes: [
+                      GoRoute(path: 'new', pageBuilder: _page((_, _) => const NewComplaintScreen())),
+                      GoRoute(
+                        path: ':id',
+                        pageBuilder: _page((_, s) => ComplaintScreen(id: s.pathParameters['id']!)),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ],

@@ -183,6 +183,56 @@ void main() {
     await t.pumpAndSettle();
   });
 
+  testWidgets('a player makes a complaint, sees its reference and our reply, and answers', (t) async {
+    final backend = FakeBackend();
+    final h = await pumpApp(t, backend, size: const Size(390, 1600));
+    h.container.read(routerProvider).go('/account/complaints');
+    await t.pumpAndSettle();
+    expect(find.text('You have not made a complaint.'), findsOneWidget);
+    await t.tap(find.widgetWithText(FilledButton, 'Make a complaint'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Send complaint'));
+    await t.pumpAndSettle();
+    expect(find.text('Choose what it is about'), findsOneWidget);
+    expect(backend.complaints, isEmpty);
+    await t.tap(find.text('What is it about?'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('A top-up or payment').last);
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextFormField, 'In a few words'), 'Top-up not credited');
+    await t.enterText(find.widgetWithText(TextFormField, 'What happened'), 'I paid KES 50 and got no ticket money');
+    await t.enterText(
+      find.widgetWithText(TextFormField, 'M-Pesa receipt, ticket number or draw (optional)'),
+      'UJT6YBR9IQ',
+    );
+    await t.tap(find.widgetWithText(FilledButton, 'Send complaint'));
+    await t.pumpAndSettle();
+    final sent = backend.complaints.values.single;
+    expect((sent['category'], sent['related']), ('payment', 'UJT6YBR9IQ'));
+    expect(find.textContaining('C-2026-00001'), findsWidgets);
+    expect(find.text('Received'), findsOneWidget);
+
+    // the team asks for the M-Pesa message; the player answers
+    (sent['events']! as List).add({
+      'id': 2,
+      'kind': 'reply',
+      'body': 'Please send the M-Pesa message',
+      'to_player': true,
+      'actor': '4draws',
+      'at': '2026-10-26T10:30:00+03:00',
+    });
+    sent['status'] = 'awaiting_player';
+    await t.drag(find.byType(Scrollable).first, const Offset(0, 400));
+    await t.pumpAndSettle();
+    expect(find.text('Waiting for your answer'), findsOneWidget);
+    expect(find.text('Please send the M-Pesa message'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Your message'), 'UJT6YBR9IQ Confirmed. Ksh50.00 sent');
+    await t.tap(find.widgetWithText(FilledButton, 'Send'));
+    await t.pumpAndSettle();
+    expect(sent['status'], 'acknowledged');
+    expect(find.text('UJT6YBR9IQ Confirmed. Ksh50.00 sent'), findsOneWidget);
+  });
+
   testWidgets('a loss limit counts prizes won and stops a purchase that could go over it', (t) async {
     final backend = FakeBackend()
       ..ticketsToday = 4
