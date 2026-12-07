@@ -73,3 +73,16 @@ certificate can be checked by anyone (`docs/runbooks/draws.md`, *Public verifica
 Each draw's winners are picked from its entry list by a published algorithm, using the company's seed (committed
 before the cut-off) and a drand beacon round after it. The nightly job runs a ten-million-pick chi-square test of the
 picking (`go test -tags distribution ./internal/draws`); a failure there is a bug to fix before the next draw.
+
+## The live draw (ADR 0053)
+
+*Raffle → Live draw*, choose daily, weekly, monthly or quarterly. With two officials present, each signed in to their
+own back office:
+
+1. **Close the draw** once its period has ended (it also closes by itself a few minutes after the cut-off).
+2. **Sign**: each official signs before the drand round shown on the page.
+3. **Reveal the winners** once the round is out: the server picks them, the screen reveals them one by one.
+4. **Approve**: each official approves; the prizes become owed to the winners.
+
+In sandbox mode admins also have **Practice draw** (picks winners from the tickets, pays nothing) and **Draw now** for
+the daily draw (closes it early; sign within ten minutes; later tickets enter tomorrow's daily draw).

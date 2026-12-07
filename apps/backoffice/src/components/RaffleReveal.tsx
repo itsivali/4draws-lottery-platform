@@ -1,5 +1,5 @@
 import { Trophy } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { kes } from '../format'
 import type { Draw } from '../types'
 import { Button } from '@/components/ui/button'
@@ -38,7 +38,7 @@ export function RollingNumber({ value, rolling }: { value: string; rolling: bool
  * The raffle reveal (ADR 0043): plays back a conducted draw's recorded winners, lowest prize first, so the room sees
  * each winning ticket number arrive. It reads only `draw.results`, which the certificate already fixes.
  */
-export function RaffleReveal({ draw, open, onOpenChange }: { draw: Draw; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function RaffleReveal({ draw, open, onOpenChange, note }: { draw: Draw; open: boolean; onOpenChange: (open: boolean) => void; note?: ReactNode }) {
   const order = [...draw.results].sort((a, b) => b.rank - a.rank) // third, then second, then first
   const [still] = useState(reducedMotion)
   const [revealed, setRevealed] = useState(still ? order.length : 0)
@@ -49,8 +49,8 @@ export function RaffleReveal({ draw, open, onOpenChange }: { draw: Draw; open: b
         <DialogHeader>
           <DialogTitle className="capitalize">{draw.draw_type} draw · {draw.period_start}{draw.period_end !== draw.period_start ? ` – ${draw.period_end}` : ''}</DialogTitle>
           <DialogDescription>
-            The winning tickets were picked by the server from the drand beacon and the committed seed, and are fixed by
-            the certificate ({draw.certificate_hash?.slice(0, 12)}…). This screen only reveals them.
+            {note ?? <>The winning tickets were picked by the server from the drand beacon and the committed seed, and are fixed by
+            the certificate ({draw.certificate_hash?.slice(0, 12)}…). This screen only reveals them.</>}
           </DialogDescription>
         </DialogHeader>
         <ol className="m-0 grid list-none gap-3 p-0" aria-live="polite">

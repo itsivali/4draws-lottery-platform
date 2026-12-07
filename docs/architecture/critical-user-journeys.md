@@ -26,3 +26,4 @@ the platform still lacks is in `docs/compliance/gap-report.md` and `docs/release
 | 18 | Staff sign-in | back office | `POST /staff/session`, `POST /staff/two-step[/code]` | `staff` | `staff.sessions`, `staff.members` | none | `staff_twostep_integration_test.go` |
 | 19 | Manual jackpot funding | back office Jackpots | `POST /staff/jackpots/fundings` | `jackpots` | `ledger.jackpot_fundings` | +jackpot | `jackpots` tests |
 | 20 | The regulator's reports | back office Regulator reports | `/staff/regulator/reports` | `regulator` | `regulator.outbox` | none | `regulator_integration_test.go` |
+| 21 | The live draw | back office Live draw | `/staff/raffle/{type}`, `/staff/raffle/draws/{id}/close`, `/reveal`; sandbox: `/practice`, `/daily/draw-now` | `raffle`, `draws` | `draws.*` | as a draw | `staff_raffle_integration_test.go`, `live-draw.test.tsx` |

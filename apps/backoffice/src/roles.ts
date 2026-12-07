@@ -16,6 +16,7 @@ export const sections: Section[] = [
   { path: '/topups', label: 'Top-ups', roles: ['staff'] },
   { path: '/kyc', label: 'Identity review', roles: ['staff'] },
   { path: '/draws', label: 'Draws', roles: ['staff'] },
+  { path: '/raffle', label: 'Live draw', roles: ['staff'] },
   { path: '/payouts', label: 'Payouts', roles: ['staff'] },
   { path: '/payments', label: 'Payments', roles: ['staff'] },
   { path: '/tax', label: 'KRA tax', roles: ['staff'] },

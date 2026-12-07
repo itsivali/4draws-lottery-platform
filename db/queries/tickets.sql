@@ -45,7 +45,7 @@ VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(period_end), sqlc.
 ON CONFLICT (draw_type, period_start) WHERE status <> 'voided' DO NOTHING;
 
 -- name: LiveDrawStatus :one
-SELECT id, status FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided';
+SELECT id, status, period_end, frozen_at FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided';
 
 -- name: TicketRow :one
 SELECT t.id, t.user_id, t.ticket_number, t.purchase_id, t.price_kes, t.status, t.created_at, t.purchase_date,

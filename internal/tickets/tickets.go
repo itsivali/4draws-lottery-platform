@@ -291,6 +291,21 @@ func (s *Service) Buy(ctx context.Context, userID string, quantity int, key stri
 		periods := make([]period, 0, len(draws.Types))
 		for _, t := range draws.Types {
 			start, end, _ := draws.Period(t, day)
+			if t == "daily" {
+				// after an early daily draw (sandbox, ADR 0053) tickets enter the next day's daily draw
+				if start, end, err = draws.DailyPeriodFrom(day, func(start time.Time) (*time.Time, time.Time, bool, error) {
+					if err := draws.LockPeriod(ctx, tx, t, start, false); err != nil {
+						return nil, time.Time{}, false, err
+					}
+					d, err := q.LiveDrawStatus(ctx, store.LiveDrawStatusParams{DrawType: t, PeriodStart: start})
+					if errors.Is(err, pgx.ErrNoRows) {
+						return nil, time.Time{}, false, nil
+					}
+					return d.FrozenAt, d.PeriodEnd, err == nil, err
+				}); err != nil {
+					return err
+				}
+			}
 			if err := draws.LockPeriod(ctx, tx, t, start, false); err != nil {
 				return err
 			}

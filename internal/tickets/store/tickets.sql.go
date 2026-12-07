@@ -336,7 +336,7 @@ func (q *Queries) ListUserTickets(ctx context.Context, arg ListUserTicketsParams
 }
 
 const liveDrawStatus = `-- name: LiveDrawStatus :one
-SELECT id, status FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided'
+SELECT id, status, period_end, frozen_at FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided'
 `
 
 type LiveDrawStatusParams struct {
@@ -345,14 +345,21 @@ type LiveDrawStatusParams struct {
 }
 
 type LiveDrawStatusRow struct {
-	ID     string
-	Status string
+	ID        string
+	Status    string
+	PeriodEnd time.Time
+	FrozenAt  *time.Time
 }
 
 func (q *Queries) LiveDrawStatus(ctx context.Context, arg LiveDrawStatusParams) (LiveDrawStatusRow, error) {
 	row := q.db.QueryRow(ctx, liveDrawStatus, arg.DrawType, arg.PeriodStart)
 	var i LiveDrawStatusRow
-	err := row.Scan(&i.ID, &i.Status)
+	err := row.Scan(
+		&i.ID,
+		&i.Status,
+		&i.PeriodEnd,
+		&i.FrozenAt,
+	)
 	return i, err
 }
 
