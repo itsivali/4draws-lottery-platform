@@ -1,6 +1,6 @@
 import {
   Banknote, Bell, ChartSpline, ChevronsUpDown, Coins, Gauge, History, IdCard, KeyRound, Landmark, LayoutDashboard, LogOut, Receipt, Search, Siren, Smartphone, Ticket,
-  ShieldAlert, ClipboardCheck, MessageSquareWarning, Scale, Trophy, UserPen, UserRound, UserX, Users, Wallet,
+  ShieldAlert, Sparkles, ClipboardCheck, MessageSquareWarning, Scale, Trophy, UserPen, UserRound, UserX, Users, Wallet,
 } from 'lucide-react'
 import { useEffect, useState, type ComponentType } from 'react'
 import { BrandGlyph } from './components/BrandGlyph'
@@ -16,6 +16,7 @@ import { ClosuresPage } from './pages/Closures'
 import { CompliancePage } from './pages/Compliance'
 import { RegisterPage } from './pages/Register'
 import { ComplaintsPage } from './pages/Complaints'
+import { RafflePage } from './pages/Raffle'
 import { RegulatorPage } from './pages/Regulator'
 import { DrawsPage } from './pages/Draws'
 import { FinancePage } from './pages/Finance'
@@ -55,6 +56,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   '/activity': ActivityPage,
   '/kyc': KycPage,
   '/draws': DrawsPage,
+  '/raffle': RafflePage,
   '/payouts': PayoutsPage,
   '/payments': PaymentsPage,
   '/tax': TaxPage,
@@ -77,6 +79,7 @@ const icons: Record<string, ComponentType<{ className?: string }>> = {
   '/activity': History,
   '/kyc': IdCard,
   '/draws': Trophy,
+  '/raffle': Sparkles,
   '/payouts': Banknote,
   '/payments': Wallet,
   '/tax': Receipt,
@@ -93,7 +96,7 @@ const icons: Record<string, ComponentType<{ className?: string }>> = {
 const groups: { label: string; paths: string[] }[] = [
   { label: 'Money', paths: ['/finance', '/topups', '/payments', '/payouts', '/tax'] },
   { label: 'Apps', paths: ['/metrics'] },
-  { label: 'Raffle', paths: ['/tickets', '/draws', '/jackpots'] },
+  { label: 'Raffle', paths: ['/tickets', '/draws', '/raffle', '/jackpots'] },
   { label: 'Players', paths: ['/players', '/kyc', '/complaints', '/compliance', '/closures'] },
   { label: 'Operations', paths: ['/alerts', '/system'] },
   { label: 'Administration', paths: ['/staff', '/register', '/regulator', '/activity'] },

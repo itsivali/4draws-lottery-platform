@@ -261,7 +261,7 @@ func (s *Service) Freeze(ctx context.Context, drawID string) (Draw, error) {
 		if now.Before(Cutoff(d.PeriodEnd)) {
 			return ErrTooEarly
 		}
-		voided, err = s.freezeTx(ctx, tx, d, now)
+		voided, err = s.freezeTx(ctx, tx, d, now, 0)
 		return err
 	})
 	if err != nil {
@@ -286,7 +286,7 @@ func Figures(base int64, payoutBps, companyBps int32) PoolFigures {
 
 // freezeTx fixes the entry list, the jackpot figures and the seed. It reports whether the draw was voided instead
 // (no entries).
-func (s *Service) freezeTx(ctx context.Context, tx pgx.Tx, d store.DrawsDraw, now time.Time) (bool, error) {
+func (s *Service) freezeTx(ctx context.Context, tx pgx.Tx, d store.DrawsDraw, now time.Time, round uint64) (bool, error) {
 	q := store.New(tx)
 	if err := LockPeriod(ctx, tx, d.DrawType, d.PeriodStart, true); err != nil {
 		return false, err
@@ -344,9 +344,12 @@ func (s *Service) freezeTx(ctx context.Context, tx pgx.Tx, d store.DrawsDraw, no
 		return false, err
 	}
 	commit := sha256.Sum256(seed)
-	round := int64(s.roundFor(d.PeriodEnd, now)) //nolint:gosec // drand rounds stay far below 2^63
+	if round == 0 {
+		round = s.roundFor(d.PeriodEnd, now)
+	}
+	r := int64(round) //nolint:gosec // drand rounds stay far below 2^63
 	return false, q.Freeze(ctx, store.FreezeParams{EntryListHash: strPtr(hex.EncodeToString(h.Sum(nil))), SeedCommit: strPtr(hex.EncodeToString(commit[:])),
-		SeedEnc: enc, BeaconRound: &round, At: &now, PoolRuleID: &rule.ID, PoolBaseKes: &f.Base, PrizeFundKes: &f.PrizeFund,
+		SeedEnc: enc, BeaconRound: &r, At: &now, PoolRuleID: &rule.ID, PoolBaseKes: &f.Base, PrizeFundKes: &f.PrizeFund,
 		CompanyShareKes: &f.CompanyShare, ID: d.ID})
 }
 
@@ -485,7 +488,7 @@ func (s *Service) voidAndRerun(ctx context.Context, drawID, official, reason str
 		if err != nil {
 			return err
 		}
-		_, err = s.freezeTx(ctx, tx, r, now)
+		_, err = s.freezeTx(ctx, tx, r, now, 0)
 		return err
 	})
 	if err != nil {

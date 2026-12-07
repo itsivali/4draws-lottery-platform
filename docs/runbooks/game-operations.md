@@ -80,3 +80,15 @@ While the platform runs in sandbox mode and Safaricom's sandbox sends no prompts
 wallet: *Players* → open the player → **Test credit**, with an amount and a reason. The wallet shows it as "Test credit
 (not real money)"; the books take it from `SANDBOX_TEST_CREDITS`; it is in the activity log. The button is hidden, and
 the server refuses, in any other mode, and for good once the platform has ever gone live.
+## The live draw (ADR 0053)
+
+*Raffle → Live draw*, choose daily, weekly, monthly or quarterly. With two officials present, each signed in to their
+own back office:
+
+1. **Close the draw** once its period has ended (it also closes by itself a few minutes after the cut-off).
+2. **Sign**: each official signs before the drand round shown on the page.
+3. **Reveal the winners** once the round is out: the server picks them, the screen reveals them one by one.
+4. **Approve**: each official approves; the prizes become owed to the winners.
+
+In sandbox mode admins also have **Practice draw** (picks winners from the tickets, pays nothing) and **Draw now** for
+the daily draw (closes it early; sign within ten minutes; later tickets enter tomorrow's daily draw).

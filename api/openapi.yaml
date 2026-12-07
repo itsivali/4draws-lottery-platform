@@ -4625,6 +4625,75 @@ paths:
       responses:
         "200": { description: "The new balance" }
         "400": { $ref: "#/components/responses/Problem" }
+  /v1/staff/raffle/{type}:
+    get:
+      operationId: staffRaffleBoard
+      tags: [back-office]
+      summary: "The draw of a type that tickets are entering now, with every ticket in it (ADR 0053)"
+      description: "Any staff member. Lists the first 1,000 tickets, the jackpot and what each prize rank would pay now, and whether the platform is in sandbox mode."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: type, in: path, required: true, schema: { type: string, enum: [daily, weekly, monthly, quarterly] } }]
+      responses:
+        "200": { description: "The board" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/raffle/{type}/practice:
+    post:
+      operationId: staffRafflePractice
+      tags: [back-office]
+      summary: "A practice draw over every ticket in the draw (ADR 0053)"
+      description: "Role: `admin`; sandbox mode only (409 `not-sandbox`). The real picking algorithm with a fresh random key; nothing is paid or kept but the audit entry (raffle.practice). 409 `no-tickets` for an empty draw."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: type, in: path, required: true, schema: { type: string, enum: [daily, weekly, monthly, quarterly] } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200": { description: "The winning tickets and the key" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/raffle/daily/draw-now:
+    post:
+      operationId: staffRaffleDrawNow
+      tags: [back-office]
+      summary: "Close the daily draw now, before its day ends (ADR 0053)"
+      description: "Role: `admin`; sandbox mode only (409 `not-sandbox`). The draw tickets are entering is frozen with a drand round ten minutes away; two officials sign it, the winners are revealed, two approve. Tickets bought afterwards enter the next day's daily draw. Audited (draws.drawn_early)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200": { description: "The draw" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/raffle/draws/{id}/close:
+    post:
+      operationId: staffRaffleClose
+      tags: [back-office]
+      summary: "Close a draw whose period has ended, at the ceremony (ADR 0053)"
+      description: "Any staff member, any mode. Fixes the entry list, the jackpot figures, the seed commitment and the drand round. 409 `too-early` before the period's cut-off. Audited (draws.closed)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200": { description: "The draw" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/raffle/draws/{id}/reveal:
+    post:
+      operationId: staffRaffleReveal
+      tags: [back-office]
+      summary: "Reveal a signed draw's winning tickets once its drand round is out (ADR 0053)"
+      description: "Any staff member, any mode. 409 `round-not-yet` until the round is published. Audited (draws.revealed)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200": { description: "The draw" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
