@@ -1,6 +1,6 @@
 import {
   Banknote, Bell, ChartSpline, ChevronsUpDown, Coins, Gauge, History, IdCard, KeyRound, Landmark, LayoutDashboard, LogOut, Receipt, Search, Siren, Smartphone, Ticket,
-  ShieldAlert, ClipboardCheck, Trophy, UserPen, UserRound, UserX, Users, Wallet,
+  ShieldAlert, ClipboardCheck, MessageSquareWarning, Trophy, UserPen, UserRound, UserX, Users, Wallet,
 } from 'lucide-react'
 import { useEffect, useState, type ComponentType } from 'react'
 import { BrandGlyph } from './components/BrandGlyph'
@@ -15,6 +15,7 @@ import { AlertsPage } from './pages/Alerts'
 import { ClosuresPage } from './pages/Closures'
 import { CompliancePage } from './pages/Compliance'
 import { RegisterPage } from './pages/Register'
+import { ComplaintsPage } from './pages/Complaints'
 import { DrawsPage } from './pages/Draws'
 import { FinancePage } from './pages/Finance'
 import { KycPage } from './pages/Kyc'
@@ -60,6 +61,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   '/closures': ClosuresPage,
   '/compliance': CompliancePage,
   '/register': RegisterPage,
+  '/complaints': ComplaintsPage,
 }
 
 const icons: Record<string, ComponentType<{ className?: string }>> = {
@@ -80,6 +82,7 @@ const icons: Record<string, ComponentType<{ className?: string }>> = {
   '/closures': UserX,
   '/compliance': ShieldAlert,
   '/register': ClipboardCheck,
+  '/complaints': MessageSquareWarning,
   '/staff': Users,
 }
 
@@ -88,7 +91,7 @@ const groups: { label: string; paths: string[] }[] = [
   { label: 'Money', paths: ['/finance', '/topups', '/payments', '/payouts', '/tax'] },
   { label: 'Apps', paths: ['/metrics'] },
   { label: 'Raffle', paths: ['/tickets', '/draws', '/jackpots'] },
-  { label: 'Players', paths: ['/players', '/kyc', '/compliance', '/closures'] },
+  { label: 'Players', paths: ['/players', '/kyc', '/complaints', '/compliance', '/closures'] },
   { label: 'Operations', paths: ['/alerts', '/system'] },
   { label: 'Administration', paths: ['/staff', '/register', '/activity'] },
 ]

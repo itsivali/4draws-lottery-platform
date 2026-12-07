@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/itsivali/4draws-lottery-platform/internal/complaints"
 	"github.com/itsivali/4draws-lottery-platform/internal/compliance"
 	"github.com/itsivali/4draws-lottery-platform/internal/dataexport"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
@@ -45,6 +46,8 @@ type Deps struct {
 	Draws *draws.Service
 	// Payouts sends withdrawals through M-Pesa B2C; nil answers 503.
 	Payouts *payouts.Service
+	// Complaints keeps players' complaints (ADR 0050); nil answers 503.
+	Complaints *complaints.Service
 	// Staff authenticates back-office sessions (opened with a password, Google or Apple; ADR 0018, 0019); nil closes the /v1/staff routes (503).
 	Staff staff.Authenticator
 	// StaffServices are what the back office acts through (on the staff database pool).
@@ -153,6 +156,10 @@ func Mount(d Deps) func(chi.Router) {
 				r.Put("/rg/reality-check", h.rgSetRealityCheck)
 				r.Post("/rg/timeout", h.rgTimeout)
 				r.Post("/rg/self-exclusion", h.rgSelfExclude)
+				r.Get("/complaints", h.needs(h.Complaints != nil, "Complaints", h.myComplaints))
+				r.Post("/complaints", h.needs(h.Complaints != nil, "Complaints", h.lodgeComplaint))
+				r.Get("/complaints/{id}", h.needs(h.Complaints != nil, "Complaints", h.myComplaint))
+				r.Post("/complaints/{id}/messages", h.needs(h.Complaints != nil, "Complaints", h.complaintMessage))
 				r.Post("/payments/topups", h.startTopUp)
 				r.Get("/payments", h.listPayments)
 				r.Get("/payments/events", h.paymentEvents)

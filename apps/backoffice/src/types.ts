@@ -278,6 +278,31 @@ export interface Reconciliation {
   totals: Record<string, number> | null
 }
 
+/** A complaint as staff see it (ADR 0050). */
+export interface Complaint {
+  id: string
+  reference: string
+  user_id: string | null
+  contact: string
+  channel: string
+  category: string
+  subject: string
+  description: string
+  related: string
+  status: 'open' | 'acknowledged' | 'awaiting_player' | 'resolved' | 'escalated'
+  assigned_to: string | null
+  acknowledge_by: string
+  answer_by: string
+  acknowledged_at: string | null
+  resolved_at: string | null
+  outcome: string
+  upheld: boolean | null
+  created_by: string
+  created_at: string
+  updated_at: string
+  events?: { id: number; kind: string; body: string; to_player: boolean; actor: string; at: string }[]
+}
+
 /** One requirement of the compliance register (ADR 0049). */
 export interface Requirement {
   id: string

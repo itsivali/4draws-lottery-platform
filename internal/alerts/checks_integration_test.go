@@ -587,3 +587,39 @@ func TestRegisterCheck_LicencesNearExpiryWarnExpiredOnesPageReviewsOverdueWarn(t
 		t.Fatalf("reviews %+v", review)
 	}
 }
+
+func TestComplaintsCheck_UnacknowledgedWarnsLatePagesAnsweredIsQuiet(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	svc := e.service(alerts.ComplaintsCheck(e.pool, e.clk))
+	at := now(t, e)
+	add := func(ref, status string, ackBy, answerBy time.Duration, acked bool) {
+		exec(t, e, `INSERT INTO complaints.complaints (reference, contact, channel, category, subject, description, status, acknowledge_by, answer_by,
+			acknowledged_at, resolved_at, outcome, created_by, created_at, updated_at)
+			VALUES ($1, 'x@example.com', 'email', 'payment', 's', 'd', $2, $3, $4, CASE WHEN $5 THEN $6::timestamptz END,
+			CASE WHEN $2 = 'resolved' THEN $6::timestamptz END, CASE WHEN $2 = 'resolved' THEN 'answered' ELSE '' END, 'test', $6, $6)`,
+			ref, status, at.Add(ackBy), at.Add(answerBy), acked, at)
+	}
+	add("C-1", "open", -time.Hour, 13*24*time.Hour, false)        // not acknowledged in time
+	add("C-2", "acknowledged", -48*time.Hour, -2*time.Hour, true) // answer late
+	add("C-3", "acknowledged", -48*time.Hour, 24*time.Hour, true) // on time
+	add("C-4", "resolved", -48*time.Hour, -24*time.Hour, true)    // answered
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var unack, late []alerts.Message
+	for _, m := range e.inbox.got {
+		switch m.Alert.Kind {
+		case alerts.KindComplaintUnacknowledged:
+			unack = append(unack, m)
+		case alerts.KindComplaintLate:
+			late = append(late, m)
+		}
+	}
+	if len(unack) != 1 || unack[0].Alert.Severity != alerts.Warn || !strings.Contains(unack[0].Alert.Summary, "C-1") {
+		t.Fatalf("unacknowledged %+v", unack)
+	}
+	if len(late) != 1 || late[0].Alert.Severity != alerts.Page || !strings.Contains(late[0].Alert.Summary, "C-2") {
+		t.Fatalf("late %+v", late)
+	}
+}

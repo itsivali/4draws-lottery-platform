@@ -25,6 +25,7 @@ export const sections: Section[] = [
   { path: '/register', label: 'Compliance register', roles: ['staff'] },
   { path: '/activity', label: 'Activity log', roles: ['admin'] },
   { path: '/closures', label: 'Account closures', roles: ['staff'] },
+  { path: '/complaints', label: 'Complaints', roles: ['staff'] },
   { path: '/staff', label: 'Staff', roles: ['admin'] },
 ]
 

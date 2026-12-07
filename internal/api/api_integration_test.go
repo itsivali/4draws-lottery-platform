@@ -28,6 +28,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/aml"
 	"github.com/itsivali/4draws-lottery-platform/internal/api"
 	"github.com/itsivali/4draws-lottery-platform/internal/audit"
+	"github.com/itsivali/4draws-lottery-platform/internal/complaints"
 	"github.com/itsivali/4draws-lottery-platform/internal/compliance"
 	"github.com/itsivali/4draws-lottery-platform/internal/dataexport"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
@@ -249,6 +250,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		// the chain as the app keys it, on the database's clock as in the app (audit rows are dated by the database)
 		AuditChain: audit.NewChain(staffPool, clock.Postgres{}, audit.ChainKey([]byte("0123456789abcdef0123456789abcdef"))),
 		Register:   compliance.NewRegister(staffPool, clk, aw),
+		Complaints: complaints.NewService(staffPool, clk, aw),
 		Gate:       sGate,
 		Members:    staff.NewService(staffPool, clk, staffIDTokens{}, aw, []byte("staff-pepper")),
 		Metrics:    metrics.NewService(staffPool, clk),
@@ -263,7 +265,8 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 			alerts.JobsCheck(staffPool, clk, alerts.DefaultThresholds()),
 			alerts.KYCQueueCheck(staffPool, clk, alerts.DefaultThresholds()),
 			alerts.ClosuresCheck(staffPool, clk, alerts.DefaultThresholds()),
-			alerts.RegisterCheck(staffPool, clk)),
+			alerts.RegisterCheck(staffPool, clk),
+			alerts.ComplaintsCheck(staffPool, clk)),
 	}
 	staffAuth := &fakeStaff{members: map[string]staff.Member{}}
 	deps := api.Deps{
@@ -281,6 +284,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		Payouts: payouts.NewService(pool, clk, dc, payoutQueue{pay}, ids, wallet.NewService(ls), ls, aw, payouts.Config{},
 			wallet.ErrInsufficientFunds).WithGate(gate).WithHolds(monitor),
 		Gate:         gate,
+		Complaints:   complaints.NewService(pool, clk, aw),
 		Wallet:       wallet.NewReader(pool),
 		CallbackPath: callbackPath,
 		Challenges:   challenge.NewStore(vk.Client(t), 5*time.Minute),
