@@ -24,6 +24,7 @@ import 'amount_form.dart';
 import 'money_flow_view.dart';
 import 'receipt_claim_card.dart';
 import 'top_up_cooldown_note.dart';
+import 'wallet_copy.dart';
 
 class TopUpScreen extends ConsumerStatefulWidget {
   const TopUpScreen({super.key});
@@ -166,12 +167,13 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> {
                               TopUpStatus.failed => (
                                 StatusTone.error,
                                 'Not completed',
-                                'M-Pesa did not confirm a payment. Usually nothing was taken and you can try again.',
+                                topUpReasonText(x.reason) ?? 'M-Pesa did not confirm a payment. Usually nothing was taken and you can try again.',
                               ),
                               TopUpStatus.unconfirmed => (
                                 StatusTone.warning,
                                 'Not confirmed yet',
-                                'M-Pesa has not confirmed this payment to us. If you got an M-Pesa message for it, '
+                                '${x.reason == 'no_reply' ? 'M-Pesa never told us what happened to the prompt. ' : ''}'
+                                    'M-Pesa has not confirmed this payment to us. If you got an M-Pesa message for it, '
                                     'the money was taken and we credit it once we have checked the statement; you '
                                     'will not be charged again. If no money left your M-Pesa, nothing was paid.',
                               ),

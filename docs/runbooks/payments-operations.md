@@ -76,6 +76,15 @@ It is set in render.yaml and docker-compose.sandbox.yml; the api logs `sandbox_s
 to start with it and production Daraja** (`DARAJA_ALLOW_PRODUCTION` or `api.safaricom.co.ke`), where the status query
 confirms every payment: delete the key from render.yaml and the dashboard when switching to production.
 
+**Prompts that never arrive (2026-12-07).** The sandbox can accept every push (no `stk push failed` in the logs;
+since then each accepted push logs `stk push sent` with its checkout id) and then neither send the prompt nor call
+back, even for its own test number 254708374149, while the status query answers 429 or 500. Those top-ups end
+`unconfirmed` (`still_pending_at_expiry`); the player is told M-Pesa never said what happened (reason `no_reply`), and
+three or more in an hour raise `topup.prompts_unanswered`. Nothing on the platform side can fix it: it ends when
+Safaricom's sandbox recovers, or for good with production Daraja and the operator's own paybill or till.
+
+The smallest top-up is KES 50, the price of a ticket (`TOP_UP_MIN_KES`, owner 2026-12-07).
+
 If every prompt to one number times out (1037) about 26 seconds after the PIN, with no deduction and no SMS, the PIN
 is not reaching M-Pesa: check that the line is the phone's M-Pesa SIM, try another number, or ask Safaricom (100).
 

@@ -23,6 +23,9 @@ const (
 	KindPaybillUnverified = "paybill.unverified"
 	KindPayoutAwaiting    = "payout.awaiting_approval"
 	KindPayoutFailed      = "payout.failed"
+	// KindPromptsUnanswered: Safaricom accepted several prompts in the last hour and M-Pesa answered none of them, so
+	// players are not getting prompts (the Daraja sandbox does this for hours at a time; 2026-12-07)
+	KindPromptsUnanswered = "topup.prompts_unanswered"
 	KindB2CFloatLow       = "b2c.float_low"
 )
 
@@ -33,7 +36,7 @@ const (
 const ReceiptClaimWait = 15 * time.Minute
 
 func TopUpsCheck(pool *pgxpool.Pool, clk clock.Clock, expiry time.Duration, th Thresholds) Check {
-	return Check{Name: "topups", Kinds: []string{KindTopUpUnconfirmed, KindTopUpOverduePending, KindTopUpOrphanCallbacks, KindTopUpReceiptClaim}, Run: func(ctx context.Context) ([]Alert, error) {
+	return Check{Name: "topups", Kinds: []string{KindTopUpUnconfirmed, KindTopUpOverduePending, KindTopUpOrphanCallbacks, KindTopUpReceiptClaim, KindPromptsUnanswered}, Run: func(ctx context.Context) ([]Alert, error) {
 		now, err := clk.Now(ctx, pool)
 		if err != nil {
 			return nil, err
@@ -104,9 +107,28 @@ func TopUpsCheck(pool *pgxpool.Pool, clk clock.Clock, expiry time.Duration, th T
 				Summary: strconv.FormatInt(o.Callbacks, 10) + " STK callback(s) for checkout " + o.CheckoutRequestID + " matched no top-up: a push never recorded, or a forgery",
 				Details: map[string]any{"checkout_request_id": o.CheckoutRequestID, "callbacks": o.Callbacks, "first_at": o.FirstAt, "last_at": o.LastAt}})
 		}
+		// prompts sent in the hour before the last five minutes (a player needs a moment to answer)
+		pr, err := q.PromptsAnsweredBetween(ctx, store.PromptsAnsweredBetweenParams{Since: now.Add(-PromptsWindow - PromptsGrace), Before: now.Add(-PromptsGrace)})
+		if err != nil {
+			return nil, err
+		}
+		if pr.Sent >= PromptsUnansweredMin && pr.Answered == 0 {
+			out = append(out, Alert{Kind: KindPromptsUnanswered, Subject: "mpesa", Severity: Page,
+				Summary: strconv.Itoa(int(pr.Sent)) + " M-Pesa prompts in the last hour were accepted by Safaricom and none was answered: players are " +
+					"probably not getting prompts. Check Safaricom's status (Daraja sandbox outages are common) and tell players",
+				Details: map[string]any{"sent": pr.Sent, "answered": pr.Answered, "window": ages(PromptsWindow)}})
+		}
 		return out, nil
 	}}
 }
+
+// The unanswered-prompts alert: PromptsUnansweredMin or more prompts sent within PromptsWindow (ending PromptsGrace ago)
+// with no answer at all.
+const (
+	PromptsWindow        = time.Hour
+	PromptsGrace         = 5 * time.Minute
+	PromptsUnansweredMin = 3
+)
 
 // PaybillCheck follows paybill money nobody has settled: suspense items (warn, then page; cleared when credited or
 // refunded) and confirmations Daraja could not verify (warn; cleared when rechecked).

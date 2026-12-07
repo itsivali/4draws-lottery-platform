@@ -224,4 +224,10 @@ void main() {
     expect((bare.off, bare.spentKes, bare.wonKes), (true, null, null));
     expect(bare.choices, [15, 30, 60, 120, 0], reason: 'an older server that sends no choices');
   });
+
+  test('a top-up carries why it did not credit; older servers send no reason', () {
+    final base = '"id":"p1","amount_requested_kes":50,"amount_confirmed_kes":null,"created_at":"2026-12-07T09:58:24Z"';
+    expect(TopUp.fromJson(j('{$base,"status":"failed","reason":"mpesa_busy"}')).reason, 'mpesa_busy');
+    expect(TopUp.fromJson(j('{$base,"status":"failed"}')).reason, isNull);
+  });
 }
