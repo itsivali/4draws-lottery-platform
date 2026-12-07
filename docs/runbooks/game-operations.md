@@ -1,48 +1,75 @@
-# Runbook: game operations
+# Runbook: tickets and jackpots
 
-Plays, tickets and provably fair spins (phase 3). Rules: KES 1 a play from 2026-10-29 (migration 00036; the odds version's price, KES 100 before), at most 4 plays
-per player per Nairobi day, a lucky spin doubles that day's draw chances.
+The game is a ticket raffle (ADR 0043). The spinning wheel it replaced is gone (migration 00062); its runbook is in
+the git history.
+
+## The rules as they stand
+
+- A ticket costs **KES 50**: at most 10 in one purchase and 50 a day for a player (Nairobi days). Each ticket has a
+  number (`XXXX-XXXX-XXXX`) and enters **four draws**: the day's, the week's (from Monday), the calendar month's and
+  the calendar quarter's (Nairobi time).
+- Each ticket's price is split between the four jackpots and the operator. The split in force is the **middle
+  ground**: KES 14 daily, 11 weekly, 8 monthly, 7 quarterly and 10 operator. Each draw pays **80%** of its jackpot to
+  its winners (weights 75/50/25 for first, second and third) and **20%** to the company; any shillings left over stay
+  in the jackpot.
+- A ticket uses the split in force when it was bought, and a draw uses the prize rule in force at its cut-off. Changes
+  apply from the moment they are saved and never reach back.
+- Players' own limits apply to every purchase: spending and loss limits (ADR 0045, 0046), time-outs and
+  self-exclusion. Purchases stop while operations are stopped (ADR 0027).
+
+## Changing the split (admins)
+
+*Jackpots → Split calculator* starts from what is in force. Try figures (the calculator shows what a player gets back
+over time, the company's share, and each jackpot and its prizes at an assumed number of tickets a day), then **Save
+and apply** with a reason. The ticket split and the four prize rules are saved together, in one change, and audited
+(`config.split`). The calculator refuses what the server would refuse: shares worth more than the ticket, more than 100%
+of a jackpot paid out, prize weights outside 1–1,000,000.
+
+## Manual jackpot funding (ADR 0044)
+
+A **jackpot manager** (a role granted on its own on the *Staff* page; no other role implies it) adds money to a
+jackpot on *Jackpots → Funding*: the jackpot, the amount and a note. There is nothing to verify, upload or approve: the
+entry moves the money in the ledger at once and is audited. An entry made by mistake is **reversed**, never edited,
+by a jackpot manager with a reason. Funding received after a draw's cut-off goes to the next draw.
+
+## Refunding a ticket (admins)
+
+*Tickets* → search by number → **Refund** with a reason. Only a ticket whose draws have not yet frozen can be refunded:
+it leaves all four draws, the player's wallet gets the price back, the jackpots and the operator give back their
+shares, and the refund gives back room under the player's spending and loss limits. A frozen ticket is in a draw and
+stays there.
 
 ## Daily reconciliation
 
-Runs in the worker once a day (River job `game.reconcile`, also on start) and on demand:
+Runs in the worker once a day (River job `tickets.reconcile`, also on start), from the back office (*Tickets →
+Reconcile*), and on demand:
 
 ```sh
-go run ./cmd/lotteryctl game reconcile      # needs DATABASE_URL only; exits 1 on a mismatch
+go run ./cmd/lotteryctl tickets reconcile      # needs DATABASE_URL only; exits 1 on a mismatch
 ```
 
-Every run is stored in `game.reconciliation_runs` (append-only). Mismatches never happen in normal operation: each is a
-bug or tampering: tell the owner at once and investigate before anything else.
+Every run is stored in `tickets.reconciliation_runs`. A mismatch never happens in normal operation: each one is a bug
+or tampering. Tell the owner at once and investigate before anything else.
 
 | Mismatch | Meaning |
 |---|---|
-| `ticket_without_stake` / `stake_without_ticket` | a ticket and its stake journal are not paired |
-| `stake_amount_mismatch` | the stake booked to `STAKES_REVENUE` differs from the ticket's price |
-| `revenue_vs_tickets` | `STAKES_REVENUE` differs from the price of all paid tickets |
-| `ticket_without_spin` | a ticket has no spin |
-| `day_tally_mismatch` | a player's day (`user date`) counts plays or luck its tickets and spins do not show |
-| `nonce_gap` | a seed chain's spins are not exactly nonces 0 .. next_nonce-1 |
-| `revealed_seed_mismatch` | a published seed does not hash to the commitment shown before its spins |
-| `spin_not_reproducible` | a spin of a chain revealed in the last 48 hours does not recompute from its published seed |
+| `tickets_without_journals` | a paid ticket lacks its purchase or its allocation journal |
+| `allocation_mismatch` | a ticket's allocation does not match the split of the configuration it was bought under |
+| `refund_mismatch` | a ticket is refunded without a refund journal, or the other way round |
+| `tickets_without_four_draws` | a ticket is not in exactly its four draws |
+| `purchase_quantity_mismatch` | a purchase's quantity differs from the tickets it issued |
+| `clearing_not_empty` | `TICKET_SALES_CLEARING` holds money: something was bought and never allocated |
 
-## Checking a spin for a player
+The draws have their own reconciliation (`lotteryctl draws reconcile`, `docs/runbooks/draws.md`).
 
-A player rotates their chain (`POST /v1/fairness/rotate`), which publishes the old server seed. With the commitment
-they were shown before playing (`GET /v1/fairness` before the spin, or the `commitment` on the play), the client seed,
-the nonce and the odds on the spin:
+## Checking a ticket for a player
 
-```sh
-go run ./tools/verifier -server-seed SEED -commitment COMMITMENT -client-seed CLIENT -nonce 0-3 -slots 12 -lucky 1
-```
+*Tickets* → search by the number the player reads out → the ticket shows its purchase, price, status and its four
+draws with their state. A player sees the same in the app (*Tickets → My tickets*), and every conducted draw's
+certificate can be checked by anyone (`docs/runbooks/draws.md`, *Public verification*).
 
-The verifier does not use the server's code; it prints `commitment ok` and each nonce's slot, or `MISMATCH`.
+## Fairness of the picks
 
-## Odds simulation
-
-```sh
-go run ./cmd/lotteryctl game simulate [-days 1000000] [-slots 12] [-lucky 1] [-price 100]   # no database needed
-```
-
-Prints, for players who play 1 to 4 times a day: how often the day is lucky (measured and in theory), the mean draw
-chances and what a chance costs. The nightly runs it on the odds version in force. Return to player needs prize
-structures (phase 4).
+Each draw's winners are picked from its entry list by a published algorithm, using the company's seed (committed
+before the cut-off) and a drand beacon round after it. The nightly job runs a ten-million-pick chi-square test of the
+picking (`go test -tags distribution ./internal/draws`); a failure there is a bug to fix before the next draw.

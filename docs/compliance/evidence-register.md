@@ -1,5 +1,7 @@
 # Evidence register
 
+> **Superseded by the back office's *Compliance register*** (ADR 0049), which keeps evidence per requirement with its location and SHA-256 and the history of every change. This file stays as the record of 2026-11-07.
+
 Technical verification (`technically_verified`) is never regulatory approval (`externally_approved`). Only a document
 from the regulator, a lab or a store moves a row to `externally_approved`, and the evidence column must name that
 document.

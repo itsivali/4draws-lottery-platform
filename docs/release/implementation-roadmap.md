@@ -1,5 +1,7 @@
 # Implementation roadmap (compliance-first, licensing pending)
 
+> **The roadmap of 2026-11-07, written around the spinning wheel.** The product is now the ticket raffle (ADR 0043); what stands between the platform and real money is in `docs/release/readiness.md`.
+
 Owner decisions of 2026-11-07:
 
 - **Operating mode** is `disabled | sandbox | live`. The deployed service may run `sandbox` only while every Daraja URL

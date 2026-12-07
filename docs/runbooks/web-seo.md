@@ -12,7 +12,7 @@ The player web app (`apps/mobile`, Flutter, served by Render at https://4draws.c
   which is what the root address shows: the app is not started at `/` (Google's renderer runs JavaScript, and an app
   drawn on a canvas has no text to index). Every other path starts the app, and "Open 4draws" leads to `/sign-in`;
   the installed app opens at `/home` (`manifest.json`'s `start_url`). Keep the landing's facts in step with the
-  product (price, plays a day, draws, where prizes go): it is the one page search engines read.
+  product (the ticket price, tickets a day, the four draws, where prizes go): it is the one page search engines read.
 - **`og-image.png`:** the 1200x630 share image, rendered by `scripts/gen-icons.sh` from
   `design-system/lottery-platform/logo/4draws-og.svg`.
 - **`robots.txt`** (allow all but the reset pages) and **`sitemap.xml`** (the root, `/sign-in` and `/create-account`).

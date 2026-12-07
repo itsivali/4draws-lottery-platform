@@ -2,6 +2,55 @@
 
 Read this first at the start of every session.
 
+## Now (2026-12-07)
+
+**The product is a ticket raffle** (ADR 0043). The spinning wheel is gone: its tables were wiped and its code removed
+(migration 00062). Players buy numbered tickets at KES 50 (at most 10 a purchase, 50 a day). Every ticket enters four
+progressive jackpots on Nairobi calendar periods (daily, weekly from Monday, the calendar month, the calendar quarter).
+Each draw pays 80% of its jackpot to its winners (75/50/25 for first, second and third) and 20% to the company; what is
+left over stays in the jackpot. The split of a ticket (KES 14 daily, 11 weekly, 8 monthly, 7 quarterly, 10 operator)
+is the **middle ground**, chosen for now. Admins change it in the back office's split calculator (*Jackpots → Split
+calculator*), and a change applies from the moment it is saved.
+
+**Live on Render** (`main`, deployed on every merge; operating mode **sandbox**, Daraja **sandbox**, KES 50 minimum
+top-up): the API at https://api.4draws.co.ke, the player web app at https://4draws.co.ke and the back office at
+https://backoffice.4draws.co.ke.
+
+| Programme phase | State | Where |
+|---|---|---|
+| 1–3 Tickets, jackpots, draws, accounting, manual jackpot funding | merged (#7, #9) | ADR 0043, 0044; `docs/runbooks/game-operations.md` |
+| 4–5 Back office, player apps, site and legal pages | merged (#7) | `docs/runbooks/back-office.md` |
+| 6 Compliance | merged (#10–#17) | spending limits (0045); loss limits and reality checks, with an off switch (0046); staff two-step sign-in (0047); tamper-evident audit log (0048); compliance register (0049); complaints (0050); regulator boundary (0051); M-Pesa failure reasons and alert (#14) |
+| 8 Documentation | this update | README, this file, runbooks, `docs/testing.md`, `docs/compliance/gap-report.md`, `docs/release/readiness.md` |
+
+**Owner decisions in force** (dates in the ADRs):
+- No tax functionality is added. The existing tax code is kept as it is (`docs/compliance/out-of-scope-tax.md`).
+- Manual jackpot funding: no verification, uploads or approvals; recorded by a jackpot manager (ADR 0044).
+- Reality-check reminders: hourly by default; a player may turn them off (ADR 0046).
+- Minimum top-up KES 50, the price of a ticket.
+- Commits and pull requests carry only the owner's name; nothing is merged without the owner's word.
+
+**Waiting on the owner:**
+- The final ticket split and prize weights (the calculator saves them).
+- Review of the terms, privacy, responsible-gambling and deletion pages by counsel.
+- The deadlines for complaints (48 hours to acknowledge, 14 days to answer) and the reminder defaults are
+  placeholders until counsel confirms the regulator's timelines.
+- A paybill or till, and production Daraja: the sandbox does not deliver prompts reliably (2026-12-07). Real money
+  also needs the licence, `REGULATORY_LICENCE_REFERENCE` and two admins approving a live request (ADR 0027).
+- Marking requirements in the compliance register (GCA-21 complaints, GCA-08 player tools, GCA-13 audit log) now that
+  their controls exist.
+- The public 4draws-fairness repository must follow the ticket draws' verifier (v2).
+
+**Next:** what stands between the platform and real money is listed in `docs/release/readiness.md`; the compliance
+gaps in `docs/compliance/gap-report.md`.
+
+---
+
+## History (as it was recorded, before the ticket raffle)
+
+Everything below describes the platform as it was built, phase by phase, around the spinning wheel. It stays as the
+record of those decisions; where it disagrees with the section above, the section above is current.
+
 - **Owner decisions 2026-10-24 (ADR 0011):** paybill **C2B** (menu payments) is shelved until a paybill exists. Top-ups
   are **STK prompts into the paybill** (174379 in the sandbox). Buy Goods (`DARAJA_TILL_NUMBER`) is built but off: the
   sandbox refuses it (`Invalid TransactionType`), so it waits for a real till.

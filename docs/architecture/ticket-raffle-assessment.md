@@ -1,5 +1,7 @@
 # Ticket raffle transformation: repository assessment and plan (2026-12-04)
 
+> **The plan of 2026-12-04, now carried out.** Phases 1–6 and 8 are merged (`docs/STATUS.md`, *Now*); the decisions are ADR 0043–0051. Where this plan and the ADRs differ, the ADRs are what was built.
+
 Phase 1 of the owner's brief of 2026-12-04: replace the spinning wheel with numbered tickets, run four progressive
 jackpot pools on shared calendar periods, record manual jackpot funding, and strengthen finance, compliance and audit
 around them. Assessed on `main` at `627f663`. Every finding cites the code it comes from.

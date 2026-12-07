@@ -1,23 +1,25 @@
 # 4draws — lottery platform
 
-A real-money, mobile-money lottery for the Kenyan market. One play a spin, a few spins a day, prizes drawn from a
-provably fair seed, money moving through M-Pesa and a double-entry ledger. This repository holds everything:
+A real-money, mobile-money lottery for the Kenyan market. Players buy **numbered tickets at KES 50**; every ticket
+enters four progressive jackpots (**daily, weekly, monthly and quarterly**, on Nairobi calendar periods), each drawn from
+a committed seed and a public randomness beacon. Money moves through M-Pesa and a double-entry ledger. This repository
+holds everything:
 
 | Part | Where | What it is |
 |---|---|---|
-| API and workers | `cmd/api`, `cmd/worker`, `internal/` | Go modular monolith: accounts, wallets, M-Pesa top-ups and payouts, plays, draws, KRA tax, alerts, the back-office API |
+| API and workers | `cmd/api`, `cmd/worker`, `internal/` | Go modular monolith: accounts, wallets, M-Pesa top-ups and payouts, tickets, jackpots, draws, responsible gambling, compliance (register, complaints, the regulator's reports), alerts, the back-office API |
 | Database | `db/migrations`, `db/queries` | Postgres schema (goose migrations) and the SQL the modules use (sqlc) |
 | Player app | `apps/mobile` | Flutter: the **web app** and the **Android and iOS apps** are one codebase |
-| Back office | `apps/backoffice` | React: the staff application (players, identity review, payments, draws, payouts, tax, alerts, closures, finance, app metrics, staff) |
+| Back office | `apps/backoffice` | React: the staff application (players, tickets, jackpots and the split calculator, draws, identity review, payments, payouts, alerts, complaints, the compliance register, regulator reports, closures, finance, app metrics, staff) |
 | Operator CLI | `cmd/lotteryctl` | Emergency and regulator tooling (`lotteryctl …`) |
-| Design system | `design-system/lottery-platform/MASTER.md` | The "Sunset" look both apps follow |
+| Design system | `design-system/lottery-platform/MASTER.md` | The look both apps follow |
 | Decisions and runbooks | `docs/adr`, `docs/runbooks`, `docs/STATUS.md` | Why things are the way they are, and how to operate them |
 
 Read `docs/STATUS.md` first in a new session: it is the running record of what is built, decided and pending.
 
 ---
 
-> **Fairness, in public:** the spin and draw protocol and the verifier tool live in the public repository
+> **Fairness, in public:** the draw protocol and the verifier tool live in the public repository
 > [itsivali/4draws-fairness](https://github.com/itsivali/4draws-fairness); this repository (the platform) is proprietary
 > (all rights reserved, see `LICENSE`).
 
@@ -44,9 +46,10 @@ Three scripts cover the whole stack. Each is idempotent: run it again to update.
 
 ### 2.1 Backend (API, database, cache, staff realm, M-Pesa sandbox)
 
-**The default way to start the backend is sandbox mode**, so that every top-up and every M-Pesa-paid spin sends a
-real STK prompt to the phone of the account, exactly as in production, against Safaricom's Daraja sandbox (no real
-money). Once, create the credentials file:
+**The default way to start the backend is sandbox mode**, so that every top-up sends a real STK prompt to the phone of
+the account, exactly as in production, against Safaricom's Daraja sandbox (no real money). The sandbox does not always
+deliver prompts (on 2026-12-07 it accepted pushes and sent nothing for hours); the app then says M-Pesa never replied,
+and `topup.prompts_unanswered` pages (`docs/runbooks/payments-operations.md`). Once, create the credentials file:
 
 ```sh
 cp .env.sandbox.example .env.sandbox      # gitignored; fill in your Daraja sandbox app's key, secret and passkey
@@ -143,15 +146,21 @@ password **`local-dev-staff`**.
 | `tom@staff.local` | Staff | |
 | `sam@staff.local` | Staff | |
 
-Roles: **Staff** work every operational queue (players, identity review, payments, draws, payouts, KRA tax, alerts,
-account closures) and see Finance; **Administrators** also manage staff (invite, roles, temporary passwords, disable) and see
-App metrics. Two-person rules still need two different people (two sign and two approve each draw; the one who
-remits a tax batch is not the one who prepared it). Re-run `scripts/seed-staff.sh` any time; existing members are
-left alone. `scripts/seed-staff.sh token kim` prints a session token for curl.
+Roles (ADR 0019, 0044): **Staff** work every operational queue (players, tickets, draws, identity review, payments,
+payouts, KRA tax, alerts, complaints, account closures) and see Finance and the compliance register;
+**Administrators** also manage staff, the split calculator, the register, regulator reports, the activity log and App
+metrics; a **Jackpot manager** (granted on its own, never implied) records manual jackpot funding. Two-person rules
+need two different people (two sign and two approve each draw; the one who remits a tax batch is not the one who
+prepared it).
+
+Every staff session passes **two-step sign-in** (ADR 0047): at the first sign-in the back office shows a QR code for an
+authenticator app, then asks for a code each time. Locally, `scripts/seed-staff.sh` does this for you: it keeps each
+member's key in `${TMPDIR:-/tmp}/4draws-staff-totp` and works out the codes. Re-run it any time; existing members are
+left alone. `scripts/seed-staff.sh token kim` prints a session token for curl that has passed its second step.
 
 ### 3.2 Test player (player web app and mobile apps)
 
-Created by `scripts/dev-backend.sh --seed`, already verified so it can play, top up and withdraw at once:
+Created by `scripts/dev-backend.sh --seed`, already verified so it can buy tickets, top up and withdraw at once:
 
 | Phone number | Password | State |
 |---|---|---|
@@ -159,8 +168,8 @@ Created by `scripts/dev-backend.sh --seed`, already verified so it can play, top
 
 To receive real prompts, **create an account with your own Safaricom number** from the app's sign-up screen (the
 sandbox cannot prompt the seeded number). Its identity submission then waits in the back office (Identity review) for
-`kim` or anyone else to approve; its first credited top-up proves the phone, and from then on plays, top-ups and the
-"Pay KES 1 with M-Pesa and spin" button all send prompts to that phone. In mock mode the prompt is approved for you.
+`kim` or anyone else to approve; its first credited top-up proves the phone, and from then on every top-up sends a
+prompt to that phone (the smallest is KES 50, the price of a ticket). In mock mode the prompt is approved for you.
 
 ### 3.3 Infrastructure
 
@@ -176,7 +185,7 @@ sandbox cannot prompt the seeded number). Its identity submission then waits in 
 |---|---|---|
 | `lottery-api` | https://api.4draws.co.ke | the API |
 | `lottery-web` | https://4draws.co.ke (www redirects there): the player web app | players' own accounts |
-| `lottery-backoffice` | https://backoffice.4draws.co.ke: the back office | **admin@4draws.co.ke** (shown as "Administrator") is the bootstrap administrator; their first password is `STAFF_BOOTSTRAP_PASSWORD` (a Render secret, changed at the first sign-in). Google and Apple sign-in work once the client ids are configured (`docs/runbooks/back-office.md`). |
+| `lottery-backoffice` | https://backoffice.4draws.co.ke: the back office | **admin@4draws.co.ke** (shown as "Administrator") is the bootstrap administrator; their first password is `STAFF_BOOTSTRAP_PASSWORD` (a Render secret, changed at the first sign-in), then an authenticator app is set up (two-step sign-in). Google sign-in works once its client id is configured (`docs/runbooks/back-office.md`). |
 
 The domain `4draws.co.ke` is registered with Safaricom, whose DNS holds the records (an A record for the bare domain,
 CNAMEs for `www`, `api` and `backoffice` to the services' onrender.com addresses, which keep working). Deployment is
@@ -204,8 +213,13 @@ cd apps/mobile && flutter test         # includes golden images; --update-golden
 ## 5. Where to look next
 
 - `docs/STATUS.md`: what is built, every owner decision with its date, what is pending.
-- `docs/adr/`: the decisions (money as whole KES, idempotency, manual KYC review, personal draw periods, two staff
-  roles and password sign-in, …).
-- `docs/runbooks/`: operating the back office, payments, payouts, draws, tax, alerts, incidents, secrets and keys.
+- `docs/adr/`: the decisions (money as whole KES, idempotency, numbered tickets and four jackpots (0043), manual
+  jackpot funding (0044), spending and loss limits (0045, 0046), two-step sign-in (0047), the tamper-evident audit log
+  (0048), the compliance register (0049), complaints (0050), the regulator boundary (0051), …). Decisions about the
+  retired wheel stay as history.
+- `docs/runbooks/`: operating the back office, tickets and draws, payments, payouts, tax, alerts, regulator reports,
+  incidents, secrets and keys.
+- `docs/testing.md`: what each test suite covers and how to run it.
+- `docs/release/readiness.md`: what stands between the platform and real money, and `docs/compliance/gap-report.md`.
 - `docs/checkpoints/`: the phase checkpoints.
 - `CONTRIBUTING.md` and `LICENSE` (all rights reserved).

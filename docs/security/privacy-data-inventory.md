@@ -26,14 +26,15 @@ stay.
 | Devices and sessions | `identity.devices`, `identity.sessions`, `identity.refresh_tokens` | Device limit, attestation, signing out | Device fingerprint and tokens as hashes; platform; attestation verdict |
 | Top-ups | `payments.payments`, `payments.c2b_*` | M-Pesa payments | Amounts, M-Pesa receipts, paying number, Daraja callbacks |
 | Wallet and ledger | `wallet.*`, `ledger.*` | Balances, double-entry books | |
-| Plays and draws | `tickets.tickets`, `game.spins`, draw entries | The game and its fairness proofs | |
+| Tickets and draws | `tickets.purchases`, `tickets.tickets`, `tickets.ticket_draws`, `draws.draw_entries`, `draws.draw_results` | The game and its fairness proofs | Certificates name winning tickets, never players |
 | Payouts | `payouts.*` | Withdrawals, prizes, refunds; withholding tax | Receipts, numbers paid |
-| Responsible-gambling limits, breaks, self-exclusions | `rg.*` | Player protection (LN 112) | |
+| Responsible-gambling limits (deposit, spending, loss), the reminder setting, breaks, self-exclusions | `rg.*` | Player protection (LN 112) | |
+| Complaints: what the player wrote, our replies and the outcome | `complaints.*` | Handling complaints; the regulator's records (LN 112 reg 90; ADR 0050) | Staff notes are not shown to the player; a complaint referred to the regulator goes to it as a report (without the player's name) |
 | Account status history, closure requests | `identity.user_status_history`, `identity.closure_requests` | Audit (ADR 0030) | |
 | When a copy of the player's data was emailed (time, size, hash; not the contents) | `identity.data_exports` | Legal obligation (showing an access request was answered; ADR 0038) | |
 | Country of the connection | `compliance.geo_signals` | Kenya-only rule (ADR 0031) | From the IP address, via Cloudflare; the address itself is not stored |
 | Monitoring cases | `compliance.aml_*` | Anti-money-laundering (ADR 0033) | Not shown to the player |
-| Audit log | `audit.audit_log` | Who did what, for regulators and disputes | Append-only |
+| Audit log | `audit.audit_log`, `audit.audit_chain` | Who did what, for regulators and disputes | Append-only and tamper-evident (ADR 0048) |
 | On the phone | Secure storage (tokens), shared preferences (settings) | Staying signed in | Not backed up (S6) |
 
 ## Who else receives it (processors and recipients)
@@ -46,6 +47,7 @@ stay.
 | Google, Apple | The sign-in exchange | Sign in with Google or Apple | |
 | The SMTP provider (`SMTP_HOST`) | Email address, reset and confirmation links, the player's copy of their data | Password resets, confirming addresses, data copies, staff notices | Whichever the owner configures |
 | Staff (back office) | What their role needs; identity documents are audited when viewed | Operations, KYC review | |
+| The Gambling Regulatory Authority | Daily returns (counts and sums only), draw certificates (ticket numbers, never players' names), each day's audit-log anchor, complaints referred to it (reference, category, what happened; no name) | Licence conditions (ADR 0051) | Submitted by an admin until the Authority publishes an interface |
 | Regulators, the FRC, KRA | As the law requires | Licensing, AML reports, tax | |
 
 No advertising, analytics or tracking SDK is used.

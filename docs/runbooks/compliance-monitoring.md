@@ -6,9 +6,9 @@ approval*.
 
 ## Working a case
 
-1. **Open the player** from the case. Their timeline shows top-ups, plays, payouts, sign-ins and where they came from.
+1. **Open the player** from the case. Their timeline shows top-ups, tickets, payouts, sign-ins and where they came from.
 2. **If money may need stopping while you look,** use **Hold money** with the reason. Top-ups, paybill payments,
-   withdrawals and payouts stop; play does not. **Never tell the player why**: the app only says it is not available
+   withdrawals and payouts stop; ticket purchases from the balance do not. **Never tell the player why**: the app only says it is not available
    right now.
 3. **Add notes** as you find things.
 4. **Close the case** with the outcome: what you decided, and whether it was reported to the Financial Reporting Centre

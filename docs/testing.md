@@ -1,0 +1,77 @@
+# Testing
+
+What each suite covers, how to run it, and what CI runs on every pull request. `make ci` runs what CI runs for Go.
+
+## Go
+
+| Suite | Run | What it covers |
+|---|---|---|
+| Unit | `make test` | pure logic: the split and prize maths, rounding, TOTP against the RFC vectors, the regulator's reasons, config parsing, OpenAPI/router agreement |
+| Integration | `make test-int` (Docker) | every module against a real Postgres and Valkey (testcontainers). Each test gets a freshly migrated database and runs as the application's own role (`app_api` or `app_worker`), so the grants are tested too; tampering tests reset to the owner with triggers off to prove the checks catch it |
+| Property | `go test -tags integration -run 'Property\|Rapid' ./...` | `rapid` property tests on money paths (ledger balance, wallet = sum of transactions, splits that always add up) |
+| Schema | in the integration run (`internal/platform/db`) | append-only tables refuse updates, deletes and truncation even for the database owner; every table's grants and ownership; migrations run up, down and up again |
+| Coverage gate | `scripts/check-coverage.sh` after the integration run with `-coverpkg=./...` | 85% on the money-path packages (tickets, draws, wallet, ledger, payments, payouts); 70% overall |
+| Lint | `golangci-lint run ./...` | includes `forbidigo` (no `fmt.Sprintf` that could build SQL), `gosec`, `gofmt` |
+| Generated code | `make gen && make gen-check` | sqlc and oapi-codegen output is committed and current |
+
+Nightly (`.github/workflows/nightly.yml`): the ten-million-pick distribution test of the draw picking (`-tags
+distribution`), mutation testing (gremlins) on the money-path packages, long property runs and `govulncheck`.
+
+## Back office (`apps/backoffice`)
+
+```sh
+npm test && npm run lint && npm run typecheck
+```
+
+Vitest with Testing Library. Pages are rendered with a fake server (`src/test/render.tsx`) and driven as a member of
+each role; `src/app.test.tsx` holds the list of sections every role sees (add a new page there).
+
+## Player app (`apps/mobile`)
+
+```sh
+flutter test                     # unit, widget, app-flow and golden tests
+flutter test --update-goldens    # after an intended visual change
+flutter test integration_test    # on a device or emulator
+```
+
+App-flow tests (`test/app/app_flows_test.dart`) run the real app against `test/support/fake_backend.dart`, which
+speaks the API's JSON: buying tickets, limits and reminders, top-ups (including a failed one with its reason),
+complaints, account screens. Goldens pin the main screens at phone and tablet sizes, light and dark, and at 200% text.
+`flutter analyze` is strict (no infos allowed in CI).
+
+## End to end
+
+```sh
+make e2e    # scripts/e2e.sh against the compose stack
+```
+
+One journey through the real services: sign-up, identity review by staff, a top-up through the M-Pesa mock, ticket
+purchases, a spending limit and a loss limit refusing a purchase, the reality check's figures, a withdrawal, operating
+mode stop and resume by two roles, staff password sign-in with two-step, and the audit chain verifying over
+everything the journey wrote. Staff sessions come from `scripts/seed-staff.sh`, which passes two-step sign-in with
+keys it keeps locally.
+
+## API contract
+
+```sh
+make openapi-lint
+```
+
+`api/openapi.yaml` is linted with Redocly. Descriptions with commas in a YAML flow mapping (`{ description: a, b }`)
+must be quoted, or the comma starts a new key.
+
+## Security (CI `security` job)
+
+`govulncheck`, `osv-scanner` over `go.mod`, the back office's lockfile and the app's `pubspec.lock`, and `gitleaks`
+over **every commit of the pull request**: a key-shaped literal in any commit fails, even if a later commit removes it.
+Build test keys at runtime; allow a known public test value in `.gitleaks.toml` with a comment. Check before pushing:
+
+```sh
+mise exec -- gitleaks detect --no-banner --redact --log-opts="--no-merges --first-parent origin/main..HEAD"
+```
+
+## Other CI checks
+
+`skipped-tests` refuses skipped tests and any workflow, deploy or compose file that would switch the service to real
+money (ADR 0027). `mobile.yml` builds the Android app (and iOS on a Mac runner when enabled). CodeQL scans Go and
+TypeScript.
