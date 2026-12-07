@@ -716,6 +716,20 @@ type PlatformIdempotencyKey struct {
 	ResponseLocation    *string
 }
 
+type RegulatorOutbox struct {
+	ID          string
+	Kind        string
+	Subject     string
+	Payload     []byte
+	Sha256      string
+	CreatedAt   pgtype.Timestamptz
+	SubmittedAt pgtype.Timestamptz
+	SubmittedBy *string
+	Receipt     string
+	Attempts    int32
+	LastError   string
+}
+
 type RgLimit struct {
 	ID            string
 	UserID        string

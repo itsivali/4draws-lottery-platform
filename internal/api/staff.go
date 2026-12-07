@@ -29,6 +29,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/payouts"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
+	"github.com/itsivali/4draws-lottery-platform/internal/regulator"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
 	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
@@ -71,6 +72,8 @@ type StaffServices struct {
 	Register *compliance.Register
 	// Complaints is the complaints queue (ADR 0050); nil answers 503.
 	Complaints *complaints.Service
+	// Regulator keeps the reports for the Gambling Regulatory Authority (ADR 0051); nil answers 503.
+	Regulator *regulator.Service
 }
 
 type staffKey struct{}
@@ -278,6 +281,7 @@ func (h *handlers) mountStaff(r chi.Router) {
 	h.mountAML(r, anyStaff, admin)
 	h.mountRegister(r, anyStaff, admin)
 	h.mountComplaints(r, anyStaff)
+	h.mountRegulator(r, admin)
 	r.With(anyStaff).Get("/players/{user}", h.needs(h.StaffServices.Oversight != nil, "Players", h.staffPlayer))
 	r.With(anyStaff).Get("/players/{user}/export", h.needs(h.StaffServices.Oversight != nil, "Players", h.staffPlayerExport))
 	r.With(anyStaff).Post("/players/{user}/suspend", h.staffSuspend(true))

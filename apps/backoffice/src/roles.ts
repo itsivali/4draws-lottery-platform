@@ -23,6 +23,7 @@ export const sections: Section[] = [
   { path: '/compliance', label: 'Compliance', roles: ['staff'] },
   { path: '/system', label: 'System status', roles: ['staff'] },
   { path: '/register', label: 'Compliance register', roles: ['staff'] },
+  { path: '/regulator', label: 'Regulator reports', roles: ['admin'] },
   { path: '/activity', label: 'Activity log', roles: ['admin'] },
   { path: '/closures', label: 'Account closures', roles: ['staff'] },
   { path: '/complaints', label: 'Complaints', roles: ['staff'] },

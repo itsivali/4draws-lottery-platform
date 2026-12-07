@@ -50,6 +50,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/idempotency"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/mail"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/ratelimit"
+	"github.com/itsivali/4draws-lottery-platform/internal/regulator"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
 	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
@@ -301,6 +302,7 @@ func (a *App) staff(ctx context.Context, sh shared, base services) (staff.Authen
 		AuditChain: audit.NewChain(pool, sh.clk, audit.ChainKey(sh.cfg.API.AuthKey)),
 		Register:   compliance.NewRegister(pool, sh.clk, sh.aw),
 		Complaints: complaints.NewService(pool, sh.clk, sh.aw),
+		Regulator:  regulator.NewService(pool, sh.clk, sh.aw, nil),
 	}, nil
 }
 
@@ -416,8 +418,10 @@ func (a *App) StartWorkers(ctx context.Context) error {
 	alerts.AddWorkers(workers, a.alerts())
 	aml.AddWorkers(workers, a.aml)
 	audit.AddWorkers(workers, audit.NewChain(a.pool, clock.Postgres{}, audit.ChainKey(a.cfg.API.AuthKey)))
+	// reports for the regulator (ADR 0051): collected hourly; no adapter sends them until the GRA publishes an interface
+	regulator.AddWorkers(workers, regulator.NewService(a.pool, clock.Postgres{}, audit.NewWriter(), nil))
 	periodic := slices.Concat(payments.PeriodicJobs(), tickets.PeriodicJobs(), draws.PeriodicJobs(), payouts.PeriodicJobs(), alerts.PeriodicJobs(),
-		aml.PeriodicJobs(), audit.PeriodicJobs())
+		aml.PeriodicJobs(), audit.PeriodicJobs(), regulator.PeriodicJobs())
 	if a.winNotice != nil {
 		winnotice.AddWorkers(workers, a.winNotice)
 		periodic = append(periodic, winnotice.PeriodicJobs()...)

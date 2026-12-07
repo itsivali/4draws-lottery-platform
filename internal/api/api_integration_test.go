@@ -51,6 +51,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/ratelimit"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/testpg"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/testvalkey"
+	"github.com/itsivali/4draws-lottery-platform/internal/regulator"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
 	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
@@ -251,6 +252,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		AuditChain: audit.NewChain(staffPool, clock.Postgres{}, audit.ChainKey([]byte("0123456789abcdef0123456789abcdef"))),
 		Register:   compliance.NewRegister(staffPool, clk, aw),
 		Complaints: complaints.NewService(staffPool, clk, aw),
+		Regulator:  regulator.NewService(staffPool, clk, aw, nil),
 		Gate:       sGate,
 		Members:    staff.NewService(staffPool, clk, staffIDTokens{}, aw, []byte("staff-pepper")),
 		Metrics:    metrics.NewService(staffPool, clk),
