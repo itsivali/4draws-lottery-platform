@@ -7,7 +7,7 @@ fix. Every staff action is audited; write what you did in the alert's acknowledg
 
 1. **Say it out loud:** post in the on-call channel what you see, when it started, and who is handling it.
 2. **Stop money moving if in doubt.** A failed reconciliation already freezes payouts (`docs/runbooks/alerts.md`). To
-   stop new plays and top-ups as well, scale the api to zero on Render (players then see the app's offline state;
+   stop new ticket purchases and top-ups as well, scale the api to zero on Render (players then see the app's offline state;
    nothing is lost: every write is idempotent and retried with the same key).
 3. **Keep evidence:** do not delete rows, restart databases or rotate keys before noting the time, the alert, and the
    request ids you have.
@@ -18,7 +18,7 @@ fix. Every staff action is audited; write what you did in the alert's acknowledg
 |---|---|---|
 | Top-ups stay *pending* | Daraja down or slow; callbacks not reaching us | Check Daraja status; check `/hooks/...` reach the api (Render logs). Nothing to retry by hand: verification asks Daraja again. Unconfirmed top-ups are resolved from the statement (back office → Payments → *Resolve*). |
 | A player says they paid but nothing arrived | Unconfirmed payment, or a paybill payment in suspense | Run the payments reconciliation; resolve from the statement receipt; credit suspense to the right player. Never credit by hand outside these actions. |
-| M-Pesa reverses a payment | Dispute or fraud | Back office → Payments → *Record a reversal*. The player's debt pauses play and withdrawals. |
+| M-Pesa reverses a payment | Dispute or fraud | Back office → Payments → *Record a reversal*. The player's debt pauses ticket purchases and withdrawals. |
 | Payouts stuck *processing* or in *manual* | B2C answer unclear | Settle from the M-Pesa statement (back office → Payouts). Never send a second payout for the same withdrawal. |
 
 ## Draws
@@ -37,7 +37,7 @@ fix. Every staff action is audited; write what you did in the alert's acknowledg
 | The audit log's tamper check failed (*Activity log* → *Tamper check*, or `lotteryctl audit verify`, or `audit chain broken` in the logs) | Treat it as a breach (ADR 0048). Do not change anything in the database. Note the head of the last good check and the rows the check names, export the activity log around them, and find who had owner access to the database (Render dashboard, database credentials) at that time. Rotate the database credentials and `AUTH_KEY` only after the evidence is kept: a new `AUTH_KEY` makes every existing link unverifiable. |
 | A player account may be taken over | Suspend the account (support, back office later; today `UPDATE identity.users SET status = 'suspended'` by the owner with the incident noted); sessions end with it. |
 | A secret may have leaked (API keys, Daraja, database) | Follow `docs/runbooks/secrets-and-keys.md` to rotate; Daraja credentials first, then the Render API key. |
-| Unusual sign-up or play volume | Check rate-limit 429s and per-address patterns; consider `ATTESTATION_MODE=refuse_failed` and `ATTESTATION_WEB=refuse` once attestation is live (ADR 0014). |
+| Unusual sign-up or ticket volume | Check rate-limit 429s and per-address patterns; consider `ATTESTATION_MODE=refuse_failed` and `ATTESTATION_WEB=refuse` once attestation is live (ADR 0014). |
 
 ## Data
 

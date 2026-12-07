@@ -1,5 +1,7 @@
 # Security audit (baseline, 2026-11-07)
 
+> **Snapshot of 2026-11-07, when the game was a spinning wheel.** Findings about the wheel no longer apply; others were fixed since (two-step sign-in for staff, ADR 0047; a tamper-evident audit log, ADR 0048). What remains open is in `docs/release/readiness.md`.
+
 Scope: the Go API, payment hooks, staff operations and the player apps, read from source on `main` at `9e11bf4`.
 Severity reflects real-money operation; the deployed service runs only the Daraja sandbox today (`render.yaml:95-108`).
 

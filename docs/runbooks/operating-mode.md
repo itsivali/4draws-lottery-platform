@@ -4,7 +4,7 @@ ADR 0027. The operating mode says whether money moves and whether it is real:
 
 | Mode | What happens |
 |---|---|
-| `disabled` | No top-up, play, withdrawal, approval of a held payout or payout send starts. STK callbacks, verification, paybill confirmations, reversals, reconciliation and operator recovery go on, so no player's money is stranded. Draws go on; prizes are recorded and their payouts wait. |
+| `disabled` | No top-up, ticket purchase, withdrawal, approval of a held payout or payout send starts. STK callbacks, verification, paybill confirmations, reversals, reconciliation and operator recovery go on, so no player's money is stranded. Draws go on; prizes are recorded and their payouts wait. |
 | `sandbox` | Everything works with sandbox money (Daraja's sandbox or the local mock). No real stakes or prizes. |
 | `live` | Real money. Needs production Daraja, `REGULATORY_LICENCE_REFERENCE`, and two admins (below). |
 
@@ -26,7 +26,7 @@ Back office → System status → **Stop money operations**, with a reason. Or, 
 lotteryctl compliance stop -reason "what happened" -operator <your back-office email>
 ```
 
-The `operations.stopped` alert pages until an admin resumes. Players see "Top-ups, plays and withdrawals are paused";
+The `operations.stopped` alert pages until an admin resumes. Players see "Top-ups, ticket purchases and withdrawals are paused";
 their balances are untouched.
 
 ## Resume (an admin)

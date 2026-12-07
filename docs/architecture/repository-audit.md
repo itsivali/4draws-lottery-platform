@@ -1,5 +1,7 @@
 # Repository audit (baseline, 2026-11-07)
 
+> **Snapshot of 2026-11-07, when the game was a spinning wheel.** The wheel has since been replaced by the ticket raffle (ADR 0043) and its code removed. For the platform as it is, read `docs/STATUS.md`, `docs/architecture/critical-user-journeys.md` and `docs/release/readiness.md`.
+
 This is the Phase 0 audit of the engagement in `docs/release/implementation-roadmap.md`. It describes the repository as it
 is on `main` at `9e11bf4`. Every finding cites the file it comes from. Findings were read from the code, not from the
 docs; where the code and a doc disagree, the code is quoted.

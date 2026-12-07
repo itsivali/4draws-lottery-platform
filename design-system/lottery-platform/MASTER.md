@@ -20,6 +20,13 @@ inside (`RingGauge`); a dotted dial around the wheel (`DottedDial`); a bar chart
 chips under it (`GlowBars`); pill-shaped buttons. All of it lives in `core/widgets/glow.dart` and the theme. Where this
 file and v3 disagree below, v3 wins and the section says so.
 
+**v5 (2026-12-06, the ticket raffle, ADR 0043):** the wheel is gone, and with it everything drawn for it: the
+dotted dial (`DottedDial`), ring gauges (`RingGauge`), glowing bars (`GlowBars`), the wheel's segment colours and its
+stage gradient. **Wherever this file mentions the wheel, a spin or a play, it no longer applies.** The second place
+with depth was the wheel; there is now one: the gold coin beside the balance (`Coin3D`). The ticket screens follow
+`pages/tickets.md`. Plain language now reads "Ticket bought", "In 4 draws", "Pending M-Pesa confirmation"; never
+"JACKPOT!", "So close!" or "You're due". The mark's gold pointer above the tile stays as the brand's mark.
+
 ## 1. Brand personality
 
 **Calm, exact, honest — with two moments of theatre.** The app sits between a fintech wallet and a well-made physical
@@ -98,7 +105,6 @@ suggest that money was won.
 | `pending` | `#0F6A80` teal | Waiting on M-Pesa / the server: never green, and never the indigo of an action |
 | `border` | `#E4E3F0` | Hairlines and dividers (decorative) |
 | `outline` | `#7C7A93` | Input and control boundaries (≥ 3:1) |
-| `wheelSegments` | `#FF7A1A` `#FFC53D` `#2DD4BF` `#4CC9FF` `#B794FF` `#FF6FB5` | The wheel's six segment colours, used in turn; the lucky slot is `wheelLucky` `#FFE066`; labels `wheelLabel` `#2A1A2E` on all of them; each segment is two-tone: solid where its number sits, a white-and-colour checker (`wheelChecker` `#FFFFFF`) from the hub out to half the radius; the lucky star is `wheelStar` `#000000` (owner, 2026-10-28: the wheel is bright, the one place colour runs free) |
 | `heroStart` → `heroEnd` | `#5B4FE9` → `#2A2385` | The hero surfaces' indigo gradient (through `primary`), lit from the top left by `heroGlow` `#8F88FF` |
 | `onHero` / `onHeroMuted` | `#FFFFFF` / `#DDDBFF` | Text on a hero surface |
 | `selected` / `onSelected` | `#E4E2FF` / `#211A78` | Material's selected state: the navigation indicator, a chosen chip, tonal icon buttons |
@@ -160,7 +166,7 @@ Touch targets ≥ 48×48 dp, ≥ 8 dp apart. Safe areas respected; the bottom ba
   out). `flat` cards (inside sheets, nested lists) keep the border and drop the lift; `tinted` cards sit on
   `primaryContainer` for quiet emphasis. The primary button carries a coral shadow of its own.
 - Elevation exists in three steps: `card` (above), `float` (sheets, dialogs, tooltips: `0 20 56 / 22%`) and `hero`
-  (`0 22 56 / 48% heroEnd`). The wheel has its own lighting (see `pages/play.md`).
+  (`0 22 56 / 48% heroEnd`).
 - **Hero surfaces** (`HeroCard`): the sunset gradient `heroStart → primary → accent → heroEnd` (coral through violet,
   four stops since 2026-10-29 so both ends read) with a radial
   `heroGlow` from the top left; the wheel's stage takes the dusk end only (`heroEnd → shadow`, `Gradients.stage`) so
@@ -229,7 +235,7 @@ Durations (`MotionTokens`): `quick 120ms` (press, toggles), `standard 220ms` (st
   stop pulsing, the wheel does not spin (it settles directly on the server's slot in 220 ms), and results appear
   without scale.
 
-The wheel's motion is specified in `pages/play.md`.
+The ticket screens' rules are in `pages/tickets.md` (v5).
 
 ### 8.1 Depth (v4: reduced)
 
@@ -240,7 +246,7 @@ removed. What remains:
 - **The coin:** a gold `Coin3D` (a struck "4", a star on the back, a milled edge built from layers sorted by depth)
   turns slowly beside the balance on Home and Wallet. It stands for money held, so it never appears on a play's
   result: a play wins draw chances, not cash.
-- **The wheel's lighting:** its rim, studs and lights (`pages/play.md`). It faces the player squarely.
+- **The wheel's lighting:** gone with the wheel (v5).
 - Under `disableAnimations` the coin holds a three-quarter pose; ambient loops (`Ambient.enabled`) are off in tests.
 
 ## 9. Haptics

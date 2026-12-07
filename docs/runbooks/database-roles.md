@@ -11,7 +11,7 @@ document whether it has `CREATEROLE`. What we verified locally by running the mi
 
 Single-role mode is a weaker deployment, not a broken one. The invariants that matter most are triggers and constraints and
 hold for every role, including the owner: append-only ledger / wallet transactions / audit log, balanced journals,
-wallet = sum of transactions, the 4-plays-per-day cap, one-time draw seed. What is lost is defence in depth: the API
+wallet = sum of transactions, the daily ticket cap, one-time draw seed. What is lost is defence in depth: the API
 process could in principle `INSERT`/`UPDATE` tables it should only read, and the worker/API/read-only split is not enforced.
 
 ## Check on the real instance

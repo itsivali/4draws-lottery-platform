@@ -148,13 +148,24 @@ starting the stack and `VITE_GOOGLE_CLIENT_ID` in `apps/backoffice/.env.local`.
 - **Tax:** prepare a batch, file it with KRA, then a second officer records the remittance with its PRN.
 - **Closures:** close accounts on request once the balance is paid out; the API refuses while money is in the
   account or moving and says why.
-- **Plays** (owner, 2026-10-30): every play, newest first, with the player's name (from their identity submission),
-  number, time, price and where the wheel stopped; search by number or player id, or pick a play date. Viewing it is
-  audited, because it unmasks names.
+- **Tickets** (ADR 0043): every ticket, newest first; search by ticket number or player id. A ticket shows its
+  purchase, price, status and its four draws. Admins refund a ticket whose draws have not frozen
+  (`docs/runbooks/game-operations.md`). *Reconcile* runs the ticket reconciliation.
+- **Jackpots:** the four jackpots as they stand, manual funding (jackpot managers, ADR 0044) and, for admins, the
+  *Split calculator* that changes the ticket split and the prize rules.
+- **Complaints** (ADR 0050): the queue, the soonest deadline first. Acknowledge within 48 hours and answer in writing
+  within 14 days; replies and the outcome reach the player in the app, notes stay here. *Log a complaint* records one
+  that came by email or phone.
+- **Compliance register** (ADR 0049): every requirement with its status, owner, review date and evidence, and the
+  licences. Admins change it, each change with a reason.
+- **Regulator reports** (administrators, ADR 0051): what the regulator will receive. Download a report, submit it as
+  the Authority asks, then record its reference (`docs/runbooks/regulator-reports.md`).
 - **Top-ups:** every M-Pesa prompt and paybill payment with its outcome in words (M-Pesa's result code, the failure
-  reason) and receipt. *Sandbox* marks a top-up credited by sandbox settlement: no money moved.
+  reason) and receipt. *Sandbox* marks a top-up credited by sandbox settlement: no money moved. The player is told
+  the same reason in the app (#14).
 - **System status:** the settings the api runs with (sandbox or production M-Pesa, sandbox settlement, the top-up
-  cooldown, price of a play, which sign-ins and integrations are on; never a secret), failing background jobs with
+  cooldown, the ticket price and configuration version, which sign-ins and integrations are on; never a secret),
+  failing background jobs with
   their last error, the last run of each reconciliation, and counts that link to their pages.
 - **Alerts on every page:** the sidebar counts open alerts; a paging alert, or one that froze payouts, is shown at the
   top of every page until someone acknowledges it on *Alerts*. Polled every minute.
@@ -183,12 +194,12 @@ came from.
 **A player.** *Players* → search by phone number, email or user id → *Open* (or follow a `/players?player=<id>` link
 from the activity log). The sheet shows the account (name and ID number from the identity submission, else sign-up),
 the balance and anything owed after a reversed top-up, and tabs for the wallet's last 50 movements, the last 20
-top-ups (each opens on *Top-ups*), plays, payouts, the identity history (submissions' outcomes, the last 10
+top-ups (each opens on *Top-ups*), tickets, payouts, the identity history (submissions' outcomes, the last 10
 sign-ins with the device's verdict, the last 20 account status changes with who made them and why (ADR 0030), a
-closure request), the deposit limits and any time-out or self-exclusion, and
+closure request), the deposit, spending and loss limits, the reminder setting and any time-out or self-exclusion, and
 the last 50 audit records about the player. Suspend, reinstate and temporary password work from the sheet too.
 *Download player pack (CSV)* gives every row of every list in one file for an auditor or a data-subject request:
-columns `section` (player, wallet_transaction, top_up, play, payout, kyc_check, session, status_change, deposit_limit, restriction,
+columns `section` (player, wallet_transaction, top_up, ticket, payout, kyc_check, session, status_change, deposit_limit, restriction,
 event), `id`, `at_eat`, `kind`, `status`, `amount_kes`, `reference`, `details_json`. Opening the sheet is audited
 (`identity.player_viewed`, and `kyc.unmask` for the name); the pack as `identity.player_exported`.
 
@@ -203,4 +214,4 @@ with the filters, the row count and the hash.
 
 **Figures.** *Finance* exports the summary and the full ledger for a range (ADR 0023); the KRA batch files are on
 *KRA tax*. Together with a player pack and the day's activity file, that is what an auditor needs to trace a
-shilling from the M-Pesa receipt to the wallet, the play, the prize and the payout.
+shilling from the M-Pesa receipt to the wallet, the ticket, the jackpot, the prize and the payout.

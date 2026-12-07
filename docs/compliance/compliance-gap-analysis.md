@@ -1,5 +1,7 @@
 # Compliance gap analysis (baseline, 2026-11-07)
 
+> **Snapshot of 2026-11-07.** The live state of each requirement is the back office's *Compliance register* (ADR 0049); what remains open is summarised in `docs/compliance/gap-report.md`.
+
 This is a technical analysis, not legal advice. Which obligations apply depends on the licence category that
 4draws obtains, which is undecided. Requirements and their sources are in `requirements-matrix.md`; the evidence
 status of each is in `evidence-register.md`.
