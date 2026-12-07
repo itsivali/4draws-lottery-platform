@@ -1,6 +1,6 @@
 import {
   Banknote, Bell, ChartSpline, ChevronsUpDown, Coins, Gauge, History, IdCard, KeyRound, Landmark, LayoutDashboard, LogOut, Receipt, Search, Siren, Smartphone, Ticket,
-  ShieldAlert, ClipboardCheck, MessageSquareWarning, Trophy, UserPen, UserRound, UserX, Users, Wallet,
+  ShieldAlert, ClipboardCheck, MessageSquareWarning, Scale, Trophy, UserPen, UserRound, UserX, Users, Wallet,
 } from 'lucide-react'
 import { useEffect, useState, type ComponentType } from 'react'
 import { BrandGlyph } from './components/BrandGlyph'
@@ -16,6 +16,7 @@ import { ClosuresPage } from './pages/Closures'
 import { CompliancePage } from './pages/Compliance'
 import { RegisterPage } from './pages/Register'
 import { ComplaintsPage } from './pages/Complaints'
+import { RegulatorPage } from './pages/Regulator'
 import { DrawsPage } from './pages/Draws'
 import { FinancePage } from './pages/Finance'
 import { KycPage } from './pages/Kyc'
@@ -62,6 +63,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   '/compliance': CompliancePage,
   '/register': RegisterPage,
   '/complaints': ComplaintsPage,
+  '/regulator': RegulatorPage,
 }
 
 const icons: Record<string, ComponentType<{ className?: string }>> = {
@@ -83,6 +85,7 @@ const icons: Record<string, ComponentType<{ className?: string }>> = {
   '/compliance': ShieldAlert,
   '/register': ClipboardCheck,
   '/complaints': MessageSquareWarning,
+  '/regulator': Scale,
   '/staff': Users,
 }
 
@@ -93,7 +96,7 @@ const groups: { label: string; paths: string[] }[] = [
   { label: 'Raffle', paths: ['/tickets', '/draws', '/jackpots'] },
   { label: 'Players', paths: ['/players', '/kyc', '/complaints', '/compliance', '/closures'] },
   { label: 'Operations', paths: ['/alerts', '/system'] },
-  { label: 'Administration', paths: ['/staff', '/register', '/activity'] },
+  { label: 'Administration', paths: ['/staff', '/register', '/regulator', '/activity'] },
 ]
 
 /** The Google account's photo (ADR 0035) over the member's initials, which show when there is none or it fails. */

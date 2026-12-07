@@ -278,6 +278,21 @@ export interface Reconciliation {
   totals: Record<string, number> | null
 }
 
+/** A report for the Gambling Regulatory Authority (ADR 0051). */
+export interface RegulatorReport {
+  id: string
+  kind: 'draw_result' | 'daily_return' | 'audit_anchor' | 'complaint_referral'
+  subject: string
+  payload: unknown
+  sha256: string
+  created_at: string
+  submitted_at: string | null
+  submitted_by: string | null
+  receipt: string
+  attempts: number
+  last_error: string
+}
+
 /** A complaint as staff see it (ADR 0050). */
 export interface Complaint {
   id: string

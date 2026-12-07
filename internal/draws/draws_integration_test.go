@@ -27,6 +27,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/clock"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/crypto"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/testpg"
+	"github.com/itsivali/4draws-lottery-platform/internal/regulator"
 	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
 )
@@ -335,6 +336,32 @@ func TestDraw_FullLifecycleFromTicketsToAnApprovedResult(t *testing.T) {
 	if won(d.Results[0].UserID, nairobi(2026, 10, 25, 0, 0)) != 4_034 || won(d.Results[2].UserID, nairobi(2026, 10, 25, 9, 1)) != 1_344 ||
 		won(d.Results[0].UserID, nairobi(2026, 10, 25, 9, 2)) != 0 {
 		t.Fatal("prizes won since an instant")
+	}
+	// the approved draw is reported to the regulator once, with its certificate (ADR 0051)
+	reg := regulator.NewService(e.pool, e.clk, audit.NewWriter(), nil)
+	if _, err := reg.Collect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reports, err := reg.Reports(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var drawReport *regulator.Report
+	for i := range reports {
+		if reports[i].Kind == regulator.KindDrawResult {
+			if drawReport != nil {
+				t.Fatal("two draw reports for one approved draw")
+			}
+			drawReport = &reports[i]
+		}
+	}
+	var dr struct {
+		Draw              string          `json:"draw"`
+		CertificateSHA256 string          `json:"certificate_sha256"`
+		Certificate       json.RawMessage `json:"certificate"`
+	}
+	if drawReport == nil || drawReport.Subject != d.ID || json.Unmarshal(drawReport.Payload, &dr) != nil || dr.CertificateSHA256 == "" || len(dr.Certificate) < 10 {
+		t.Fatalf("draw report %+v", drawReport)
 	}
 	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
 		v, err := draws.WonSince(ctx, tx, d.Results[1].UserID, time.Time{})

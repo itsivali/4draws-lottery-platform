@@ -718,6 +718,20 @@ type PlatformIdempotencyKey struct {
 	ResponseLocation    pgtype.Text
 }
 
+type RegulatorOutbox struct {
+	ID          string
+	Kind        string
+	Subject     string
+	Payload     []byte
+	Sha256      string
+	CreatedAt   time.Time
+	SubmittedAt pgtype.Timestamptz
+	SubmittedBy pgtype.Text
+	Receipt     string
+	Attempts    int32
+	LastError   string
+}
+
 type RgLimit struct {
 	ID            string
 	UserID        string

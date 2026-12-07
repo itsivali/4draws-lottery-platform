@@ -13,7 +13,7 @@ describe('roles', () => {
     expect(visibleSections(['staff']).map((s) => s.path)).toEqual(['/finance', '/players', '/tickets', '/jackpots', '/topups', '/kyc', '/draws', '/payouts', '/payments', '/tax', '/alerts', '/compliance', '/system', '/register', '/closures', '/complaints'])
     // a jackpot manager alone sees the jackpots and nothing else; an admin is not a jackpot manager
     expect(visibleSections(['jackpot_manager']).map((s) => s.path)).toEqual(['/jackpots'])
-    expect(visibleSections(['admin']).map((s) => s.path)).toEqual(['/finance', '/metrics', '/players', '/tickets', '/jackpots', '/topups', '/kyc', '/draws', '/payouts', '/payments', '/tax', '/alerts', '/compliance', '/system', '/register', '/activity', '/closures', '/complaints', '/staff'])
+    expect(visibleSections(['admin']).map((s) => s.path)).toEqual(['/finance', '/metrics', '/players', '/tickets', '/jackpots', '/topups', '/kyc', '/draws', '/payouts', '/payments', '/tax', '/alerts', '/compliance', '/system', '/register', '/regulator', '/activity', '/closures', '/complaints', '/staff'])
   })
 
   it('the navigation and the routes follow the roles', async () => {
