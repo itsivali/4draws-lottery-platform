@@ -12,6 +12,7 @@ String txLabel(String kind) => switch (kind) {
   'adjustment' => 'Adjustment',
   'reversal' => 'Top-up reversed by M-Pesa',
   'debt_recovery' => 'Repayment of reversed top-up',
+  'test_credit' => 'Test credit (not real money)',
   _ => kind,
 };
 

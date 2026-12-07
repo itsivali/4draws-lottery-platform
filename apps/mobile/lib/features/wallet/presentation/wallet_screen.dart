@@ -210,6 +210,7 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
     'refund' => Icons.undo_rounded,
     'reversal' => Icons.replay_rounded,
     'debt_recovery' => Icons.handshake_rounded,
+    'test_credit' => Icons.science_outlined,
     _ => Icons.swap_horiz_rounded,
   };
 }

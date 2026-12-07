@@ -53,6 +53,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/regulator"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
+	"github.com/itsivali/4draws-lottery-platform/internal/testcredit"
 	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
 	"github.com/itsivali/4draws-lottery-platform/internal/winnotice"
@@ -303,6 +304,7 @@ func (a *App) staff(ctx context.Context, sh shared, base services) (staff.Authen
 		Register:   compliance.NewRegister(pool, sh.clk, sh.aw),
 		Complaints: complaints.NewService(pool, sh.clk, sh.aw),
 		Regulator:  regulator.NewService(pool, sh.clk, sh.aw, nil),
+		TestCredit: testcredit.NewService(pool, svc.gate, wallet.NewService(ledger.NewStore()), sh.aw),
 	}, nil
 }
 

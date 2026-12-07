@@ -33,6 +33,7 @@ an admin requests `live` and a second admin approves it (ADR 0027). Each item na
 | 11 | Mail from the 4draws domain (verify 4draws.co.ke with the mail provider, then change `SMTP_FROM`) so win notices, alerts and resets arrive | owner |
 | 12 | A rehearsal on production Daraja with a small amount: top-up, ticket, a draw signed and approved by two officials, a prize paid, a withdrawal | engineering and owner |
 | 13 | The public 4draws-fairness repository updated to the ticket draws' verifier | engineering |
+| 14 | Test money cleared: balances and tickets bought with test credits (ADR 0052; `SANDBOX_TEST_CREDITS` on the trial balance) closed out or kept apart, as the owner decides; new test credits stop by themselves at the first live change | owner, engineering |
 
 ## Going live
 
