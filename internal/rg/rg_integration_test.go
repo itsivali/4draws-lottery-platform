@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -348,10 +349,83 @@ func TestSpendLimits_AreTheirOwnKindWithTheSameCoolingOff(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("a deposit within its own limit: %v", err)
 	}
-	if _, err := e.svc.SetLimitOf(ctx, e.user, "loss", rg.Daily, 100); !errors.Is(err, rg.ErrInvalidLimit) {
+	if _, err := e.svc.SetLimitOf(ctx, e.user, "wager", rg.Daily, 100); !errors.Is(err, rg.ErrInvalidLimit) {
 		t.Fatalf("an unknown kind: %v", err)
 	}
-	if _, err := e.svc.LimitsOf(ctx, e.user, "loss"); !errors.Is(err, rg.ErrInvalidLimit) {
+	if _, err := e.svc.LimitsOf(ctx, e.user, "wager"); !errors.Is(err, rg.ErrInvalidLimit) {
 		t.Fatalf("listing an unknown kind: %v", err)
+	}
+}
+
+func TestLossLimits_AreTheirOwnKindAndCheckWhatWasLost(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if _, err := e.svc.SetLimitOf(ctx, e.user, rg.Spend, rg.Daily, 1000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetLimitOf(ctx, e.user, rg.Loss, rg.Weekly, 200); err != nil {
+		t.Fatal(err)
+	}
+	m, err := e.svc.LimitsOf(ctx, e.user, rg.Loss)
+	if err != nil || m[rg.Weekly].Current == nil || m[rg.Weekly].Current.AmountKES != 200 || m[rg.Daily].Current != nil {
+		t.Fatalf("loss limits %+v %v", m, err)
+	}
+	var since time.Time
+	check := func(amount, lost int64) error {
+		return pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+			return e.svc.AssertLossAllowed(ctx, tx, e.user, amount, func(s time.Time) (int64, error) { since = s; return lost, nil })
+		})
+	}
+	if err := check(150, 50); err != nil {
+		t.Fatalf("exactly at the loss limit: %v", err)
+	}
+	now, _ := e.clk.Now(ctx, nil)
+	if want, _ := rg.WindowStart(rg.Weekly, now); !since.Equal(want) {
+		t.Fatalf("asked about %v, not the week from %v", since, want)
+	}
+	var le *rg.LimitError
+	if err := check(100, 150); !errors.As(err, &le) || le.Kind != rg.Loss || le.Period != rg.Weekly || le.Remaining != 50 ||
+		!strings.Contains(err.Error(), "loss limit") {
+		t.Fatalf("over the loss limit: %v %+v", err, le)
+	}
+	// the spending limit is separate: a spend check ignores the loss limit
+	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+		return e.svc.AssertSpendAllowed(ctx, tx, e.user, 900, func(time.Time) (int64, error) { return 0, nil })
+	}); err != nil {
+		t.Fatalf("a spend within its own limit: %v", err)
+	}
+}
+
+func TestRealityChecks_DefaultToAnHourAndCanBeSpacedOutOrTurnedOff(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if m, err := e.svc.RealityCheck(ctx, e.user); err != nil || m != rg.DefaultRealityCheckMinutes {
+		t.Fatalf("default %d %v", m, err)
+	}
+	for _, m := range []int{-1, 1, 45, 240} {
+		if err := e.svc.SetRealityCheck(ctx, e.user, m); !errors.Is(err, rg.ErrInvalidInterval) {
+			t.Fatalf("%d minutes: %v", m, err)
+		}
+	}
+	for _, m := range []int{120, rg.RealityCheckOff, 15} {
+		if err := e.svc.SetRealityCheck(ctx, e.user, m); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := e.svc.RealityCheck(ctx, e.user); err != nil || got != m {
+			t.Fatalf("after choosing %d: %d %v", m, got, err)
+		}
+	}
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit.audit_log WHERE action = 'rg.reality_check.set' AND entity_id = $1`, e.user).Scan(&n); err != nil || n != 3 {
+		t.Fatalf("audited %d times: %v", n, err)
+	}
+	now, _ := e.clk.Now(ctx, nil)
+	for _, c := range []struct {
+		since time.Time
+		ok    bool
+	}{{now, true}, {now.Add(-23 * time.Hour), true}, {now.Add(30 * time.Second), true}, {now.Add(-25 * time.Hour), false}, {now.Add(time.Hour), false}} {
+		if err := e.svc.CheckSessionStart(ctx, c.since); (err == nil) != c.ok || (err != nil && !errors.Is(err, rg.ErrInvalidSessionStart)) {
+			t.Fatalf("session from %v: %v", c.since, err)
+		}
 	}
 }

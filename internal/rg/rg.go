@@ -1,5 +1,6 @@
-// Package rg implements responsible-gaming controls: deposit limits with a cooling-off on increases, time-outs and
-// self-exclusion. Restrictions are append-only and can never be shortened.
+// Package rg implements responsible-gaming controls: deposit, spending and loss limits with a cooling-off on
+// increases, reality-check reminders, time-outs and self-exclusion. Restrictions are append-only and can never be
+// shortened.
 package rg
 
 import (
@@ -60,22 +61,29 @@ type LimitError struct {
 }
 
 func (e *LimitError) Error() string {
-	if e.Kind == Spend {
+	switch e.Kind {
+	case Spend:
 		return "rg: ticket purchase would exceed the " + string(e.Period) + " spending limit"
+	case Loss:
+		return "rg: ticket purchase would exceed the " + string(e.Period) + " loss limit"
 	}
 	return "rg: deposit would exceed the " + string(e.Period) + " limit"
 }
 
-// LimitKind is what a limit caps: money put into the wallet, or money spent on tickets.
+// LimitKind is what a limit caps: money put into the wallet, money spent on tickets, or money lost on them.
 type LimitKind string
 
 // Limit kinds.
 const (
 	Deposit LimitKind = "deposit"
 	Spend   LimitKind = "spend" // ticket purchases, net of refunds
+	Loss    LimitKind = "loss"  // ticket purchases less prizes won (ADR 0046)
 )
 
-func validKind(k LimitKind) bool { return k == Deposit || k == Spend }
+// LimitKinds lists every kind of limit, in the order they are shown.
+var LimitKinds = []LimitKind{Deposit, Spend, Loss}
+
+func validKind(k LimitKind) bool { return k == Deposit || k == Spend || k == Loss }
 
 // Limit is one limit version.
 type Limit struct {
@@ -313,6 +321,13 @@ func (s *Service) AssertDepositAllowed(ctx context.Context, tx pgx.Tx, userID st
 // purchases, supplies it. Called in the same transaction as the purchase.
 func (s *Service) AssertSpendAllowed(ctx context.Context, tx pgx.Tx, userID string, amount int64, spent func(since time.Time) (int64, error)) error {
 	return s.assertWithin(ctx, tx, userID, Spend, amount, spent)
+}
+
+// AssertLossAllowed returns a *LimitError if spending amount on tickets could take the player's losses past any loss
+// limit in force. lost reports what the player has lost since a window start (spent on tickets less prizes won, never
+// below zero); the tickets module supplies it. Called in the same transaction as the purchase.
+func (s *Service) AssertLossAllowed(ctx context.Context, tx pgx.Tx, userID string, amount int64, lost func(since time.Time) (int64, error)) error {
+	return s.assertWithin(ctx, tx, userID, Loss, amount, lost)
 }
 
 func (s *Service) assertWithin(ctx context.Context, tx pgx.Tx, userID string, kind LimitKind, amount int64, used func(since time.Time) (int64, error)) error {

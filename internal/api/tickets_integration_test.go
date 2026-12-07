@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -255,7 +256,66 @@ func TestAPI_ASpendingLimitStopsPurchasesOverItAndARefundGivesTheRoomBack(t *tes
 	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "after-refund", map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
 		t.Fatalf("after the refund: %d %s", r.Code, r.Raw)
 	}
-	if r := e.doKey(t, http.MethodPut, "/v1/rg/limits", s.access, "spend-bad", map[string]any{"kind": "loss", "period": "daily", "amount_kes": 100}); r.Code != http.StatusBadRequest {
+	if r := e.doKey(t, http.MethodPut, "/v1/rg/limits", s.access, "spend-bad", map[string]any{"kind": "wager", "period": "daily", "amount_kes": 100}); r.Code != http.StatusBadRequest {
 		t.Fatalf("an unknown kind of limit: %d %s", r.Code, r.Raw)
+	}
+}
+
+func TestAPI_ALossLimitStopsPurchasesAndRealityChecksReportTheSession(t *testing.T) {
+	e := setup(t)
+	s := e.signIn(t)
+	e.canBuy(t, s, 1000)
+	if r := e.doKey(t, http.MethodPut, "/v1/rg/limits", s.access, "loss-1", map[string]any{"kind": "loss", "period": "weekly", "amount_kes": 120}); r.Code != http.StatusOK {
+		t.Fatalf("set a loss limit: %d %s", r.Code, r.Raw)
+	}
+	l := e.do(t, http.MethodGet, "/v1/rg/limits", s.access, nil)
+	loss, _ := l.Body["loss_limits"].(map[string]any)
+	weekly, _ := loss["weekly"].(map[string]any)
+	current, _ := weekly["current"].(map[string]any)
+	if spend, _ := l.Body["spend_limits"].(map[string]any); l.Code != http.StatusOK || current["amount_kes"] != float64(120) || len(spend) != 0 {
+		t.Fatalf("limits: %d %s", l.Code, l.Raw)
+	}
+	now, _ := e.clk.Now(context.Background(), nil)
+	start := now.Add(-time.Minute).Format(time.RFC3339)
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "within", map[string]any{"quantity": 2}); r.Code != http.StatusCreated {
+		t.Fatalf("KES 100 within a KES 120 loss limit: %d %s", r.Code, r.Raw)
+	}
+	// nothing won: KES 100 lost, and another KES 50 could take it to 150
+	over := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "over", map[string]any{"quantity": 1})
+	if over.Code != http.StatusForbidden || !hasType(over, "loss-limit") || !strings.Contains(over.Raw, "KES 20") || !strings.Contains(over.Raw, "weekly") {
+		t.Fatalf("over the loss limit: %d %s", over.Code, over.Raw)
+	}
+
+	// the reality check: an hour by default, with what the session spent and won
+	rc := e.do(t, http.MethodGet, "/v1/rg/reality-check?since="+url.QueryEscape(start), s.access, nil)
+	if rc.Code != http.StatusOK || rc.Body["interval_minutes"] != float64(60) || rc.Body["spent_kes"] != float64(100) || rc.Body["won_kes"] != float64(0) {
+		t.Fatalf("reality check: %d %s", rc.Code, rc.Raw)
+	}
+	if r := e.do(t, http.MethodGet, "/v1/rg/reality-check", s.access, nil); r.Code != http.StatusOK || r.Body["spent_kes"] != nil || len(r.Body["choices"].([]any)) != 5 {
+		t.Fatalf("without a session: %d %s", r.Code, r.Raw)
+	}
+	for _, bad := range []string{"yesterday", now.Add(-48 * time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339)} {
+		if r := e.do(t, http.MethodGet, "/v1/rg/reality-check?since="+url.QueryEscape(bad), s.access, nil); r.Code != http.StatusBadRequest || !hasType(r, "invalid-since") {
+			t.Fatalf("since %q: %d %s", bad, r.Code, r.Raw)
+		}
+	}
+	if r := e.doKey(t, http.MethodPut, "/v1/rg/reality-check", s.access, "rc-45", map[string]any{"interval_minutes": 45}); r.Code != http.StatusBadRequest || !hasType(r, "invalid-interval") {
+		t.Fatalf("an interval not offered: %d %s", r.Code, r.Raw)
+	}
+	if r := e.doKey(t, http.MethodPut, "/v1/rg/reality-check", s.access, "rc-off", map[string]any{"interval_minutes": 0}); r.Code != http.StatusOK || r.Body["interval_minutes"] != float64(0) {
+		t.Fatalf("turning it off: %d %s", r.Code, r.Raw)
+	}
+	if r := e.do(t, http.MethodGet, "/v1/rg/reality-check", s.access, nil); r.Body["interval_minutes"] != float64(0) || len(r.Body["choices"].([]any)) != 5 {
+		t.Fatalf("off: %d %s", r.Code, r.Raw)
+	}
+	if r := e.doKey(t, http.MethodPut, "/v1/rg/reality-check", s.access, "rc-30", map[string]any{"interval_minutes": 30}); r.Code != http.StatusOK || r.Body["interval_minutes"] != float64(30) {
+		t.Fatalf("every 30 minutes: %d %s", r.Code, r.Raw)
+	}
+
+	// staff see the loss limit and the reminder on the player's page
+	pl := e.do(t, http.MethodGet, "/v1/staff/players/"+e.userID(t, s), e.member(staff.Staff), nil)
+	limits, _ := pl.Body["limits"].(map[string]any)
+	if lossRows, _ := limits["loss"].([]any); pl.Code != http.StatusOK || len(lossRows) != 1 || limits["reality_check_minutes"] != float64(30) {
+		t.Fatalf("staff player: %d %s", pl.Code, pl.Raw)
 	}
 }

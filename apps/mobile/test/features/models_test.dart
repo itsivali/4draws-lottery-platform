@@ -200,4 +200,28 @@ void main() {
     expect(l.deposit, isEmpty);
     expect(l.spend['weekly']!.current!.amountKes, 700);
   });
+
+  test('loss limits come beside the others; older servers send none', () {
+    final l = limitsFromJson(
+      j(
+        '{"limits":{},"loss_limits":{"monthly":{"current":null,"pending":{"amount_kes":900,'
+        '"effective_from":"2026-10-25T00:00:00Z"}}}}',
+      ),
+    );
+    expect(l.of(LimitKind.loss)['monthly']!.pending!.amountKes, 900);
+    expect(l.of(LimitKind.spend), isEmpty);
+    expect(limitsFromJson(j('{"limits":{}}')).loss, isEmpty);
+  });
+
+  test('a reality check with and without the session figures', () {
+    final r = RealityCheck.fromJson(
+      j('{"interval_minutes":30,"choices":[15,30,60,120],"since":"2026-10-25T09:00:00Z","spent_kes":150,"won_kes":0}'),
+    );
+    // a record compares a list by identity, so the list is checked with its own matcher
+    expect((r.intervalMinutes, r.off, r.spentKes, r.wonKes), (30, false, 150, 0));
+    expect(r.choices, [15, 30, 60, 120]);
+    final bare = RealityCheck.fromJson(j('{"interval_minutes":0}'));
+    expect((bare.off, bare.spentKes, bare.wonKes), (true, null, null));
+    expect(bare.choices, [15, 30, 60, 120, 0], reason: 'an older server that sends no choices');
+  });
 }

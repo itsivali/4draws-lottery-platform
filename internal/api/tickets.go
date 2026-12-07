@@ -34,6 +34,10 @@ func ticketProblem(w http.ResponseWriter, err error) bool {
 		httpx.WriteProblem(w, http.StatusForbidden, "spend-limit", "This purchase would go over your "+string(le.Period)+" spending limit",
 			"you can still spend KES "+strconv.FormatInt(le.Remaining, 10)+" on tickets in this period")
 		return true
+	case errors.As(err, &le) && le.Kind == rg.Loss:
+		httpx.WriteProblem(w, http.StatusForbidden, "loss-limit", "This purchase could take you over your "+string(le.Period)+" loss limit",
+			"you can spend KES "+strconv.FormatInt(le.Remaining, 10)+" more on tickets in this period")
+		return true
 	case errors.Is(err, compliance.ErrOperationsStopped):
 		operationsStopped(w)
 		return true

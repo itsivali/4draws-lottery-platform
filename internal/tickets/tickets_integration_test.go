@@ -375,6 +375,63 @@ func TestBuy_SpendingLimitsAndALowBalanceRefuseWithNothingCharged(t *testing.T) 
 	}
 }
 
+// recordingRules stands in for rg.Service: it records what each check was told was spent and lost, and refuses a
+// loss over a ceiling.
+type recordingRules struct {
+	spent, lost []int64
+	lossCeiling int64
+}
+
+var errOverLoss = errors.New("over the player's loss limit")
+
+func (r *recordingRules) AssertSpendAllowed(_ context.Context, _ pgx.Tx, _ string, _ int64, spent func(time.Time) (int64, error)) error {
+	v, err := spent(time.Time{})
+	r.spent = append(r.spent, v)
+	return err
+}
+
+func (r *recordingRules) AssertLossAllowed(_ context.Context, _ pgx.Tx, _ string, amount int64, lost func(time.Time) (int64, error)) error {
+	v, err := lost(time.Time{})
+	r.lost = append(r.lost, v)
+	if err == nil && v+amount > r.lossCeiling {
+		return errOverLoss
+	}
+	return err
+}
+
+func TestBuy_LossLimitsCountWhatWasSpentLessWhatWasWonNeverBelowZero(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	won := int64(30)
+	rules := &recordingRules{lossCeiling: 100}
+	e.svc.WithSpendLimits(tickets.SpendLimitsFrom(rules, func(context.Context, pgx.Tx, string, time.Time) (int64, error) { return won, nil }))
+	u := e.player(t, 1000)
+	if _, err := e.svc.Buy(ctx, u, 2, "first"); err != nil { // nothing spent yet: lost 0 (30 won does not go below zero)
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Buy(ctx, u, 1, "second"); !errors.Is(err, errOverLoss) { // spent 100 less 30 won: lost 70, +50 > 100
+		t.Fatalf("over the loss limit: %v", err)
+	}
+	won = 500 // a player ahead has lost nothing
+	if _, err := e.svc.Buy(ctx, u, 2, "ahead"); err != nil {
+		t.Fatalf("a player ahead: %v", err)
+	}
+	if got, want := fmt.Sprint(rules.spent, rules.lost), "[0 100 100] [0 70 0]"; got != want {
+		t.Fatalf("told spent and lost %s, want %s", got, want)
+	}
+	if e.balance(t, u) != 800 {
+		t.Fatalf("balance %d: the refused purchase charged", e.balance(t, u))
+	}
+	if v, err := e.svc.SpentSince(ctx, u, time.Time{}); err != nil || v != 200 {
+		t.Fatalf("spent since %d %v", v, err)
+	}
+	failing := errors.New("draws unavailable")
+	e.svc.WithSpendLimits(tickets.SpendLimitsFrom(rules, func(context.Context, pgx.Tx, string, time.Time) (int64, error) { return 0, failing }))
+	if _, err := e.svc.Buy(ctx, u, 1, "no-draws"); !errors.Is(err, failing) {
+		t.Fatalf("winnings unavailable: %v", err)
+	}
+}
+
 func TestReads_ConfigsCurrentAndRefusedLookups(t *testing.T) {
 	ctx := context.Background()
 	e := setup(t)

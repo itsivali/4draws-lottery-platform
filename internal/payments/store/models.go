@@ -622,6 +622,12 @@ type RgLimit struct {
 	Kind          string
 }
 
+type RgRealityCheck struct {
+	UserID          string
+	IntervalMinutes int32
+	UpdatedAt       time.Time
+}
+
 type RgRestriction struct {
 	ID        string
 	UserID    string

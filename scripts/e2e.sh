@@ -81,6 +81,10 @@ code=$(post /v1/tickets e2e-5 '{"quantity":2}' "$token")
   -H "Authorization: Bearer $token" -d '{"kind":"spend","period":"daily","amount_kes":100}')" = 200 ] || { echo "spending limit not set"; cat /tmp/e2e.body; exit 1; }
 [ "$(post /v1/tickets e2e-5d '{"quantity":1}' "$token")" = 403 ] && jq -e '.type | endswith("/spend-limit")' /tmp/e2e.body >/dev/null \
   || { echo "a purchase over the spending limit was not refused"; cat /tmp/e2e.body; exit 1; }
+# the reality check reports what this session spent: the two tickets, KES 100 (ADR 0046)
+since=$(date -u -d '-30 min' +%Y-%m-%dT%H:%M:%SZ)
+[ "$(curl -fsS "localhost:8080/v1/rg/reality-check?since=$since" -H "Authorization: Bearer $token" | jq -r '"\(.interval_minutes) \(.spent_kes) \(.won_kes)"')" = "60 100 0" ] \
+  || { echo "the reality check does not report the session"; exit 1; }
 echo "bought: $number and one more, balance $balance"
 
 # A withdrawal: debited at once, paid only when M-Pesa's answer is confirmed with Transaction Status (the payout looks

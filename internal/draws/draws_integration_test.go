@@ -315,12 +315,36 @@ func TestDraw_FullLifecycleFromTicketsToAnApprovedResult(t *testing.T) {
 	if e.account(t, "PRIZES_PAYABLE_DAILY") != 0 {
 		t.Fatal("prizes owed before approval")
 	}
+	won := func(user string, since time.Time) int64 {
+		t.Helper()
+		v, err := e.svc.WonSince(ctx, user, since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if won(d.Results[0].UserID, time.Time{}) != 0 { // a conducted draw's results are not yet prizes (a loss limit, ADR 0046)
+		t.Fatal("won before approval")
+	}
 	for _, official := range []string{"operator:carol", "operator:dave"} {
 		if _, err := e.svc.Approve(ctx, d.ID, official); err != nil {
 			t.Fatal(err)
 		}
 	}
 	e.draw(t, "daily", "2026-10-24", "approved")
+	if won(d.Results[0].UserID, nairobi(2026, 10, 25, 0, 0)) != 4_034 || won(d.Results[2].UserID, nairobi(2026, 10, 25, 9, 1)) != 1_344 ||
+		won(d.Results[0].UserID, nairobi(2026, 10, 25, 9, 2)) != 0 {
+		t.Fatal("prizes won since an instant")
+	}
+	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+		v, err := draws.WonSince(ctx, tx, d.Results[1].UserID, time.Time{})
+		if err == nil && v != 2_689 {
+			err = fmt.Errorf("won in a transaction: %d", v)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if e.account(t, "PRIZES_PAYABLE_DAILY") != 8_067 || e.account(t, "JACKPOT_COMPANY_SHARE") != 2_016 || e.account(t, "PRIZE_RESERVED_DAILY") != 0 ||
 		e.account(t, "PRIZE_POOL_DAILY") != 1 {
 		t.Fatal("approval did not award the prizes and the company's share")

@@ -982,3 +982,24 @@ func (q *Queries) VoidDraw(ctx context.Context, arg VoidDrawParams) error {
 	_, err := q.db.Exec(ctx, voidDraw, arg.Reason, arg.At, arg.ID)
 	return err
 }
+
+const wonSince = `-- name: WonSince :one
+SELECT coalesce(sum(r.amount_kes), 0)::bigint FROM draws.draw_results r
+JOIN draws.draw_entries e ON e.id = r.entry_id
+JOIN draws.draws d ON d.id = r.draw_id
+WHERE e.user_id = $1 AND d.status IN ('approved', 'paid') AND r.created_at >= $2::timestamptz
+`
+
+type WonSinceParams struct {
+	UserID string
+	Since  time.Time
+}
+
+// what a player has won in prizes since an instant: results of approved (or paid) draws made at or after it. A loss
+// limit's window and a reality check.
+func (q *Queries) WonSince(ctx context.Context, arg WonSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, wonSince, arg.UserID, arg.Since)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}

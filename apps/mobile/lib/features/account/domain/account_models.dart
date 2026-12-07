@@ -175,22 +175,73 @@ class LimitState {
   final DepositLimit? pending;
 }
 
-/// The player's deposit limits and spending limits on tickets, each by period (`daily`, `weekly`, `monthly`).
+/// The kinds of limit a player sets (PUT /v1/rg/limits `kind`).
+enum LimitKind {
+  deposit('deposit'),
+  spend('spend'),
+  loss('loss');
+
+  const LimitKind(this.wire);
+
+  final String wire;
+}
+
+/// The player's deposit, spending and loss limits, each by period (`daily`, `weekly`, `monthly`).
 class LimitSets {
-  const LimitSets({required this.deposit, required this.spend});
+  const LimitSets({required this.deposit, required this.spend, this.loss = const {}});
 
   final Map<String, LimitState> deposit;
   final Map<String, LimitState> spend;
+
+  /// Spent on tickets less prizes won (ADR 0046).
+  final Map<String, LimitState> loss;
+
+  Map<String, LimitState> of(LimitKind k) => switch (k) {
+    LimitKind.deposit => deposit,
+    LimitKind.spend => spend,
+    LimitKind.loss => loss,
+  };
 }
 
-/// GET /v1/rg/limits: deposit limits under `limits`, spending limits under `spend_limits` (absent from older servers).
+/// GET /v1/rg/limits: deposit limits under `limits`, spending limits under `spend_limits` and loss limits under
+/// `loss_limits` (the last two absent from older servers).
 LimitSets limitsFromJson(JsonObject j) => LimitSets(
   deposit: _limitsByPeriod(j.object('limits').raw),
   spend: switch (j.objectOrNull('spend_limits')) {
     final s? => _limitsByPeriod(s.raw),
     null => const {},
   },
+  loss: switch (j.objectOrNull('loss_limits')) {
+    final s? => _limitsByPeriod(s.raw),
+    null => const {},
+  },
 );
+
+/// GET /v1/rg/reality-check: how often the app reminds the player how long they have played and, for a session, what
+/// they spent on tickets and won since it began (ADR 0046).
+class RealityCheck {
+  const RealityCheck({required this.intervalMinutes, required this.choices, this.spentKes, this.wonKes});
+
+  factory RealityCheck.fromJson(JsonObject j) => RealityCheck(
+    intervalMinutes: j.integer('interval_minutes'),
+    choices: [
+      for (final c in j.raw['choices'] as List<Object?>? ?? const [15, 30, 60, 120, 0])
+        if (c is int) c,
+    ],
+    spentKes: j.raw['spent_kes'] as int?,
+    wonKes: j.raw['won_kes'] as int?,
+  );
+
+  /// Minutes between reminders, or 0 when the player turned them off.
+  final int intervalMinutes;
+
+  /// The intervals the player may choose; 0 is off.
+  final List<int> choices;
+
+  bool get off => intervalMinutes == 0;
+  final int? spentKes;
+  final int? wonKes;
+}
 
 Map<String, LimitState> _limitsByPeriod(Map<String, Object?> raw) {
   return {

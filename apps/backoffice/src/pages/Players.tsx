@@ -462,7 +462,8 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
                   </p>
                 ) : <p className="text-sm text-muted-foreground">No time-out or self-exclusion in force.</p>}
                 {([['deposit', 'Deposit limits', 'No deposit limits set.', 'The deposit limits the player set, and raises waiting out their cooling-off.', t.limits.deposit],
-                  ['spend', 'Spending limits', 'No spending limits set.', 'What the player allows themselves to spend on tickets, and raises waiting out their cooling-off.', t.limits.spend ?? []]] as const).map(([key, caption, none, description, list]) => (
+                  ['spend', 'Spending limits', 'No spending limits set.', 'What the player allows themselves to spend on tickets, and raises waiting out their cooling-off.', t.limits.spend ?? []],
+                  ['loss', 'Loss limits', 'No loss limits set.', 'What the player allows themselves to lose: spent on tickets less prizes won, and raises waiting out their cooling-off.', t.limits.loss ?? []]] as const).map(([key, caption, none, description, list]) => (
                   list.length === 0 ? <p key={key} className="text-sm text-muted-foreground">{none}</p> : (
                     <Rows key={key} caption={caption} description={description}>
                       {list.map((x) => (
@@ -475,6 +476,13 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
                     </Rows>
                   )
                 ))}
+                {t.limits.reality_check_minutes === undefined ? null : (
+                  <p className="text-sm text-muted-foreground">
+                    {t.limits.reality_check_minutes === 0
+                      ? 'The player turned off the reminders of how long they have played.'
+                      : `The app reminds the player how long they have played every ${t.limits.reality_check_minutes} minutes.`}
+                  </p>
+                )}
               </TabsContent>
               <TabsContent value="activity" className="mt-3 grid gap-2">
                 <p className="text-sm text-muted-foreground">The last {t.events.length} audit records about this player. <Link to={`/activity?entity_id=${encodeURIComponent(p.user_id)}`}>Everything, in the activity log</Link>.</p>

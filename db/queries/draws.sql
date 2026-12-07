@@ -171,3 +171,11 @@ WHERE p.status <> 'failed' GROUP BY d.draw_type;
 SELECT d.draw_type, coalesce(sum(r.amount_kes), 0)::bigint AS awarded_kes
 FROM draws.draw_results r JOIN draws.draws d ON d.id = r.draw_id
 WHERE d.status IN ('approved','paid') GROUP BY d.draw_type;
+
+-- name: WonSince :one
+-- what a player has won in prizes since an instant: results of approved (or paid) draws made at or after it. A loss
+-- limit's window and a reality check.
+SELECT coalesce(sum(r.amount_kes), 0)::bigint FROM draws.draw_results r
+JOIN draws.draw_entries e ON e.id = r.entry_id
+JOIN draws.draws d ON d.id = r.draw_id
+WHERE e.user_id = sqlc.arg(user_id) AND d.status IN ('approved', 'paid') AND r.created_at >= sqlc.arg(since)::timestamptz;
