@@ -8,6 +8,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const acknowledgeAlert = `-- name: AcknowledgeAlert :exec
@@ -264,6 +266,49 @@ func (q *Queries) LatestReconciliations(ctx context.Context) ([]LatestReconcilia
 			&i.RanAt,
 			&i.Ok,
 			&i.Report,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const licencesExpiringBy = `-- name: LicencesExpiringBy :many
+SELECT id, name, issuer, reference, status, expires_on FROM compliance.licences
+WHERE status IN ('active','renewal_due') AND expires_on IS NOT NULL AND expires_on <= $1::date
+ORDER BY expires_on
+`
+
+type LicencesExpiringByRow struct {
+	ID        string
+	Name      string
+	Issuer    string
+	Reference string
+	Status    string
+	ExpiresOn pgtype.Date
+}
+
+// licences held (or being renewed) that expire on or before a date (ADR 0049)
+func (q *Queries) LicencesExpiringBy(ctx context.Context, by time.Time) ([]LicencesExpiringByRow, error) {
+	rows, err := q.db.Query(ctx, licencesExpiringBy, by)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LicencesExpiringByRow
+	for rows.Next() {
+		var i LicencesExpiringByRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Issuer,
+			&i.Reference,
+			&i.Status,
+			&i.ExpiresOn,
 		); err != nil {
 			return nil, err
 		}
@@ -771,6 +816,45 @@ func (q *Queries) RaiseAlert(ctx context.Context, arg RaiseAlertParams) (RaiseAl
 	var i RaiseAlertRow
 	err := row.Scan(&i.ID, &i.Created)
 	return i, err
+}
+
+const requirementReviewsOverdue = `-- name: RequirementReviewsOverdue :many
+SELECT id, requirement, owner, review_due FROM compliance.requirements
+WHERE review_due IS NOT NULL AND review_due < $1::date AND status NOT IN ('externally_approved','not_applicable')
+ORDER BY review_due, id
+`
+
+type RequirementReviewsOverdueRow struct {
+	ID          string
+	Requirement string
+	Owner       string
+	ReviewDue   pgtype.Date
+}
+
+// requirements whose review date has passed (those externally approved or not applicable need none)
+func (q *Queries) RequirementReviewsOverdue(ctx context.Context, today time.Time) ([]RequirementReviewsOverdueRow, error) {
+	rows, err := q.db.Query(ctx, requirementReviewsOverdue, today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RequirementReviewsOverdueRow
+	for rows.Next() {
+		var i RequirementReviewsOverdueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Requirement,
+			&i.Owner,
+			&i.ReviewDue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const resolveAlert = `-- name: ResolveAlert :exec

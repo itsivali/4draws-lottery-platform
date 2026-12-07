@@ -75,6 +75,10 @@ export class ApiClient {
     return this.write<T>('PUT', path, body, key)
   }
 
+  patch<T = unknown>(path: string, body: unknown = {}, key = newIdempotencyKey()): Promise<T> {
+    return this.write<T>('PATCH', path, body, key)
+  }
+
   async delete(path: string, key = newIdempotencyKey()): Promise<void> {
     await this.write('DELETE', path, undefined, key)
   }
@@ -89,7 +93,7 @@ export class ApiClient {
    * repeated. A network failure is retried once; a second failure, a timeout, a 5xx or a request still in progress
    * is reported as uncertain, with a retry that keeps the key.
    */
-  private async write<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body: unknown, key: string): Promise<T> {
+  private async write<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body: unknown, key: string): Promise<T> {
     const retry = () => this.write<T>(method, path, body, key)
     const send = async (): Promise<Response> =>
       this.withTimeout(WRITE_TIMEOUT_MS, async (signal) =>

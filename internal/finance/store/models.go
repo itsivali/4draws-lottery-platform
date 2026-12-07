@@ -136,6 +136,31 @@ type ComplianceGeoSignal struct {
 	ObservedAt time.Time
 }
 
+type ComplianceLicence struct {
+	ID               string
+	Name             string
+	Issuer           string
+	Reference        string
+	Status           string
+	IssuedOn         pgtype.Date
+	ExpiresOn        pgtype.Date
+	DocumentLocation string
+	DocumentSha256   pgtype.Text
+	Notes            string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	UpdatedBy        string
+}
+
+type ComplianceLicenceChange struct {
+	ID        int64
+	LicenceID string
+	Changes   []byte
+	Reason    string
+	ChangedBy string
+	At        time.Time
+}
+
 type ComplianceLiveApproval struct {
 	RequestID  string
 	ApprovedBy string
@@ -160,6 +185,41 @@ type ComplianceModeChange struct {
 	Reason        string
 	ChangedBy     string
 	CreatedAt     time.Time
+}
+
+type ComplianceRequirement struct {
+	ID          string
+	Area        string
+	Requirement string
+	Source      string
+	Basis       string
+	Kind        string
+	Control     string
+	Status      string
+	Owner       string
+	ReviewDue   pgtype.Date
+	Notes       string
+	UpdatedAt   time.Time
+	UpdatedBy   string
+}
+
+type ComplianceRequirementChange struct {
+	ID            int64
+	RequirementID string
+	Changes       []byte
+	Reason        string
+	ChangedBy     string
+	At            time.Time
+}
+
+type ComplianceRequirementEvidence struct {
+	ID            string
+	RequirementID string
+	Title         string
+	Location      string
+	Sha256        pgtype.Text
+	AddedBy       string
+	AddedAt       time.Time
 }
 
 type DrawsDraw struct {

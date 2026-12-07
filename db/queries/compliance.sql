@@ -61,3 +61,66 @@ RETURNING id;
 
 -- name: AreaPaused :one
 SELECT paused FROM compliance.area_switches WHERE area = @area ORDER BY created_at DESC, id DESC LIMIT 1;
+
+-- The compliance register (ADR 0049).
+
+-- name: ListRequirements :many
+SELECT r.id, r.area, r.requirement, r.source, r.basis, r.kind, r.control, r.status, r.owner, r.review_due, r.notes,
+       r.updated_at, r.updated_by,
+       (SELECT count(*) FROM compliance.requirement_evidence e WHERE e.requirement_id = r.id)::int AS evidence
+FROM compliance.requirements r
+ORDER BY array_position(ARRAY['Gambling law','Data protection','AML','Store policy'], r.area), r.area, r.id;
+
+-- name: LockRequirement :one
+SELECT id, area, requirement, source, basis, kind, control, status, owner, review_due, notes, updated_at, updated_by
+FROM compliance.requirements WHERE id = $1 FOR UPDATE;
+
+-- name: UpdateRequirement :exec
+UPDATE compliance.requirements
+   SET status = sqlc.arg(status), owner = sqlc.arg(owner), review_due = sqlc.narg(review_due), notes = sqlc.arg(notes),
+       control = sqlc.arg(control), updated_at = sqlc.arg(at), updated_by = sqlc.arg(by)
+ WHERE id = sqlc.arg(id);
+
+-- name: InsertRequirementChange :exec
+INSERT INTO compliance.requirement_changes (requirement_id, changes, reason, changed_by, at) VALUES ($1, $2, $3, $4, $5);
+
+-- name: RequirementChanges :many
+SELECT id, changes, reason, changed_by, at FROM compliance.requirement_changes WHERE requirement_id = $1 ORDER BY id DESC LIMIT 100;
+
+-- name: InsertEvidence :one
+INSERT INTO compliance.requirement_evidence (requirement_id, title, location, sha256, added_by, added_at)
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING id;
+
+-- name: RequirementEvidence :many
+SELECT id, title, location, sha256, added_by, added_at FROM compliance.requirement_evidence
+WHERE requirement_id = $1 ORDER BY added_at DESC, id DESC;
+
+-- name: ListLicences :many
+SELECT id, name, issuer, reference, status, issued_on, expires_on, document_location, document_sha256, notes, created_at,
+       updated_at, updated_by
+FROM compliance.licences ORDER BY expires_on NULLS LAST, name;
+
+-- name: LockLicence :one
+SELECT id, name, issuer, reference, status, issued_on, expires_on, document_location, document_sha256, notes, created_at,
+       updated_at, updated_by
+FROM compliance.licences WHERE id = $1 FOR UPDATE;
+
+-- name: InsertLicence :one
+INSERT INTO compliance.licences (name, issuer, reference, status, issued_on, expires_on, document_location, document_sha256,
+  notes, created_at, updated_at, updated_by)
+VALUES (sqlc.arg(name), sqlc.arg(issuer), sqlc.arg(reference), sqlc.arg(status), sqlc.narg(issued_on), sqlc.narg(expires_on),
+  sqlc.arg(document_location), sqlc.narg(document_sha256), sqlc.arg(notes), sqlc.arg(at), sqlc.arg(at), sqlc.arg(by))
+RETURNING id;
+
+-- name: UpdateLicence :exec
+UPDATE compliance.licences
+   SET name = sqlc.arg(name), issuer = sqlc.arg(issuer), reference = sqlc.arg(reference), status = sqlc.arg(status),
+       issued_on = sqlc.narg(issued_on), expires_on = sqlc.narg(expires_on), document_location = sqlc.arg(document_location),
+       document_sha256 = sqlc.narg(document_sha256), notes = sqlc.arg(notes), updated_at = sqlc.arg(at), updated_by = sqlc.arg(by)
+ WHERE id = sqlc.arg(id);
+
+-- name: InsertLicenceChange :exec
+INSERT INTO compliance.licence_changes (licence_id, changes, reason, changed_by, at) VALUES ($1, $2, $3, $4, $5);
+
+-- name: LicenceChanges :many
+SELECT id, changes, reason, changed_by, at FROM compliance.licence_changes WHERE licence_id = $1 ORDER BY id DESC LIMIT 100;

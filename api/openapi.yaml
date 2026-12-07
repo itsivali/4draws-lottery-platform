@@ -4370,6 +4370,138 @@ paths:
                   ResultDesc: { type: string }
         "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/staff/register/requirements:
+    get:
+      operationId: staffRequirements
+      tags: [back-office]
+      summary: The compliance register (ADR 0049), by area
+      description: "Any staff member. Also answers the statuses a requirement may have."
+      security: [{ staffBearer: [] }]
+      responses:
+        "200": { description: "requirements and statuses" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/register/requirements/{id}:
+    get:
+      operationId: staffRequirement
+      tags: [back-office]
+      summary: One requirement with its evidence and its history
+      description: "Any staff member."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: The requirement }
+        "404": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: staffUpdateRequirement
+      tags: [back-office]
+      summary: Change a requirement's status, owner, review date, notes or control, with a reason
+      description: "Role: `admin`. Only the fields given change; review_due \"\" clears it. Kept with the reason and audited (compliance.requirement.updated). 409 `no-change` when nothing differs."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RequirementPatch" }
+      responses:
+        "200": { description: The requirement }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/register/requirements/{id}/evidence:
+    post:
+      operationId: staffAddEvidence
+      tags: [back-office]
+      summary: Record what proves a requirement
+      description: "Role: `admin`. Where it is kept and, for a file, its SHA-256. Never edited or removed. Audited (compliance.evidence.added)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [title, location], properties: { title: { type: string }, location: { type: string }, sha256: { type: [string, "null"] } } }
+      responses:
+        "201": { description: The evidence }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/register/licences:
+    get:
+      operationId: staffLicences
+      tags: [back-office]
+      summary: Licences, permits and registrations, the soonest to expire first
+      description: "Any staff member. Also answers the statuses a licence may have."
+      security: [{ staffBearer: [] }]
+      responses:
+        "200": { description: "licences and statuses" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: staffAddLicence
+      tags: [back-office]
+      summary: Add a licence, permit or registration, with a reason
+      description: "Role: `admin`. Audited (compliance.licence.added)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LicenceInput" }
+      responses:
+        "201": { description: The licence }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/register/licences/{id}:
+    put:
+      operationId: staffUpdateLicence
+      tags: [back-office]
+      summary: Change a licence, with a reason
+      description: "Role: `admin`. The whole licence as it should be; the fields that change are kept and audited (compliance.licence.updated)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LicenceInput" }
+      responses:
+        "200": { description: The licence }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/register/licences/{id}/history:
+    get:
+      operationId: staffLicenceHistory
+      tags: [back-office]
+      summary: A licence's kept changes, newest first
+      description: "Any staff member."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: The history }
+        "404": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/activity/chain:
     get:
       operationId: staffAuditChain
@@ -4921,6 +5053,30 @@ components:
       type: string
       enum: [admin, staff, jackpot_manager]
       description: "admin: the whole back office, staff management and app metrics; staff: every operational queue and the finance dashboard (ADR 0019); jackpot_manager: records and reverses manual jackpot funding (ADR 0044), never held implicitly."
+    RequirementPatch:
+      type: object
+      required: [reason]
+      properties:
+        status: { type: string, enum: [gap, planned, partial, implemented, technically_verified, awaiting_external_evidence, externally_approved, blocked, counsel, owner, review, not_applicable] }
+        owner: { type: string, maxLength: 120 }
+        review_due: { type: string, description: "YYYY-MM-DD, or an empty string to clear it" }
+        notes: { type: string, maxLength: 4000 }
+        control: { type: string, maxLength: 2000 }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    LicenceInput:
+      type: object
+      required: [name, issuer, status, reason]
+      properties:
+        name: { type: string }
+        issuer: { type: string }
+        reference: { type: string }
+        status: { type: string, enum: [not_applied, applied, active, renewal_due, expired, revoked] }
+        issued_on: { type: [string, "null"], description: YYYY-MM-DD }
+        expires_on: { type: [string, "null"], description: "YYYY-MM-DD, after issued_on" }
+        document_location: { type: string }
+        document_sha256: { type: [string, "null"] }
+        notes: { type: string }
+        reason: { type: string, minLength: 1 }
     AuditChainReport:
       type: object
       required: [ran_at, ok, links, head, head_seq, problems]

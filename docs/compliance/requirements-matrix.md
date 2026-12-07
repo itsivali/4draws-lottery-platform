@@ -1,5 +1,8 @@
 # Requirements matrix (Kenya), researched 2026-11-07
 
+**The live register is in the back office** (*Compliance register*, ADR 0049), seeded from this file on 2026-12-07:
+statuses, owners, review dates and evidence are kept there. This file stays as the research record and its sources.
+
 **Not legal advice.** Every row needs confirmation by Kenyan counsel before it drives a product decision. Basis tags:
 **P** = read in a primary source; **P-s** = an official page seen only through search snippets; **S** = secondary only
 (law firms or press); **U** = not verified.
