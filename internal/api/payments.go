@@ -32,6 +32,8 @@ type topUpJSON struct {
 	NextTopUpInS int64 `json:"next_top_up_in_s,omitempty"`
 	// ReceiptClaim is the receipt the player gave for a top-up that settled uncredited, and what became of it
 	ReceiptClaim *claimJSON `json:"receipt_claim,omitempty"`
+	// Reason is why a failed or unconfirmed top-up did not credit (payments.PublicReason); absent otherwise
+	Reason string `json:"reason,omitempty"`
 }
 
 type claimJSON struct {
@@ -41,7 +43,8 @@ type claimJSON struct {
 }
 
 func toTopUpJSON(t payments.TopUp) topUpJSON {
-	out := topUpJSON{ID: t.ID, Status: t.Status, AmountRequestedKES: t.AmountRequestedKES, AmountConfirmedKES: t.AmountConfirmedKES, CreatedAt: t.CreatedAt}
+	out := topUpJSON{ID: t.ID, Status: t.Status, AmountRequestedKES: t.AmountRequestedKES, AmountConfirmedKES: t.AmountConfirmedKES, CreatedAt: t.CreatedAt,
+		Reason: t.Reason}
 	if t.Claim != nil {
 		out.ReceiptClaim = &claimJSON{Receipt: t.Claim.Receipt, Status: t.Claim.Status, Note: t.Claim.Note}
 	}

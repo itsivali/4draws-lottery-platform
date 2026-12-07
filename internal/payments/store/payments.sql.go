@@ -628,7 +628,8 @@ func (q *Queries) LastTopUpAt(ctx context.Context, userID string) (time.Time, er
 }
 
 const listPayments = `-- name: ListPayments :many
-SELECT id, status, amount_requested_kes, amount_confirmed_kes, created_at, claimed_receipt, claim_status, claim_note
+SELECT id, status, amount_requested_kes, amount_confirmed_kes, created_at, claimed_receipt, claim_status, claim_note,
+       failure_reason, result_code
 FROM payments.payments
 WHERE user_id = $1
 ORDER BY created_at DESC, id DESC LIMIT $2
@@ -648,6 +649,8 @@ type ListPaymentsRow struct {
 	ClaimedReceipt     *string
 	ClaimStatus        *string
 	ClaimNote          *string
+	FailureReason      *string
+	ResultCode         *int32
 }
 
 func (q *Queries) ListPayments(ctx context.Context, arg ListPaymentsParams) ([]ListPaymentsRow, error) {
@@ -668,6 +671,8 @@ func (q *Queries) ListPayments(ctx context.Context, arg ListPaymentsParams) ([]L
 			&i.ClaimedReceipt,
 			&i.ClaimStatus,
 			&i.ClaimNote,
+			&i.FailureReason,
+			&i.ResultCode,
 		); err != nil {
 			return nil, err
 		}
@@ -1329,7 +1334,8 @@ func (q *Queries) RecentOrphanCallbacks(ctx context.Context, receivedAt time.Tim
 }
 
 const recentPayments = `-- name: RecentPayments :many
-SELECT id, status, amount_requested_kes, amount_confirmed_kes, created_at, claimed_receipt, claim_status, claim_note
+SELECT id, status, amount_requested_kes, amount_confirmed_kes, created_at, claimed_receipt, claim_status, claim_note,
+       failure_reason, result_code
 FROM payments.payments
 WHERE user_id = $1
   AND (updated_at >= $2 OR status IN ('initiated','stk_sent','callback_received','verified'))
@@ -1350,6 +1356,8 @@ type RecentPaymentsRow struct {
 	ClaimedReceipt     *string
 	ClaimStatus        *string
 	ClaimNote          *string
+	FailureReason      *string
+	ResultCode         *int32
 }
 
 // What a player's live stream starts from: payments still being settled, and those that changed recently.
@@ -1371,6 +1379,8 @@ func (q *Queries) RecentPayments(ctx context.Context, arg RecentPaymentsParams) 
 			&i.ClaimedReceipt,
 			&i.ClaimStatus,
 			&i.ClaimNote,
+			&i.FailureReason,
+			&i.ResultCode,
 		); err != nil {
 			return nil, err
 		}

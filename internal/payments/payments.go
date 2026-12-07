@@ -73,6 +73,69 @@ type TopUp struct {
 	CreatedAt          time.Time
 	// Claim is the receipt the player gave for a top-up that settled uncredited, and what became of it (nil: none).
 	Claim *Claim
+	// Reason says, for a top-up that failed or settled uncredited, why, in a word the apps explain (PublicReason).
+	Reason string
+}
+
+// Reasons a top-up did not credit, as the player is told them. Nothing here names an internal check.
+const (
+	ReasonCancelled         = "cancelled"          // the player cancelled the prompt (1032)
+	ReasonNoAnswer          = "no_answer"          // the prompt timed out on the phone, or never reached it (1037)
+	ReasonWrongPIN          = "wrong_pin"          // 2001
+	ReasonInsufficientFunds = "insufficient_funds" // 1
+	ReasonDeclined          = "declined"           // M-Pesa declined it for another reason
+	ReasonMpesaRefused      = "mpesa_refused"      // Safaricom refused to send the prompt
+	ReasonMpesaBusy         = "mpesa_busy"         // Safaricom was too busy to send it; nothing was sent
+	ReasonMpesaUnreachable  = "mpesa_unreachable"  // Safaricom did not answer whether it sent it
+	ReasonNoReply           = "no_reply"           // the prompt went out but M-Pesa never said what happened
+	ReasonNotAllowed        = "not_allowed"        // the account could not top up when the prompt was due
+	ReasonUnconfirmed       = "unconfirmed"        // M-Pesa's answer could not be confirmed
+)
+
+// PublicReason is why a top-up did not credit, from its status, the reason the platform recorded and M-Pesa's result
+// code; "" for one that credited or is still being settled.
+func PublicReason(status string, failureReason *string, resultCode *int32) string {
+	reason := ""
+	if failureReason != nil {
+		reason = *failureReason
+	}
+	switch status {
+	case "credited", "reversed", "initiated", "stk_sent", "callback_received", "verified":
+		return ""
+	case "cancelled":
+		return ReasonCancelled
+	}
+	if resultCode != nil {
+		switch *resultCode {
+		case 1032:
+			return ReasonCancelled
+		case 1037:
+			return ReasonNoAnswer
+		case 2001:
+			return ReasonWrongPIN
+		case 1:
+			return ReasonInsufficientFunds
+		case 0:
+		default:
+			return ReasonDeclined
+		}
+	}
+	switch reason {
+	case "push_rejected":
+		return ReasonMpesaRefused
+	case "push_throttled":
+		return ReasonMpesaBusy
+	case "push_outcome_unknown":
+		return ReasonMpesaUnreachable
+	case "still_pending_at_expiry":
+		return ReasonNoReply
+	case "operations_stopped", "account_ineligible", "account_under_review", "player_restricted", "number_changed":
+		return ReasonNotAllowed
+	}
+	if status == "unconfirmed" {
+		return ReasonUnconfirmed
+	}
+	return ReasonDeclined
 }
 
 func claimFields(receipt, status, note *string) *Claim {
@@ -371,7 +434,7 @@ func (s *Service) Get(ctx context.Context, userID, id string) (TopUp, error) {
 		return TopUp{}, err
 	}
 	return TopUp{ID: p.ID, Status: publicStatus(p.Status), AmountRequestedKES: p.AmountRequestedKes, AmountConfirmedKES: p.AmountConfirmedKes, CreatedAt: p.CreatedAt,
-		Claim: claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote)}, nil
+		Claim: claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote), Reason: PublicReason(p.Status, p.FailureReason, p.ResultCode)}, nil
 }
 
 // List returns the player's latest top-ups, newest first.
@@ -383,7 +446,7 @@ func (s *Service) List(ctx context.Context, userID string, limit int) ([]TopUp, 
 	out := make([]TopUp, 0, len(rows))
 	for _, p := range rows {
 		out = append(out, TopUp{ID: p.ID, Status: publicStatus(p.Status), AmountRequestedKES: p.AmountRequestedKes, AmountConfirmedKES: p.AmountConfirmedKes, CreatedAt: p.CreatedAt,
-			Claim: claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote)})
+			Claim: claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote), Reason: PublicReason(p.Status, p.FailureReason, p.ResultCode)})
 	}
 	return out, nil
 }
@@ -405,7 +468,7 @@ func (s *Service) Recent(ctx context.Context, userID string) ([]TopUp, error) {
 	out := make([]TopUp, 0, len(rows))
 	for _, p := range rows {
 		out = append(out, TopUp{ID: p.ID, Status: publicStatus(p.Status), AmountRequestedKES: p.AmountRequestedKes, AmountConfirmedKES: p.AmountConfirmedKes, CreatedAt: p.CreatedAt,
-			Claim: claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote)})
+			Claim: claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote), Reason: PublicReason(p.Status, p.FailureReason, p.ResultCode)})
 	}
 	return out, nil
 }
@@ -469,6 +532,8 @@ func (s *Service) Push(ctx context.Context, paymentID string) error {
 		if _, err := q.MarkSTKSent(ctx, store.MarkSTKSentParams{MerchantRequestID: &res.MerchantRequestID, CheckoutRequestID: &res.CheckoutRequestID, At: now, ID: paymentID}); err != nil {
 			return err
 		}
+		// the trace that Safaricom accepted the prompt: with no callback after it, the prompt never reached the phone
+		slog.InfoContext(ctx, "stk push sent", "payment", paymentID, "checkout", res.CheckoutRequestID)
 		return s.enq.EnqueueVerify(ctx, tx, paymentID, AfterPush)
 	})
 }

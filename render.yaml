@@ -105,11 +105,10 @@ services:
         value: https://sandbox.safaricom.co.ke
       - key: PUBLIC_BASE_URL
         value: https://api.4draws.co.ke
-      # Smallest top-up, whole KES (default 10). KES 1 while the owner tests the apps with M-Pesa (owner, 2026-10-26);
-      # the apps read it from GET /v1/wallet, so raising it needs no store release. Plays cost KES 1 from 2026-10-29
-      # (migration 00036; the owner's choice, so a shilling is enough to play).
+      # Smallest top-up, whole KES (default 10). KES 50, the price of a ticket (owner, 2026-12-07; it was KES 1 while the
+      # apps were first tested). The apps read it from GET /v1/wallet, so changing it needs no store release.
       - key: TOP_UP_MIN_KES
-        value: '1'
+        value: '50'
       # Sandbox settlement (owner, 2026-10-30): the sandbox throttles the status query, so top-ups are settled from
       # Safaricom's callback; only real payments (paid, with Safaricom's receipt) are credited. The API refuses to start
       # with this set and production Daraja: delete it when switching (docs/runbooks/payments-operations.md).
