@@ -117,3 +117,8 @@ func Middleware(l *Limiter, rule Rule, keyFn func(*http.Request) string) func(ht
 		})
 	}
 }
+
+// Ping reports whether Valkey answers.
+func (l *Limiter) Ping(ctx context.Context) error {
+	return l.client.Do(ctx, l.client.B().Ping().Build()).Error()
+}
