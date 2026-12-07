@@ -6,6 +6,7 @@
 #
 #   scripts/seed-staff.sh                 seed
 #   scripts/seed-staff.sh token <user>    print a back-office session token for a local staff member (for curl/e2e)
+#   scripts/seed-staff.sh two-step <user> <token>   pass the second step of a session opened some other way
 #
 # Every staff session passes two-step sign-in (ADR 0047): the first session of a member sets up an authenticator whose
 # key is kept in $TOTP_DIR (local only), and each session after gives a code worked out from it.
@@ -58,6 +59,11 @@ session() {
   second_step "$1" "$tok"
   printf '%s\n' "$tok"
 }
+
+if [ "${1:-}" = two-step ]; then
+  second_step "${2:?usage: $0 two-step <user> <token>}" "${3:?usage: $0 two-step <user> <token>}"
+  exit 0
+fi
 
 if [ "${1:-}" = token ]; then
   session "${2:?usage: $0 token <user>}"

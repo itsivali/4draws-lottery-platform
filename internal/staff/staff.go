@@ -121,6 +121,8 @@ type Member struct {
 	PhotoURL string
 	// SignedInAt is when this session's sign-in happened.
 	SignedInAt time.Time
+	// SessionID is the session this member was authenticated by: the second step completes it (ADR 0047).
+	SessionID string
 	// TwoStep is where this session stands with its second step (ADR 0047): until it is TwoStepDone the session may
 	// only set up an authenticator or give a code from it.
 	TwoStep TwoStep
@@ -416,10 +418,12 @@ func (s *Service) openSession(ctx context.Context, tx pgx.Tx, q *store.Queries, 
 	}
 	member.TwoStep = s.twoStep(t.TotpEnrolledAt != nil, false)
 	h := sha256.Sum256([]byte(token))
-	if err := q.InsertSession(ctx, store.InsertSessionParams{TokenHash: h[:], MemberID: member.ID, Provider: provider, At: now,
-		ExpiresAt: now.Add(SessionMaxAge)}); err != nil {
+	id, err := q.InsertSession(ctx, store.InsertSessionParams{TokenHash: h[:], MemberID: member.ID, Provider: provider, At: now,
+		ExpiresAt: now.Add(SessionMaxAge)})
+	if err != nil {
 		return Session{}, err
 	}
+	member.SessionID = id
 	err = s.audit.Record(ctx, tx, audit.Event{ActorType: audit.Staff, ActorID: member.Operator(), Action: "staff.sign_in",
 		EntityType: "staff_member", EntityID: member.ID, Details: map[string]any{"provider": provider}})
 	return Session{Token: token, ExpiresAt: now.Add(SessionMaxAge), Member: member}, err
@@ -612,7 +616,8 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Member, error
 	}
 	// the temporary password holds back the sessions it opened; a Google or Apple sign-in is not using it
 	m := Member{ID: r.ID, Name: r.Name, Email: r.Email, Roles: roles(r.Roles), MustChangePassword: r.MustChangePassword && r.Provider == "password",
-		HasPassword: r.HasPassword, PhotoURL: deref(r.PhotoUrl), SignedInAt: r.SignedInAt, TwoStep: s.twoStep(r.MfaEnrolled, r.MfaDone)}
+		HasPassword: r.HasPassword, PhotoURL: deref(r.PhotoUrl), SignedInAt: r.SignedInAt, TwoStep: s.twoStep(r.MfaEnrolled, r.MfaDone),
+		SessionID: r.SessionID}
 	if len(m.Roles) == 0 {
 		return Member{}, ErrNoRole
 	}

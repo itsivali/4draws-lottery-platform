@@ -92,7 +92,7 @@ func signIn(ctx context.Context, cfg config.Config, email string) (string, func(
 	case staff.TwoStepCode:
 		code, err := readPassword("Code from your authenticator app: ")
 		if err == nil {
-			err = svc.CompleteTwoStep(ctx, sess.Member, sess.Token, code)
+			err = svc.CompleteTwoStep(ctx, sess.Member, code)
 		}
 		if err != nil {
 			done()

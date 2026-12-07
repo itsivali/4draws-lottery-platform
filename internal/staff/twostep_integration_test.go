@@ -23,7 +23,7 @@ func TestTwoStep_OffEverySessionIsDoneAndNothingCanBeSetUp(t *testing.T) {
 	if _, err := e.svc.StartTwoStep(ctx, m); !errors.Is(err, staff.ErrUnavailable) {
 		t.Fatalf("start: %v", err)
 	}
-	if err := e.svc.CompleteTwoStep(ctx, m, "stf_x", "123456"); !errors.Is(err, staff.ErrUnavailable) {
+	if err := e.svc.CompleteTwoStep(ctx, m, "123456"); !errors.Is(err, staff.ErrUnavailable) {
 		t.Fatalf("complete: %v", err)
 	}
 }
@@ -43,7 +43,7 @@ func TestTwoStep_TheEmergencyPasswordClearsItAndAWrongKeyCannotReadTheSecret(t *
 		t.Fatal(err)
 	}
 	secret, _ := totp.Decode(en.Secret)
-	if err := e.svc.CompleteTwoStep(ctx, s.Member, s.Token, totp.Code(secret, totp.Step(start))); err != nil {
+	if err := e.svc.CompleteTwoStep(ctx, s.Member, totp.Code(secret, totp.Step(start))); err != nil {
 		t.Fatal(err)
 	}
 	if m, err := e.svc.Authenticate(ctx, s.Token); err != nil || m.TwoStep != staff.TwoStepDone {
@@ -57,7 +57,7 @@ func TestTwoStep_TheEmergencyPasswordClearsItAndAWrongKeyCannotReadTheSecret(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := wrong.CompleteTwoStep(ctx, s2.Member, s2.Token, totp.Code(secret, totp.Step(start)+1)); err == nil {
+	if err := wrong.CompleteTwoStep(ctx, s2.Member, totp.Code(secret, totp.Step(start)+1)); err == nil {
 		t.Fatal("a secret sealed with other keys was read")
 	}
 

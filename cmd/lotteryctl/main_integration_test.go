@@ -105,7 +105,7 @@ func TestRun_OperatorActionsSignTheStaffMemberIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := two.CompleteTwoStep(ctx, s2.Member, s2.Token, totp.Code(secret, totp.Step(time.Now()))); err != nil {
+	if err := two.CompleteTwoStep(ctx, s2.Member, totp.Code(secret, totp.Step(time.Now()))); err != nil {
 		t.Fatal(err)
 	}
 	code := "000000"

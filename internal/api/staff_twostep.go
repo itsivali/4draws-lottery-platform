@@ -58,8 +58,7 @@ func (h *handlers) staffTwoStepCode(w http.ResponseWriter, r *http.Request) {
 	if !h.limit(w, r, "staff-2step-code:"+m.ID, 5, time.Minute) {
 		return
 	}
-	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if err := h.StaffServices.Members.CompleteTwoStep(r.Context(), m, tok, in.Code); err != nil {
+	if err := h.StaffServices.Members.CompleteTwoStep(r.Context(), m, in.Code); err != nil {
 		staffError(w, err)
 		return
 	}

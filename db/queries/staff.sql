@@ -22,9 +22,10 @@ WHERE member_id = sqlc.arg(member_id) AND token_hash <> sqlc.arg(keep_token_hash
 -- name: BindIdentity :exec
 INSERT INTO staff.identities (provider, subject, member_id) VALUES ($1, $2, $3);
 
--- name: InsertSession :exec
+-- name: InsertSession :one
 INSERT INTO staff.sessions (token_hash, member_id, provider, created_at, expires_at, last_seen_at)
-VALUES (sqlc.arg(token_hash), sqlc.arg(member_id), sqlc.arg(provider), sqlc.arg(at), sqlc.arg(expires_at), sqlc.arg(at));
+VALUES (sqlc.arg(token_hash), sqlc.arg(member_id), sqlc.arg(provider), sqlc.arg(at), sqlc.arg(expires_at), sqlc.arg(at))
+RETURNING id;
 
 -- name: SessionMember :one
 -- a live session and its member as they are now (roles and active state are read on every request)
@@ -110,4 +111,5 @@ UPDATE staff.members SET totp_secret = NULL, totp_enrolled_at = NULL, totp_last_
 
 -- name: CompleteSession :execrows
 -- the session's second step is done
-UPDATE staff.sessions SET mfa_at = sqlc.arg(at) WHERE token_hash = sqlc.arg(token_hash) AND revoked_at IS NULL AND mfa_at IS NULL;
+UPDATE staff.sessions SET mfa_at = sqlc.arg(at)
+WHERE id = sqlc.arg(id) AND member_id = sqlc.arg(member_id) AND revoked_at IS NULL AND mfa_at IS NULL;

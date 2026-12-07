@@ -2,7 +2,6 @@ package staff
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"time"
 
@@ -102,9 +101,10 @@ func (s *Service) StartTwoStep(ctx context.Context, m Member) (Enrolment, error)
 	return Enrolment{Secret: totp.Encode(secret), URI: totp.URI(secret, TwoStepIssuer, m.Email)}, nil
 }
 
-// CompleteTwoStep takes a code from the member's authenticator for the session of token. The first code confirms a
-// new authenticator. A code works once, and only within a step of now.
-func (s *Service) CompleteTwoStep(ctx context.Context, m Member, token, code string) error {
+// CompleteTwoStep takes a code from the member's authenticator for the member's session (m.SessionID, as
+// Authenticate or a sign-in gives it). The first code confirms a new authenticator. A code works once, and only within
+// a step of now.
+func (s *Service) CompleteTwoStep(ctx context.Context, m Member, code string) error {
 	if s.keys == nil {
 		return ErrUnavailable
 	}
@@ -130,8 +130,7 @@ func (s *Service) CompleteTwoStep(ctx context.Context, m Member, token, code str
 		if err := q.UseTOTPStep(ctx, store.UseTOTPStepParams{Step: step, At: now, ID: m.ID}); err != nil {
 			return err
 		}
-		h := sha256.Sum256([]byte(token)) // a random session token, stored as its hash like every session's
-		if n, err := q.CompleteSession(ctx, store.CompleteSessionParams{At: &now, TokenHash: h[:]}); err != nil {
+		if n, err := q.CompleteSession(ctx, store.CompleteSessionParams{At: &now, ID: m.SessionID, MemberID: m.ID}); err != nil {
 			return err
 		} else if n == 0 {
 			return ErrUnauthenticated

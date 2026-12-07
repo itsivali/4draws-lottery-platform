@@ -52,17 +52,19 @@ func (q *Queries) ClearTOTP(ctx context.Context, arg ClearTOTPParams) error {
 }
 
 const completeSession = `-- name: CompleteSession :execrows
-UPDATE staff.sessions SET mfa_at = $1 WHERE token_hash = $2 AND revoked_at IS NULL AND mfa_at IS NULL
+UPDATE staff.sessions SET mfa_at = $1
+WHERE id = $2 AND member_id = $3 AND revoked_at IS NULL AND mfa_at IS NULL
 `
 
 type CompleteSessionParams struct {
-	At        *time.Time
-	TokenHash []byte
+	At       *time.Time
+	ID       string
+	MemberID string
 }
 
 // the session's second step is done
 func (q *Queries) CompleteSession(ctx context.Context, arg CompleteSessionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, completeSession, arg.At, arg.TokenHash)
+	result, err := q.db.Exec(ctx, completeSession, arg.At, arg.ID, arg.MemberID)
 	if err != nil {
 		return 0, err
 	}
@@ -121,9 +123,10 @@ func (q *Queries) InsertPasswordReset(ctx context.Context, arg InsertPasswordRes
 	return err
 }
 
-const insertSession = `-- name: InsertSession :exec
+const insertSession = `-- name: InsertSession :one
 INSERT INTO staff.sessions (token_hash, member_id, provider, created_at, expires_at, last_seen_at)
 VALUES ($1, $2, $3, $4, $5, $4)
+RETURNING id
 `
 
 type InsertSessionParams struct {
@@ -134,15 +137,17 @@ type InsertSessionParams struct {
 	ExpiresAt time.Time
 }
 
-func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
-	_, err := q.db.Exec(ctx, insertSession,
+func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (string, error) {
+	row := q.db.QueryRow(ctx, insertSession,
 		arg.TokenHash,
 		arg.MemberID,
 		arg.Provider,
 		arg.At,
 		arg.ExpiresAt,
 	)
-	return err
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lastSignIns = `-- name: LastSignIns :many
