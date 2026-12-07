@@ -1594,6 +1594,7 @@ paths:
         (an SVG of the otpauth link). Starting again replaces a secret not yet confirmed; one confirmed is changed only
         by an admin's reset (409 `two-step-set-up`). Ten starts an hour.
       security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       responses:
         "200":
           description: The secret, its otpauth link and its QR code
@@ -1620,6 +1621,7 @@ paths:
         Six digits, within 30 seconds either side of now; a code works once (400 `wrong-code`). Five tries a minute (429).
         Audited (staff.two_step.enrolled or staff.two_step.passed).
       security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody:
         required: true
         content:

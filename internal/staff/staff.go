@@ -400,9 +400,6 @@ func (s *Service) SignInWithPassword(ctx context.Context, email, pw string) (Ses
 	return out, err
 }
 
-// sessionHash is what is stored of a session token.
-func sessionHash(token string) [32]byte { return sha256.Sum256([]byte(token)) }
-
 func newToken() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -418,7 +415,7 @@ func (s *Service) openSession(ctx context.Context, tx pgx.Tx, q *store.Queries, 
 		return Session{}, err
 	}
 	member.TwoStep = s.twoStep(t.TotpEnrolledAt != nil, false)
-	h := sessionHash(token)
+	h := sha256.Sum256([]byte(token))
 	if err := q.InsertSession(ctx, store.InsertSessionParams{TokenHash: h[:], MemberID: member.ID, Provider: provider, At: now,
 		ExpiresAt: now.Add(SessionMaxAge)}); err != nil {
 		return Session{}, err

@@ -2,6 +2,7 @@ package staff
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"time"
 
@@ -129,7 +130,7 @@ func (s *Service) CompleteTwoStep(ctx context.Context, m Member, token, code str
 		if err := q.UseTOTPStep(ctx, store.UseTOTPStepParams{Step: step, At: now, ID: m.ID}); err != nil {
 			return err
 		}
-		h := sessionHash(token)
+		h := sha256.Sum256([]byte(token)) // a random session token, stored as its hash like every session's
 		if n, err := q.CompleteSession(ctx, store.CompleteSessionParams{At: &now, TokenHash: h[:]}); err != nil {
 			return err
 		} else if n == 0 {

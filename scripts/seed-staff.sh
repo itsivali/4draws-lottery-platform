@@ -30,7 +30,8 @@ second_step() {
   case "$state" in
     done) return 0 ;;
     enrol)
-      key=$(curl -fsS -X POST "$API/v1/staff/two-step" -H "Authorization: Bearer $2" -H 'Content-Type: application/json' -d '{}' | jq -r .secret)
+      key=$(curl -fsS -X POST "$API/v1/staff/two-step" -H "Authorization: Bearer $2" -H 'Content-Type: application/json' \
+        -H "Idempotency-Key: seed-2step-$1-$(date +%s%N)" -d '{}' | jq -r .secret)
       printf '%s' "$key" > "$TOTP_DIR/$1" ;;
     code)
       [ -s "$TOTP_DIR/$1" ] || { echo "$1 has two-step sign-in set up but no key in $TOTP_DIR: reset it (lotteryctl staff password)" >&2; exit 1; }
@@ -40,7 +41,7 @@ second_step() {
   for ahead in 0 1; do
     code=$(totp "$key" "$ahead")
     [ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$API/v1/staff/two-step/code" -H "Authorization: Bearer $2" \
-      -H 'Content-Type: application/json' -d "{\"code\":\"$code\"}")" = 200 ] && return 0
+      -H 'Content-Type: application/json' -H "Idempotency-Key: seed-code-$1-$(date +%s%N)" -d "{\"code\":\"$code\"}")" = 200 ] && return 0
   done
   echo "two-step sign-in for $1 was refused" >&2
   exit 1
