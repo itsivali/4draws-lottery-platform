@@ -4597,6 +4597,34 @@ paths:
         "401": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/test-credit:
+    get:
+      operationId: staffTestCreditAllowed
+      tags: [back-office]
+      summary: Whether test credits can be made now (ADR 0052)
+      description: "Role: `admin`. Allowed only while the platform runs in sandbox mode."
+      security: [{ staffBearer: [] }]
+      responses:
+        "200": { description: "allowed and max_kes" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/players/{user}/test-credit:
+    post:
+      operationId: staffTestCredit
+      tags: [back-office]
+      summary: Credit a player's wallet with test money, sandbox mode only (ADR 0052)
+      description: "Role: `admin`. Not real money: posted from SANDBOX_TEST_CREDITS as a `test_credit` wallet transaction and audited (wallet.test_credit). 409 `not-sandbox` in any other mode and once the platform has ever operated live."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: user, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [amount_kes, reason], properties: { amount_kes: { type: integer, minimum: 1, maximum: 100000 }, reason: { type: string, minLength: 1, maxLength: 500 } } }
+      responses:
+        "200": { description: "The new balance" }
+        "400": { $ref: "#/components/responses/Problem" }
   /v1/staff/raffle/{type}:
     get:
       operationId: staffRaffleBoard

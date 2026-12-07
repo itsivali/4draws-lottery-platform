@@ -1,5 +1,5 @@
 import type { ColumnDef } from '@tanstack/react-table'
-import { Ban, Download, KeyRound, Search, Undo2, UserRound, UserRoundCheck, UserRoundX } from 'lucide-react'
+import { Ban, Download, FlaskConical, KeyRound, Search, Undo2, UserRound, UserRoundCheck, UserRoundX } from 'lucide-react'
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ProblemError } from '../api'
@@ -238,7 +238,7 @@ export function PlayersPage() {
 }
 
 const txKind: Record<string, string> = {
-  deposit: 'Top-up', deposit_excise: 'Excise on top-up', ticket: 'Ticket', ticket_refund: 'Ticket refunded', withdrawal: 'Withdrawal', prize: 'Prize', refund: 'Refund', adjustment: 'Adjustment', reversal: 'Reversal',
+  deposit: 'Top-up', deposit_excise: 'Excise on top-up', ticket: 'Ticket', ticket_refund: 'Ticket refunded', test_credit: 'Test credit (not real money)', withdrawal: 'Withdrawal', prize: 'Prize', refund: 'Refund', adjustment: 'Adjustment', reversal: 'Reversal',
 }
 const payoutTone = (state: string): Tone => state === 'succeeded' || state === 'paid' ? 'success' : state === 'failed' || state === 'rejected' ? 'error' : 'pending'
 const topUpTone = (status: string): Tone => status === 'credited' ? 'success' : status === 'failed' || status === 'cancelled' || status === 'expired' || status === 'reversed' ? 'error' : 'pending'
@@ -267,6 +267,8 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
   const { api, me } = useSession()
   const admin = can(me.roles, 'admin')
   const load = useLoad((signal) => api.get<PlayerTimeline>(`/v1/staff/players/${encodeURIComponent(id)}`, undefined, { signal }), [id, tick])
+  // test credits (ADR 0052): admins, sandbox mode only; the server answers whether they are allowed now
+  const testCredit = useLoad((signal) => (admin ? api.get<{ allowed: boolean; max_kes: number }>('/v1/staff/test-credit', undefined, { signal }) : Promise.resolve({ allowed: false, max_kes: 0 })), [admin])
   const [exported, setExported] = useState<{ tone: 'error'; text: string } | { tone: 'success'; file: SavedFile } | null>(null)
   const [exporting, setExporting] = useState(false)
   const download = async () => {
@@ -319,6 +321,21 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
               {playerActions(p, post, ask, busy)}
               {selfExcludeAction(p, t.limits.restriction?.kind === 'self_exclusion', post, ask, busy)}
               {admin ? refundAction(p, t.wallet.balance_kes, post, ask, busy) : null}
+              {testCredit.data?.allowed && p.status !== 'closed' ? (
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
+                  ask({
+                    title: 'Add test money to this wallet?',
+                    body: <p>Sandbox mode only: for testing tickets while M-Pesa’s sandbox sends no prompts. It is not real money, shows in the wallet as a test credit, comes from its own account in the books and is in the activity log. The server refuses it once the platform is live.</p>,
+                    fields: [
+                      { name: 'amount', label: `Amount (KES 1 to ${(testCredit.data?.max_kes ?? 100_000).toLocaleString('en-KE')})`, type: 'number', required: true },
+                      { name: 'reason', label: 'Reason', required: true },
+                    ],
+                    initial: { amount: '500', reason: 'Testing tickets: the Daraja sandbox sends no prompts' },
+                    confirmLabel: 'Add test money', success: 'Test money added.',
+                    act: (v) => post(`/v1/staff/players/${p.user_id}/test-credit`, { amount_kes: Number(v.amount), reason: v.reason }),
+                  })
+                }}><FlaskConical aria-hidden="true" /> Test credit</Button>
+              ) : null}
               <Button type="button" size="sm" variant="outline" disabled={exporting} onClick={() => void download()}>
                 <Download aria-hidden="true" />{exporting ? 'Preparing…' : 'Download player pack (CSV)'}
               </Button>

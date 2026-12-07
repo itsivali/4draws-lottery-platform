@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from './App'
@@ -567,6 +567,33 @@ describe('players: the timeline (owner, 2026-10-31)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Refund asked for.')
     const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')
     expect(JSON.parse(post?.[1]?.body as string)).toEqual({ reason: 'identity refused by the registry' })
+  })
+
+  it('an admin adds test money in sandbox mode (ADR 0052); live mode hides the button', async () => {
+    const asked: URL[] = []
+    const base = server(asked)
+    let allowed = true
+    const { fetch } = renderSignedIn(<PlayersPage />, { roles: ['admin'], path: '/players?player=u1', route: (method, url) => {
+      if (method === 'GET' && url.pathname === '/v1/staff/test-credit') return { status: 200, body: { allowed, max_kes: 100000 } }
+      if (method === 'POST' && url.pathname === '/v1/staff/players/u1/test-credit') return { status: 200, body: { balance_kes: 1350, amount_kes: 500 } }
+      return base(method, url)
+    } })
+    const user = userEvent.setup()
+    const sheet = await screen.findByRole('dialog', { name: 'Amina Otieno' })
+    await user.click(await within(sheet).findByRole('button', { name: 'Test credit' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add test money to this wallet?' })
+    expect(within(dialog).getByText(/not real money/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Add test money' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Test money added.')
+    const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(JSON.parse(post?.[1]?.body as string)).toEqual({ amount_kes: 500, reason: 'Testing tickets: the Daraja sandbox sends no prompts' })
+    allowed = false
+    cleanup()
+    renderSignedIn(<PlayersPage />, { roles: ['admin'], path: '/players?player=u1', route: (method, url) =>
+      method === 'GET' && url.pathname === '/v1/staff/test-credit' ? { status: 200, body: { allowed, max_kes: 100000 } } : base(method, url) })
+    const live = await screen.findByRole('dialog', { name: 'Amina Otieno' })
+    await within(live).findByRole('button', { name: 'Refund to source' })
+    expect(within(live).queryByRole('button', { name: 'Test credit' })).not.toBeInTheDocument()
   })
 
   it('staff record a self-exclusion the player asked for, with its term and how they asked (ADR 0032)', async () => {

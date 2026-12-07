@@ -55,6 +55,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/regulator"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
+	"github.com/itsivali/4draws-lottery-platform/internal/testcredit"
 	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 	"github.com/itsivali/4draws-lottery-platform/internal/wallet"
 )
@@ -254,6 +255,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		Register:   compliance.NewRegister(staffPool, clk, aw),
 		Complaints: complaints.NewService(staffPool, clk, aw),
 		Regulator:  regulator.NewService(staffPool, clk, aw, nil),
+		TestCredit: testcredit.NewService(staffPool, sGate, wallet.NewService(ls), aw),
 		Raffle:     raffle.NewService(staffPool, clk, sGate, draws.NewService(staffPool, clk, kr, drawBeacon{}, ls), aw),
 		Gate:       sGate,
 		Members:    staff.NewService(staffPool, clk, staffIDTokens{}, aw, []byte("staff-pepper")),
