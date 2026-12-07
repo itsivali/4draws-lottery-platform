@@ -83,7 +83,7 @@ func (h *handlers) playerTimeline(r *http.Request, all bool, viewer string) (*ov
 		for _, k := range []struct {
 			kind rg.LimitKind
 			into *[]oversight.DepositLimit
-		}{{rg.Deposit, &p.Limits.Deposit}, {rg.Spend, &p.Limits.Spend}} {
+		}{{rg.Deposit, &p.Limits.Deposit}, {rg.Spend, &p.Limits.Spend}, {rg.Loss, &p.Limits.Loss}} {
 			limits, err := h.StaffServices.RG.LimitsOf(r.Context(), p.Player.UserID, k.kind)
 			if err != nil {
 				return nil, err
@@ -104,6 +104,9 @@ func (h *handlers) playerTimeline(r *http.Request, all bool, viewer string) (*ov
 		}
 		if restricted != nil {
 			p.Limits.Restriction = &oversight.Restriction{Kind: restricted.Kind, Until: restricted.Until}
+		}
+		if p.Limits.RealityCheckMinutes, err = h.StaffServices.RG.RealityCheck(r.Context(), p.Player.UserID); err != nil {
+			return nil, err
 		}
 	}
 	return p, nil

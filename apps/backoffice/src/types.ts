@@ -615,6 +615,10 @@ export interface PlayerTimeline {
     deposit: { period: 'daily' | 'weekly' | 'monthly'; amount_kes: number; effective_from: string; pending: boolean }[]
     /** spending limits on tickets; absent from servers older than the limit */
     spend?: { period: 'daily' | 'weekly' | 'monthly'; amount_kes: number; effective_from: string; pending: boolean }[]
+    /** loss limits (spent on tickets less prizes won); absent from servers older than the limit */
+    loss?: { period: 'daily' | 'weekly' | 'monthly'; amount_kes: number; effective_from: string; pending: boolean }[]
+    /** how often the app reminds the player how long they have played; absent from older servers */
+    reality_check_minutes?: number
     restriction: { kind: 'timeout' | 'self_exclusion'; until: string | null } | null
   }
   /** audit records about the player, newest first */

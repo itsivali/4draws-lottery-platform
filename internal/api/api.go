@@ -149,6 +149,8 @@ func Mount(d Deps) func(chi.Router) {
 				r.Post("/kyc", h.kycSubmit)
 				r.Get("/rg/limits", h.rgLimits)
 				r.Put("/rg/limits", h.rgSetLimit)
+				r.Get("/rg/reality-check", h.rgRealityCheck)
+				r.Put("/rg/reality-check", h.rgSetRealityCheck)
 				r.Post("/rg/timeout", h.rgTimeout)
 				r.Post("/rg/self-exclusion", h.rgSelfExclude)
 				r.Post("/payments/topups", h.startTopUp)

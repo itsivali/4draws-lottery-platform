@@ -243,7 +243,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		Draws:    draws.NewService(staffPool, clk, kr, drawBeacon{}, ls),
 		Payouts:  payouts.NewService(staffPool, clk, dc, payoutQueue{pay}, sIDs, wallet.NewService(ls), ls, aw, payouts.Config{}, wallet.ErrInsufficientFunds).WithGate(sGate),
 		Tickets: tickets.NewService(staffPool, clk, sIDs, sRG, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(sGate).
-			WithSpendLimits(tickets.SpendLimitsFrom(sRG)),
+			WithSpendLimits(tickets.SpendLimitsFrom(sRG, draws.WonSince)),
 		Jackpots:  jackpots.NewService(staffPool, clk, ls, aw),
 		Audit:     aw,
 		Gate:      sGate,
@@ -271,7 +271,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		Payments:      payments.NewService(pool, clk, dc, pay, ids, rgs, wallet.NewService(ls), ls, aw, payments.Config{}).WithC2B(dc, payments.C2BConfig{ShortCode: "600982"}).WithGate(gate).WithHolds(monitor),
 		Live:          live,
 		Tickets: tickets.NewService(pool, clk, ids, rgs, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(gate).
-			WithSpendLimits(tickets.SpendLimitsFrom(rgs)), // as internal/app wires it
+			WithSpendLimits(tickets.SpendLimitsFrom(rgs, draws.WonSince)), // as internal/app wires it
 		Jackpots: jackpots.NewService(pool, clk, ls, aw),
 		Draws:    draws.NewService(pool, clk, kr, drawBeacon{}, ls),
 		Payouts: payouts.NewService(pool, clk, dc, payoutQueue{pay}, ids, wallet.NewService(ls), ls, aw, payouts.Config{},

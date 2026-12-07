@@ -48,26 +48,49 @@ type RG interface {
 	AssertNotRestricted(ctx context.Context, tx pgx.Tx, userID string) error
 }
 
-// SpendLimits enforces a player's own spending limits on a purchase (nil: none configured).
+// SpendLimits enforces a player's own spending and loss limits on a purchase (nil: none configured).
 type SpendLimits interface {
 	AssertCanSpend(ctx context.Context, tx pgx.Tx, userID string, amountKES int64) error
 }
 
-// SpendRules is the responsible-gambling module's spending-limit check (rg.Service): it is told what the player has
-// spent since a window start, which only this module knows.
+// SpendRules is the responsible-gambling module's spending- and loss-limit checks (rg.Service): it is told what the
+// player has spent, or lost, since a window start, which only this module (with the prizes the draws module reports)
+// knows.
 type SpendRules interface {
 	AssertSpendAllowed(ctx context.Context, tx pgx.Tx, userID string, amount int64, spent func(since time.Time) (int64, error)) error
+	AssertLossAllowed(ctx context.Context, tx pgx.Tx, userID string, amount int64, lost func(since time.Time) (int64, error)) error
 }
 
-// SpendLimitsFrom enforces the player's own spending limits on purchases, counting what they spent on tickets (net of
-// refunds) in each limit's window, in the purchase's transaction.
-func SpendLimitsFrom(r SpendRules) SpendLimits { return rgSpend{r} }
+// Winnings reports what a player has won in prizes since an instant, in the caller's transaction (draws.WonSince).
+type Winnings func(ctx context.Context, tx pgx.Tx, userID string, since time.Time) (int64, error)
 
-type rgSpend struct{ rules SpendRules }
+// SpendLimitsFrom enforces the player's own limits on purchases in the purchase's transaction: spending limits count
+// what they spent on tickets (net of refunds) in each window, loss limits that less the prizes won in it (ADR 0045,
+// 0046).
+func SpendLimitsFrom(r SpendRules, won Winnings) SpendLimits { return rgSpend{r, won} }
+
+type rgSpend struct {
+	rules SpendRules
+	won   Winnings
+}
 
 func (g rgSpend) AssertCanSpend(ctx context.Context, tx pgx.Tx, userID string, amountKES int64) error {
-	return g.rules.AssertSpendAllowed(ctx, tx, userID, amountKES, func(since time.Time) (int64, error) {
+	spent := func(since time.Time) (int64, error) {
 		return store.New(tx).SpentSince(ctx, store.SpentSinceParams{UserID: userID, Since: since})
+	}
+	if err := g.rules.AssertSpendAllowed(ctx, tx, userID, amountKES, spent); err != nil {
+		return err
+	}
+	return g.rules.AssertLossAllowed(ctx, tx, userID, amountKES, func(since time.Time) (int64, error) {
+		paid, err := spent(since)
+		if err != nil {
+			return 0, err
+		}
+		won, err := g.won(ctx, tx, userID, since)
+		if err != nil {
+			return 0, err
+		}
+		return max(paid-won, 0), nil // a player ahead has lost nothing, and winnings do not raise the limit
 	})
 }
 
@@ -410,6 +433,11 @@ func key(idOrNumber string) string {
 		return n
 	}
 	return strings.TrimSpace(idOrNumber)
+}
+
+// SpentSince is what a player has spent on tickets since an instant, refunds excluded: a reality check's figure.
+func (s *Service) SpentSince(ctx context.Context, userID string, since time.Time) (int64, error) {
+	return store.New(s.pool).SpentSince(ctx, store.SpentSinceParams{UserID: userID, Since: since})
 }
 
 // Get returns one of the player's tickets by id or number. Another player's ticket is not found.

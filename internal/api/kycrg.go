@@ -92,12 +92,12 @@ func toLimitJSON(l *rg.Limit) *limitJSON {
 	return &limitJSON{AmountKES: l.AmountKES, EffectiveFrom: l.EffectiveFrom}
 }
 
-// rgLimits answers the player's deposit limits under "limits" (as before spending limits existed) and their spending
-// limits on tickets under "spend_limits".
+// rgLimits answers the player's deposit limits under "limits" (as before spending limits existed), their spending
+// limits on tickets under "spend_limits" and their loss limits under "loss_limits".
 func (h *handlers) rgLimits(w http.ResponseWriter, r *http.Request) {
 	p, _ := principalFrom(r.Context())
 	body := map[string]any{}
-	for key, kind := range map[string]rg.LimitKind{"limits": rg.Deposit, "spend_limits": rg.Spend} {
+	for key, kind := range map[string]rg.LimitKind{"limits": rg.Deposit, "spend_limits": rg.Spend, "loss_limits": rg.Loss} {
 		m, err := h.RG.LimitsOf(r.Context(), p.UserID, kind)
 		if err != nil {
 			internalError(w, err)
@@ -114,7 +114,7 @@ func (h *handlers) rgLimits(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) rgSetLimit(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Kind      string `json:"kind"` // deposit (the default) or spend
+		Kind      string `json:"kind"` // deposit (the default), spend or loss
 		Period    string `json:"period"`
 		AmountKES int64  `json:"amount_kes"`
 	}
@@ -132,6 +132,66 @@ func (h *handlers) rgSetLimit(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, toLimitJSON(&l))
 	case errors.Is(err, rg.ErrInvalidLimit):
 		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-limit", "Invalid limit", "")
+	default:
+		internalError(w, err)
+	}
+}
+
+// rgRealityCheck answers how often the app should remind the player how long they have played and, given since (the
+// start of the app session, RFC 3339), what they have spent on tickets and won in prizes since then (ADR 0046).
+func (h *handlers) rgRealityCheck(w http.ResponseWriter, r *http.Request) {
+	p, _ := principalFrom(r.Context())
+	minutes, err := h.RG.RealityCheck(r.Context(), p.UserID)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	out := map[string]any{"interval_minutes": minutes, "choices": rg.RealityCheckChoices}
+	if v := r.URL.Query().Get("since"); v != "" {
+		since, err := time.Parse(time.RFC3339, v)
+		if err == nil {
+			err = h.RG.CheckSessionStart(r.Context(), since)
+		}
+		var pe *time.ParseError
+		switch {
+		case errors.As(err, &pe), errors.Is(err, rg.ErrInvalidSessionStart):
+			httpx.WriteProblem(w, http.StatusBadRequest, "invalid-since", "Invalid session start", "give an RFC 3339 time within the last 24 hours")
+			return
+		case err != nil:
+			internalError(w, err)
+			return
+		}
+		var spent, won int64
+		if h.Tickets != nil {
+			if spent, err = h.Tickets.SpentSince(r.Context(), p.UserID, since); err != nil {
+				internalError(w, err)
+				return
+			}
+		}
+		if h.Draws != nil {
+			if won, err = h.Draws.WonSince(r.Context(), p.UserID, since); err != nil {
+				internalError(w, err)
+				return
+			}
+		}
+		out["since"], out["spent_kes"], out["won_kes"] = since, spent, won
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (h *handlers) rgSetRealityCheck(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IntervalMinutes int `json:"interval_minutes"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	p, _ := principalFrom(r.Context())
+	switch err := h.RG.SetRealityCheck(r.Context(), p.UserID, in.IntervalMinutes); {
+	case err == nil:
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"interval_minutes": in.IntervalMinutes, "choices": rg.RealityCheckChoices})
+	case errors.Is(err, rg.ErrInvalidInterval):
+		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-interval", "Invalid reminder interval", "choose 15, 30, 60 or 120 minutes")
 	default:
 		internalError(w, err)
 	}

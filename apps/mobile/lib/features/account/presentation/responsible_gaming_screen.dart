@@ -20,7 +20,7 @@ import '../../../core/widgets/status_pill.dart';
 import '../application/account_providers.dart';
 import '../domain/account_models.dart';
 
-/// Deposit limits, breaks and self-exclusion. Every control shows the server's state and says so when an action
+/// Deposit, spending and loss limits, reminders, breaks and self-exclusion. Every control shows the server's state and says so when an action
 /// fails; nothing here tries to talk the player out of a limit or a break.
 class ResponsibleGamingScreen extends ConsumerStatefulWidget {
   const ResponsibleGamingScreen({super.key});
@@ -73,20 +73,36 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
     }
   }
 
-  Future<void> _editLimit(String period, LimitState state, {required bool spend}) async {
+  Future<void> _editLimit(String period, LimitState state, LimitKind kind) async {
     final amount = await showDialog<int>(
       context: context,
-      builder: (ctx) => _LimitDialog(period: _periodLabel(period), initial: state.current?.amountKes, spend: spend),
+      builder: (ctx) => _LimitDialog(period: _periodLabel(period), initial: state.current?.amountKes, kind: kind),
     );
     if (amount == null) return;
     await _run(
-      '${spend ? 'spend' : 'limit'}-$period',
+      '${kind.wire}-$period',
       (key) => ref
           .read(accountRepositoryProvider)
-          .setLimit(period: period, amountKes: amount, idempotencyKey: key, spend: spend),
+          .setLimit(period: period, amountKes: amount, idempotencyKey: key, kind: kind),
       done: 'Limit saved',
     );
   }
+
+  Future<void> _remindEvery(int minutes) => _run(
+    'reminder',
+    (key) => ref.read(accountRepositoryProvider).setRealityCheck(minutes: minutes, idempotencyKey: key),
+    done: 'Reminder saved',
+    after: () async {
+      ref.invalidate(realityCheckProvider);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reminder saved')));
+    },
+  );
+
+  static String _kindName(LimitKind k) => switch (k) {
+    LimitKind.deposit => 'deposit',
+    LimitKind.spend => 'spending',
+    LimitKind.loss => 'loss',
+  };
 
   Future<void> _timeout(String duration, String label) async {
     final ok = await confirmAction(
@@ -127,6 +143,9 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
     );
   }
 
+  static String _every(int minutes) =>
+      minutes % 60 == 0 ? (minutes == 60 ? '1 hour' : '${minutes ~/ 60} hours') : '$minutes minutes';
+
   static String _periodLabel(String p) => switch (p) {
     'daily' => 'Daily',
     'weekly' => 'Weekly',
@@ -138,6 +157,7 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
   Widget build(BuildContext context) {
     final account = ref.watch(accountProvider);
     final limits = ref.watch(limitsProvider);
+    final reminder = ref.watch(realityCheckProvider);
     final t = Theme.of(context).textTheme;
     final c = context.colors;
     final restricted = account.value?.restriction;
@@ -146,7 +166,8 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
       onRefresh: () async {
         ref
           ..invalidate(accountProvider)
-          ..invalidate(limitsProvider);
+          ..invalidate(limitsProvider)
+          ..invalidate(realityCheckProvider);
       },
       children: [
         if (restricted != null)
@@ -157,9 +178,14 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
                 ? 'Permanently. Ticket purchases and top-ups are closed.'
                 : 'Until ${formatEat(restricted.until!)}. Ticket purchases and top-ups are closed until then.',
           ),
-        for (final (spend, title, note) in const [
-          (false, 'Deposit limits', 'The most you can put into your wallet in a day, a week or a month.'),
-          (true, 'Spending limits', 'The most you can spend on tickets in a day, a week or a month.'),
+        for (final (kind, title, note) in const [
+          (LimitKind.deposit, 'Deposit limits', 'The most you can put into your wallet in a day, a week or a month.'),
+          (LimitKind.spend, 'Spending limits', 'The most you can spend on tickets in a day, a week or a month.'),
+          (
+            LimitKind.loss,
+            'Loss limits',
+            'The most you can lose in a day, a week or a month: what you spend on tickets less the prizes you win.',
+          ),
         ])
           AppCard(
             title: title,
@@ -169,8 +195,8 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
               what: 'your limits',
               onRetry: () => ref.invalidate(limitsProvider),
               data: (sets) {
-                final map = spend ? sets.spend : sets.deposit;
-                final tag = spend ? 'spend' : 'limit';
+                final map = sets.of(kind);
+                final tag = kind.wire;
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -181,7 +207,11 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
                     for (final (i, p) in const ['daily', 'weekly', 'monthly'].indexed) ...[
                       if (i > 0) Divider(indent: Space.lg, endIndent: Space.lg, color: c.border),
                       ListRow(
-                        icon: spend ? Icons.confirmation_number_outlined : Icons.speed_rounded,
+                        icon: switch (kind) {
+                          LimitKind.deposit => Icons.speed_rounded,
+                          LimitKind.spend => Icons.confirmation_number_outlined,
+                          LimitKind.loss => Icons.trending_down_rounded,
+                        },
                         title: _periodLabel(p),
                         subtitle: [
                           map[p]?.current == null ? 'No limit' : formatKes(map[p]!.current!.amountKes),
@@ -192,12 +222,11 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
                             ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
                             : TextButton(
                                 onPressed: _busy == null
-                                    ? () => _editLimit(p, map[p] ?? const LimitState(), spend: spend)
+                                    ? () => _editLimit(p, map[p] ?? const LimitState(), kind)
                                     : null,
                                 child: Text(
                                   'Change',
-                                  semanticsLabel:
-                                      'Change ${_periodLabel(p).toLowerCase()} ${spend ? 'spending' : 'deposit'} limit',
+                                  semanticsLabel: 'Change ${_periodLabel(p).toLowerCase()} ${_kindName(kind)} limit',
                                 ),
                               ),
                       ),
@@ -207,6 +236,38 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
               },
             ),
           ),
+        AppCard(
+          title: 'Reminders',
+          child: AsyncView(
+            value: reminder,
+            what: 'your reminder',
+            onRetry: () => ref.invalidate(realityCheckProvider),
+            data: (r) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'While you use the app, it stops you every so often to show how long you have played and what you '
+                  'have spent and won. You can space it out, not turn it off.',
+                  style: t.bodyMedium?.copyWith(color: c.inkMuted),
+                ),
+                const SizedBox(height: Space.md),
+                Wrap(
+                  spacing: Space.sm,
+                  runSpacing: Space.sm,
+                  children: [
+                    for (final m in r.choices)
+                      ChoiceChip(
+                        label: Text(_every(m)),
+                        tooltip: 'Remind me every ${_every(m)}',
+                        selected: m == r.intervalMinutes,
+                        onSelected: _busy == null && m != r.intervalMinutes ? (_) => _remindEvery(m) : null,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
         AppCard(
           title: 'Take a break',
           child: Column(
@@ -274,13 +335,11 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
 
 /// Asks for one limit. The controller lives with the dialog, so it outlives the exit animation.
 class _LimitDialog extends StatefulWidget {
-  const _LimitDialog({required this.period, required this.initial, required this.spend});
+  const _LimitDialog({required this.period, required this.initial, required this.kind});
 
   final String period;
   final int? initial;
-
-  /// A spending limit on tickets rather than a deposit limit.
-  final bool spend;
+  final LimitKind kind;
 
   @override
   State<_LimitDialog> createState() => _LimitDialogState();
@@ -307,7 +366,7 @@ class _LimitDialogState extends State<_LimitDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text('${widget.period} ${widget.spend ? 'spending' : 'deposit'} limit'),
+    title: Text('${widget.period} ${_ResponsibleGamingScreenState._kindName(widget.kind)} limit'),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -320,7 +379,11 @@ class _LimitDialogState extends State<_LimitDialog> {
           onSubmitted: (_) => _save(),
           decoration: InputDecoration(
             prefixText: 'KES ',
-            labelText: widget.spend ? 'Most you can spend on tickets' : 'Most you can deposit',
+            labelText: switch (widget.kind) {
+              LimitKind.deposit => 'Most you can deposit',
+              LimitKind.spend => 'Most you can spend on tickets',
+              LimitKind.loss => 'Most you can lose',
+            },
             errorText: _error,
           ),
         ),

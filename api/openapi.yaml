@@ -506,7 +506,7 @@ paths:
     get:
       operationId: getLimits
       tags: [responsible-gaming]
-      summary: Deposit limits and spending limits on tickets in force, with pending increases
+      summary: Deposit, spending and loss limits in force, with pending increases
       responses:
         "200":
           description: Limits
@@ -517,7 +517,7 @@ paths:
     put:
       operationId: setLimit
       tags: [responsible-gaming]
-      summary: Set a deposit limit or a spending limit on tickets (decreases apply now, increases after the cooling-off)
+      summary: Set a deposit, spending or loss limit (decreases apply now, increases after the cooling-off)
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody:
         required: true
@@ -530,6 +530,48 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Limit" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/rg/reality-check:
+    get:
+      operationId: getRealityCheck
+      tags: [responsible-gaming]
+      summary: How often the app reminds the player how long they have played and, given the session start, what they spent and won since (ADR 0046)
+      parameters:
+        - name: since
+          in: query
+          required: false
+          description: The start of the app session (RFC 3339), within the last 24 hours. Left out, only the interval is answered.
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The reminder interval, with the session's figures when since was given
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RealityCheck" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: setRealityCheck
+      tags: [responsible-gaming]
+      summary: Choose how often the app reminds the player (15, 30, 60 or 120 minutes; it cannot be turned off)
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [interval_minutes]
+              properties:
+                interval_minutes: { type: integer, enum: [15, 30, 60, 120] }
+      responses:
+        "200":
+          description: The interval now in force
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RealityCheck" }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
   /v1/rg/timeout:
@@ -764,7 +806,7 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "403":
-          description: KYC (`kyc-required`), phone (`phone-not-verified`), restriction (`restricted`), debt (`in-debt`), the player's own spending limit (`spend-limit`, with what is left) or an unverified device (`attestation-required`)
+          description: KYC (`kyc-required`), phone (`phone-not-verified`), restriction (`restricted`), debt (`in-debt`), the player's own spending or loss limit (`spend-limit`, `loss-limit`, with what is left) or an unverified device (`attestation-required`)
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -4464,6 +4506,15 @@ paths:
                             amount_kes: { type: integer }
                             effective_from: { type: string, format: date-time }
                             pending: { type: boolean, description: A raise still in its cooling-off. }
+                      spend:
+                        type: array
+                        description: Spending limits on tickets, the same shape as deposit.
+                        items: { type: object }
+                      loss:
+                        type: array
+                        description: Loss limits (spent less won), the same shape as deposit.
+                        items: { type: object }
+                      reality_check_minutes: { type: integer, description: How often the app reminds the player how long they have played. }
                       restriction:
                         type: [object, "null"]
                         required: [kind, until]
@@ -5144,7 +5195,7 @@ components:
         effective_from: { type: string, format: date-time }
     Limits:
       type: object
-      required: [limits, spend_limits]
+      required: [limits, spend_limits, loss_limits]
       properties:
         limits:
           description: Deposit limits by period.
@@ -5162,12 +5213,29 @@ components:
             properties:
               current: { oneOf: [{ $ref: "#/components/schemas/Limit" }, { type: "null" }] }
               pending: { oneOf: [{ $ref: "#/components/schemas/Limit" }, { type: "null" }] }
+        loss_limits:
+          description: Loss limits by period (spent on tickets less prizes won, never below zero; Africa/Nairobi calendar windows).
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              current: { oneOf: [{ $ref: "#/components/schemas/Limit" }, { type: "null" }] }
+              pending: { oneOf: [{ $ref: "#/components/schemas/Limit" }, { type: "null" }] }
+    RealityCheck:
+      type: object
+      required: [interval_minutes, choices]
+      properties:
+        interval_minutes: { type: integer, enum: [15, 30, 60, 120] }
+        choices: { type: array, items: { type: integer } }
+        since: { type: string, format: date-time }
+        spent_kes: { type: integer, format: int64, description: Spent on tickets since the session start, refunds excluded }
+        won_kes: { type: integer, format: int64, description: Won in prizes since the session start }
     SetLimit:
       type: object
       additionalProperties: false
       required: [period, amount_kes]
       properties:
-        kind: { type: string, enum: [deposit, spend], default: deposit, description: "spend: what may be spent on tickets" }
+        kind: { type: string, enum: [deposit, spend, loss], default: deposit, description: "spend: what may be spent on tickets; loss: spent on tickets less prizes won" }
         period: { type: string, enum: [daily, weekly, monthly] }
         amount_kes: { type: integer, format: int64, minimum: 1 }
     Timeout:

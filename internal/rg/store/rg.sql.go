@@ -126,6 +126,17 @@ func (q *Queries) ListLimits(ctx context.Context, arg ListLimitsParams) ([]ListL
 	return items, nil
 }
 
+const realityCheckInterval = `-- name: RealityCheckInterval :one
+SELECT interval_minutes FROM rg.reality_checks WHERE user_id = $1
+`
+
+func (q *Queries) RealityCheckInterval(ctx context.Context, userID string) (int32, error) {
+	row := q.db.QueryRow(ctx, realityCheckInterval, userID)
+	var interval_minutes int32
+	err := row.Scan(&interval_minutes)
+	return interval_minutes, err
+}
+
 const upsertLimit = `-- name: UpsertLimit :exec
 INSERT INTO rg.limits (user_id, kind, period, amount_kes, effective_from, requested_at)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -151,5 +162,21 @@ func (q *Queries) UpsertLimit(ctx context.Context, arg UpsertLimitParams) error 
 		arg.EffectiveFrom,
 		arg.RequestedAt,
 	)
+	return err
+}
+
+const upsertRealityCheck = `-- name: UpsertRealityCheck :exec
+INSERT INTO rg.reality_checks (user_id, interval_minutes, updated_at) VALUES ($1, $2, $3)
+ON CONFLICT (user_id) DO UPDATE SET interval_minutes = EXCLUDED.interval_minutes, updated_at = EXCLUDED.updated_at
+`
+
+type UpsertRealityCheckParams struct {
+	UserID          string
+	IntervalMinutes int32
+	UpdatedAt       time.Time
+}
+
+func (q *Queries) UpsertRealityCheck(ctx context.Context, arg UpsertRealityCheckParams) error {
+	_, err := q.db.Exec(ctx, upsertRealityCheck, arg.UserID, arg.IntervalMinutes, arg.UpdatedAt)
 	return err
 }

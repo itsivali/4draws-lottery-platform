@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../core/widgets/brand_mark.dart';
 import '../core/widgets/content_frame.dart';
 import '../core/widgets/motion.dart';
+import '../features/account/presentation/reality_check.dart';
 import 'connectivity_strip.dart';
 import 'theme/tokens.dart';
 
@@ -37,14 +38,16 @@ class AppShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final width = widthClassOf(context);
     final c = context.colors;
-    final body = Column(
-      children: [
-        const ConnectivityStrip(),
-        // a tab's page fades in when the tab changes (Material's fade-through)
-        Expanded(
-          child: TabArrival(index: shell.currentIndex, child: shell),
-        ),
-      ],
+    final body = RealityCheckGate(
+      child: Column(
+        children: [
+          const ConnectivityStrip(),
+          // a tab's page fades in when the tab changes (Material's fade-through)
+          Expanded(
+            child: TabArrival(index: shell.currentIndex, child: shell),
+          ),
+        ],
+      ),
     );
     if (width == WidthClass.compact) {
       // Material 3's navigation bar: full width on the surface, a hairline above it, the system inset beneath

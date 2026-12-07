@@ -41,17 +41,26 @@ class AccountRepository {
 
   Future<LimitSets> limits() async => parse(await _api.get('/v1/rg/limits'), limitsFromJson);
 
-  /// Sets a deposit limit, or with [spend] a spending limit on tickets.
+  /// Sets a deposit limit, or a spending or loss limit on tickets.
   Future<void> setLimit({
     required String period,
     required int amountKes,
     required String idempotencyKey,
-    bool spend = false,
+    LimitKind kind = LimitKind.deposit,
   }) => _api.put(
     '/v1/rg/limits',
     idempotencyKey: idempotencyKey,
-    body: {'kind': spend ? 'spend' : 'deposit', 'period': period, 'amount_kes': amountKes},
+    body: {'kind': kind.wire, 'period': period, 'amount_kes': amountKes},
   );
+
+  /// How often the app reminds the player; with [since], what the session since then spent and won.
+  Future<RealityCheck> realityCheck({DateTime? since}) async => parse(
+    await _api.get('/v1/rg/reality-check', query: {if (since != null) 'since': since.toUtc().toIso8601String()}),
+    RealityCheck.fromJson,
+  );
+
+  Future<void> setRealityCheck({required int minutes, required String idempotencyKey}) =>
+      _api.put('/v1/rg/reality-check', idempotencyKey: idempotencyKey, body: {'interval_minutes': minutes});
 
   Future<void> startTimeout({required String duration, required String idempotencyKey}) =>
       _api.post('/v1/rg/timeout', idempotencyKey: idempotencyKey, body: {'duration': duration});

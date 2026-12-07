@@ -163,6 +163,96 @@ void main() {
     await t.pumpAndSettle();
   });
 
+  testWidgets('a loss limit counts prizes won and stops a purchase that could go over it', (t) async {
+    final backend = FakeBackend()
+      ..ticketsToday = 4
+      ..wonToday = 100; // KES 200 spent less KES 100 won: KES 100 lost today
+    final h = await pumpApp(t, backend);
+    h.container.read(routerProvider).go('/account/limits');
+    await t.pumpAndSettle();
+    await tapVisible(t, find.bySemanticsLabel('Change daily loss limit'));
+    await t.pumpAndSettle();
+    expect(find.text('Daily loss limit'), findsOneWidget);
+    expect(find.text('Most you can lose'), findsOneWidget);
+    await t.enterText(find.byType(TextField), '150');
+    await t.tap(find.widgetWithText(FilledButton, 'Save'));
+    await t.pumpAndSettle();
+    expect(backend.lossLimits, {'daily': 150});
+    expect(backend.spendLimits, isEmpty);
+
+    await goToTickets(t);
+    await tapVisible(t, find.byTooltip('One more'));
+    await t.pump();
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Buy 2 tickets · KES 100'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Buy for KES 100'));
+    await pumpUntilFound(t, find.text('This purchase could take you over your daily loss limit'));
+    expect(find.textContaining('you can spend KES 50 more'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'See my limits'), findsOneWidget);
+    expect(backend.tickets, isEmpty);
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('the reminder can be spaced out but not turned off', (t) async {
+    final backend = FakeBackend();
+    final h = await pumpApp(t, backend);
+    h.container.read(routerProvider).go('/account/limits');
+    await t.pumpAndSettle();
+    final hour = find.widgetWithText(ChoiceChip, '1 hour');
+    await t.ensureVisible(hour);
+    await t.pumpAndSettle();
+    expect(t.widget<ChoiceChip>(hour).selected, isTrue);
+    expect(find.widgetWithText(ChoiceChip, 'Off'), findsNothing);
+    expect(find.textContaining('not turn it off'), findsOneWidget);
+    await tapVisible(t, find.widgetWithText(ChoiceChip, '30 minutes'));
+    await t.pumpAndSettle();
+    expect(backend.realityCheckMinutes, 30);
+    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '30 minutes')).selected, isTrue);
+    expect(find.text('Reminder saved'), findsOneWidget);
+    await t.pumpAndSettle(const Duration(seconds: 5));
+  });
+
+  testWidgets('every interval the app shows how long the player has played and what they spent and won', (t) async {
+    final backend = FakeBackend()..realityCheckMinutes = 15;
+    await pumpApp(t, backend);
+    await goToTickets(t);
+    await buyOne(t);
+    await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('You have played for'), findsNothing);
+
+    await t.pump(const Duration(minutes: 15));
+    await pumpUntilFound(t, find.text('You have played for 15 minutes'));
+    expect(find.textContaining('you have spent KES 50 on tickets and won KES 0'), findsOneWidget);
+    expect(backend.realityCheckSince, hasLength(1));
+    await t.tap(find.widgetWithText(FilledButton, 'Keep playing'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('You have played for'), findsNothing);
+
+    // the next one comes a whole interval after the session began; Play safely opens the limits
+    await t.pump(const Duration(minutes: 15));
+    await pumpUntilFound(t, find.text('You have played for 30 minutes'));
+    await t.tap(find.widgetWithText(TextButton, 'Play safely'));
+    await t.pumpAndSettle();
+    expect(find.text('Loss limits'), findsOneWidget);
+
+    // fifteen minutes or more away starts a new session
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await t.pump(const Duration(minutes: 20));
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(find.textContaining('You have played for'), findsNothing);
+    await t.pump(const Duration(minutes: 15));
+    await pumpUntilFound(t, find.text('You have played for 15 minutes'));
+    expect(backend.realityCheckSince, hasLength(3));
+    await t.tap(find.widgetWithText(FilledButton, 'Keep playing'));
+    await t.pumpAndSettle();
+  });
+
   testWidgets('My tickets lists the numbers; a ticket shows its four draws', (t) async {
     final backend = FakeBackend();
     await pumpApp(t, backend);

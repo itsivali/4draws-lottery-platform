@@ -44,6 +44,15 @@ class FakeBackend {
   /// The player's spending limits on tickets by period (PUT /v1/rg/limits with kind spend). Only the daily one is
   /// enforced here, against today's tickets; lowering and raising both apply at once.
   final spendLimits = <String, int>{};
+
+  /// The player's loss limits by period (kind loss). Only the daily one is enforced, against today's tickets less
+  /// [wonToday].
+  final lossLimits = <String, int>{};
+  int wonToday = 0;
+
+  /// How often the app reminds the player (PUT /v1/rg/reality-check), and the session starts it was asked about.
+  int realityCheckMinutes = 60;
+  final realityCheckSince = <String>[];
   final tickets = <Map<String, Object?>>[];
   final txs = <Map<String, Object?>>[];
   int purchases = 0;
@@ -516,10 +525,8 @@ class FakeBackend {
       case ('GET', '/v1/draws'):
         return _ok({'draws': draws});
       case ('GET', '/v1/rg/limits'):
-        Map<String, Object?> spend(String p) => {
-          'current': spendLimits[p] == null
-              ? null
-              : {'amount_kes': spendLimits[p], 'effective_from': '2026-10-26T10:00:00+03:00'},
+        Map<String, Object?> limit(Map<String, int> m, String p) => {
+          'current': m[p] == null ? null : {'amount_kes': m[p], 'effective_from': '2026-10-26T10:00:00+03:00'},
           'pending': null,
         };
         return _ok({
@@ -529,12 +536,34 @@ class FakeBackend {
             'monthly': {'current': null, 'pending': null},
           },
           'spend_limits': {
-            for (final p in const ['daily', 'weekly', 'monthly']) p: spend(p),
+            for (final p in const ['daily', 'weekly', 'monthly']) p: limit(spendLimits, p),
+          },
+          'loss_limits': {
+            for (final p in const ['daily', 'weekly', 'monthly']) p: limit(lossLimits, p),
           },
         });
       case ('PUT', '/v1/rg/limits'):
         if (body['kind'] == 'spend') spendLimits[body['period']! as String] = body['amount_kes']! as int;
+        if (body['kind'] == 'loss') lossLimits[body['period']! as String] = body['amount_kes']! as int;
         return _ok({'amount_kes': body['amount_kes'], 'effective_from': '2026-10-26T10:00:00+03:00'});
+      case ('GET', '/v1/rg/reality-check'):
+        final since = r.url.queryParameters['since'];
+        if (since != null) realityCheckSince.add(since);
+        return _ok({
+          'interval_minutes': realityCheckMinutes,
+          'choices': [15, 30, 60, 120],
+          if (since != null) ...{'since': since, 'spent_kes': ticketsToday * 50, 'won_kes': wonToday},
+        });
+      case ('PUT', '/v1/rg/reality-check'):
+        final m = body['interval_minutes'];
+        if (m is! int || !const [15, 30, 60, 120].contains(m)) {
+          return _problem(400, 'invalid-interval', 'Invalid reminder interval');
+        }
+        realityCheckMinutes = m;
+        return _ok({
+          'interval_minutes': m,
+          'choices': [15, 30, 60, 120],
+        });
       case ('POST', '/v1/rg/timeout'):
         restriction = {'kind': 'timeout', 'until': '2026-10-27T12:00:00+03:00'};
         return http.Response('', 204);
@@ -643,6 +672,14 @@ class FakeBackend {
         'spend-limit',
         'This purchase would go over your daily spending limit',
         'you can still spend KES ${limit - ticketsToday * 50} on tickets in this period',
+      );
+    }
+    if (lossLimits['daily'] case final limit? when (ticketsToday * 50 - wonToday).clamp(0, 1 << 31) + total > limit) {
+      return _problem(
+        403,
+        'loss-limit',
+        'This purchase could take you over your daily loss limit',
+        'you can spend KES ${limit - (ticketsToday * 50 - wonToday).clamp(0, 1 << 31)} more on tickets in this period',
       );
     }
     if (balance < total) {

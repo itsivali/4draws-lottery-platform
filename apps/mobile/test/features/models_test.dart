@@ -200,4 +200,25 @@ void main() {
     expect(l.deposit, isEmpty);
     expect(l.spend['weekly']!.current!.amountKes, 700);
   });
+
+  test('loss limits come beside the others; older servers send none', () {
+    final l = limitsFromJson(
+      j(
+        '{"limits":{},"loss_limits":{"monthly":{"current":null,"pending":{"amount_kes":900,'
+        '"effective_from":"2026-10-25T00:00:00Z"}}}}',
+      ),
+    );
+    expect(l.of(LimitKind.loss)['monthly']!.pending!.amountKes, 900);
+    expect(l.of(LimitKind.spend), isEmpty);
+    expect(limitsFromJson(j('{"limits":{}}')).loss, isEmpty);
+  });
+
+  test('a reality check with and without the session figures', () {
+    final r = RealityCheck.fromJson(
+      j('{"interval_minutes":30,"choices":[15,30,60,120],"since":"2026-10-25T09:00:00Z","spent_kes":150,"won_kes":0}'),
+    );
+    expect((r.intervalMinutes, r.choices, r.spentKes, r.wonKes), (30, [15, 30, 60, 120], 150, 0));
+    final bare = RealityCheck.fromJson(j('{"interval_minutes":60}'));
+    expect((bare.choices, bare.spentKes, bare.wonKes), ([15, 30, 60, 120], null, null));
+  });
 }
