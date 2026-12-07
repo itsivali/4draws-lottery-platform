@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	spec "github.com/itsivali/4draws-lottery-platform/api"
 	"github.com/itsivali/4draws-lottery-platform/internal/api"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
@@ -39,11 +41,20 @@ func TestHome_ABrowserGetsAPageAboutTheAPI(t *testing.T) {
 			t.Errorf("the page does not mention %q", want)
 		}
 	}
-	// still locked down: inline styles only, nothing loaded from elsewhere, never framed
+	// still locked down: inline styles, one script from this host that may only call this host, never framed
 	csp := rec.Header().Get("Content-Security-Policy")
-	if !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "style-src 'unsafe-inline'") ||
-		strings.Contains(csp, "script-src") || !strings.Contains(csp, "frame-ancestors 'none'") {
-		t.Fatalf("CSP %q", csp)
+	for _, want := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self'", "style-src 'unsafe-inline'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Fatalf("CSP %q lacks %q", csp, want)
+		}
+	}
+	if strings.Contains(csp, "unsafe-eval") || strings.Contains(csp, "script-src 'self' 'unsafe-inline'") || strings.Contains(body, "<script>") {
+		t.Fatalf("an inline or eval'd script is allowed: %q", csp)
+	}
+	for _, want := range []string{"Service status", "Run the checks", "Explore the API", `src="/home.js"`, "/v1/staff/players"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
 	}
 	if rec.Header().Get("X-Frame-Options") != "DENY" {
 		t.Fatal("the security headers were dropped")
@@ -79,5 +90,50 @@ func TestOpenAPI_TheContractIsServedAsWritten(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/yaml") ||
 		!bytes.Equal(rec.Body.Bytes(), spec.OpenAPI) || !bytes.HasPrefix(spec.OpenAPI, []byte("openapi: 3.1")) {
 		t.Fatalf("status %d type %q, %d bytes", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+}
+
+// The page's script is served from this host, as JavaScript, and calls nothing but this host.
+func TestHome_TheScriptIsServedAndCallsOnlyThisHost(t *testing.T) {
+	rec := get(t, "/home.js", "")
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") {
+		t.Fatalf("status %d type %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	js := rec.Body.String()
+	for _, banned := range []string{"http://", "https://", "innerHTML", "eval(", "document.write", "credentials: 'include'"} {
+		if strings.Contains(js, banned) {
+			t.Errorf("the script contains %q", banned)
+		}
+	}
+}
+
+// Every response carries the hardening headers, and a panicking handler answers a bare 500 with no details.
+func TestSecurityHeadersAndPanicsAnswerA500WithoutDetails(t *testing.T) {
+	rec := get(t, "/healthz", "")
+	for h, want := range map[string]string{"X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
+		"Cross-Origin-Resource-Policy": "same-site", "Referrer-Policy": "no-referrer"} {
+		if rec.Header().Get(h) != want {
+			t.Errorf("%s = %q", h, rec.Header().Get(h))
+		}
+	}
+	if !strings.Contains(rec.Header().Get("Permissions-Policy"), "camera=()") {
+		t.Errorf("Permissions-Policy %q", rec.Header().Get("Permissions-Policy"))
+	}
+	h := httpx.NewRouterWith(nil, func(r chi.Router) {
+		r.Get("/boom", func(http.ResponseWriter, *http.Request) { panic("secret internal state") })
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/boom", nil)
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, req)
+	if out.Code != http.StatusInternalServerError || strings.Contains(out.Body.String(), "secret") || out.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("panic: %d %s", out.Code, out.Body)
+	}
+}
+
+// /v1 answers are never cached by shared caches unless a handler says so.
+func TestV1AnswersAreNotStored(t *testing.T) {
+	rec := get(t, "/v1/health", "application/json")
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control %q", rec.Header().Get("Cache-Control"))
 	}
 }

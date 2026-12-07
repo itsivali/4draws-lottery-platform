@@ -151,11 +151,13 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) (*App, erro
 	a.stopLive = stopLive
 	go a.live.Run(liveCtx)
 
+	limiter := ratelimit.New(vk)
 	a.Mount = api.Mount(api.Deps{
+		Health:   api.NewHealth(pool, limiter),
 		Identity: idSvc, KYC: a.kyc, RG: rgSvc, Payments: a.payments, Tickets: a.tickets, Jackpots: a.jackpots, Draws: a.draws, Payouts: a.payouts, Live: a.live, CallbackPath: cfg.Payments.CallbackPath,
 		Complaints:         complaints.NewService(pool, clk, aw),
 		Idem:               idempotency.NewStore(pool),
-		Limiter:            ratelimit.New(vk),
+		Limiter:            limiter,
 		TrustedProxyHeader: c.TrustedProxyHeader, TrustedProxyHops: c.TrustedProxyHops,
 		Wallet:           wallet.NewReader(pool),
 		CORSOrigins:      c.CORSOrigins,

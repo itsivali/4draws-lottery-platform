@@ -296,6 +296,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		Challenges:   challenge.NewStore(vk.Client(t), 5*time.Minute),
 		Idem:         idempotency.NewStore(pool),
 		Limiter:      ratelimit.New(vk.Client(t)),
+		Health:       api.NewHealth(pool, ratelimit.New(vk.Client(t))),
 	}
 	mailbox := &outbox{}
 	deps.DataExport = dataexport.NewService(pool, clk, aw, deps.KYC, mailbox)

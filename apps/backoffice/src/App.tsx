@@ -174,12 +174,12 @@ function Layout() {
             </Alert>
           ) : null}
           {critical.length > 0 && pathname !== '/alerts' ? (
-            <Alert role="alert" className="mb-6 border-destructive/40 bg-destructive/10 [&>svg]:text-destructive">
+            <Alert role="alert" className="mb-6 border-transparent bg-hero text-primary-foreground shadow-card *:data-[slot=alert-description]:text-primary-foreground/90 [&>svg]:text-primary-foreground">
               <Siren />
               <AlertTitle>{critical.length === 1 ? critical[0]?.summary : `${critical.length} urgent alerts need attention.`}</AlertTitle>
               <AlertDescription className="flex flex-wrap items-center gap-2">
                 {critical.some((a) => a.freezes_payouts) ? <span>Payouts are frozen until it is acknowledged.</span> : null}
-                <Button asChild size="sm" variant="destructive"><Link to="/alerts">Open alerts</Link></Button>
+                <Button asChild size="sm" className="bg-white text-primary hover:bg-white/90"><Link to="/alerts">Open alerts</Link></Button>
               </AlertDescription>
             </Alert>
           ) : null}

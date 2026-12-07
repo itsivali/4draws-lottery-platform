@@ -82,6 +82,18 @@ paths:
           content:
             application/yaml:
               schema: { type: string }
+  /home.js:
+    get:
+      operationId: homeScript
+      tags: [ops]
+      summary: The status page's script (live health, endpoint checks, the explorer)
+      security: []
+      responses:
+        "200":
+          description: JavaScript
+          content:
+            text/javascript:
+              schema: { type: string }
   /healthz:
     get:
       operationId: healthz
@@ -365,6 +377,33 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SignInProviders" }
+  /v1/health:
+    get:
+      operationId: health
+      tags: [ops]
+      summary: Whether each part of the service works, for the status page
+      description: "Public. One word per component (API, Database, Cache, Background jobs) and an overall status: operational, degraded or down. Nothing else is disclosed. Computed at most once every 10 seconds. 503 when the database is down."
+      security: []
+      responses:
+        "200":
+          description: The health report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, components, checked_at]
+                properties:
+                  status: { type: string, enum: [operational, degraded, down] }
+                  components:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, status]
+                      properties:
+                        name: { type: string }
+                        status: { type: string, enum: [operational, down] }
+                  checked_at: { type: string, format: date-time }
+        "503": { description: "The database is down (same body)" }
   /v1/status:
     get:
       operationId: status

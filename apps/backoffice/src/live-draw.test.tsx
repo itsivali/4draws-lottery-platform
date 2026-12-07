@@ -5,8 +5,10 @@ import { RafflePage } from './pages/Raffle'
 import { renderSignedIn } from './test/render'
 import type { Draw } from './types'
 
+// today in Nairobi, so the daily draw's period has not ended whenever the test runs
+const today = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10)
 const draw = (over: Partial<Draw>): Draw => ({
-  id: 'd1', draw_type: 'daily', period_start: '2026-12-07', period_end: '2026-12-07', status: 'open', freeze_at: '2026-12-07T21:05:00Z', entries: 3,
+  id: 'd1', draw_type: 'daily', period_start: today, period_end: today, status: 'open', freeze_at: '2026-12-07T21:05:00Z', entries: 3,
   drand_round_at: null, signoffs: [], results: [], voided_reason: null, pool_base_kes: null, prize_fund_kes: null, company_share_kes: null,
   entry_list_hash: null, seed_commit: null, drand_round: null, certificate_hash: null, ...over,
 })
@@ -14,7 +16,7 @@ const entries = [
   { entry_no: 1, ticket_number: 'AB12-CD34-EF56', user_id: 'u1', msisdn: '254796992457', bought_at: '2026-12-07T10:00:00Z' },
   { entry_no: 2, ticket_number: 'GH78-JK90-MN12', user_id: 'u2', msisdn: '254705369005', bought_at: '2026-12-07T11:00:00Z' },
 ]
-const board = (sandbox: boolean) => ({ draw_type: 'daily', draw_id: 'd1', period_start: '2026-12-07', period_end: '2026-12-07', tickets: 2, players: 2, entries,
+const board = (sandbox: boolean) => ({ draw_type: 'daily', draw_id: 'd1', period_start: today, period_end: today, tickets: 2, players: 2, entries,
   jackpot_kes: 1000, prizes: [{ rank: 1, amount_kes: 400 }], sandbox })
 
 describe('Live draw (ADR 0053)', () => {

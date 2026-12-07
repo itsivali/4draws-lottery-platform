@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4draws API</title>
+<meta name="description" content="{{.About}}">
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#F7F7FB;--card:#fff;--ink:#1B1A2E;--muted:#5A5870;--line:#E4E2F0;--primary:#4338CA;--tint:#E4E2FF;--gold:#B47A12;--ok:#1B7A43;--okbg:#E3F4EA;--warn:#9A5600;--warnbg:#FDF0DC;--bad:#B42318;--badbg:#FDE7E4;--shadow:0 1px 2px rgba(27,26,46,.06),0 8px 24px rgba(67,56,202,.08)}
+@media (prefers-color-scheme:dark){:root{--bg:#121120;--card:#1B1A2E;--ink:#EEEDF7;--muted:#A9A7C0;--line:#2E2C46;--primary:#8B83FF;--tint:#2A2763;--ok:#5BD38E;--okbg:#173527;--warn:#F2B35B;--warnbg:#3A2A12;--bad:#FF8A7A;--badbg:#3D1A17;--shadow:none}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--primary)}
+.hero{background:linear-gradient(135deg,#5B4FE9 0%,#4338CA 50%,#2A2385 100%);color:#fff;padding:44px 20px 64px}
+.wrap{max-width:1040px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:12px;font-weight:600;font-size:20px}
+.brand svg{width:44px;height:44px;border-radius:12px;background:rgba(255,255,255,.12)}
+h1{font-size:clamp(30px,5vw,44px);line-height:1.1;margin:26px 0 12px;letter-spacing:-.02em}
+.lede{max-width:62ch;opacity:.9;margin:0 0 22px}
+.pills{display:flex;flex-wrap:wrap;gap:10px}
+.pill{display:inline-flex;align-items:center;gap:8px;background:rgba(255,255,255,.14);border-radius:999px;padding:6px 14px;font-size:14px}
+.dot{width:9px;height:9px;border-radius:50%;background:#FFC53D;flex:none}.dot.ok{background:#5BD38E}.dot.bad{background:#FF7A6B}.dot.wait{background:rgba(255,255,255,.5)}
+.links{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.links a{color:#fff;text-decoration:none;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:8px 16px;font-size:14px}
+.links a.primary{background:#fff;color:#4338CA;border-color:#fff;font-weight:600}
+main{padding:0 20px 56px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;box-shadow:var(--shadow)}
+.lift{margin-top:-36px}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+h2{font-size:20px;margin:0;letter-spacing:-.01em}
+h3{font-size:22px;margin:44px 0 12px;letter-spacing:-.01em}
+.muted{color:var(--muted)}
+.small{font-size:14px}
+.comps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:16px}
+.comp{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:600;white-space:nowrap}
+.badge.ok{background:var(--okbg);color:var(--ok)}.badge.bad{background:var(--badbg);color:var(--bad)}.badge.warn{background:var(--warnbg);color:var(--warn)}.badge.wait{background:var(--tint);color:var(--primary)}
+button{font:inherit;cursor:pointer;border:0;border-radius:999px;padding:10px 18px;background:var(--primary);color:#fff;font-weight:600}
+button:disabled{opacity:.6;cursor:progress}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #8B83FF;outline-offset:2px}
+.table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14.5px}
+.table th{text-align:left;font-size:13px;color:var(--muted);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line)}
+.table td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
+.table tr:last-child td{border-bottom:0}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+code{background:var(--tint);border-radius:6px;padding:1px 6px;font-size:.92em;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.card p,.card li{color:var(--muted);margin:0}
+ol{padding-left:20px;margin:8px 0 0}li{margin:4px 0}
+.facts td{padding:12px 16px;border-top:1px solid var(--line);vertical-align:top}.facts tr:first-child td{border-top:0}
+.facts td:first-child{white-space:nowrap;font-weight:600}.facts td:last-child{color:var(--muted)}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:4px 0 14px}
+input[type=search]{flex:1 1 260px;font:inherit;padding:10px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.chip{background:var(--card);color:var(--ink);border:1px solid var(--line);font-weight:500;padding:7px 14px}
+.chip[aria-pressed=true]{background:var(--primary);border-color:var(--primary);color:#fff}
+details.group{background:var(--card);border:1px solid var(--line);border-radius:16px;margin:10px 0;overflow:hidden}
+details.group summary{cursor:pointer;padding:14px 18px;display:flex;justify-content:space-between;gap:12px;align-items:baseline;list-style:none}
+details.group summary::-webkit-details-marker{display:none}
+details.group summary b{font-size:16px}
+.op{display:grid;grid-template-columns:72px minmax(0,1.3fr) minmax(0,1.4fr) 70px;gap:10px;align-items:baseline;padding:9px 18px;border-top:1px solid var(--line);font-size:14px}
+.m{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;border-radius:6px;padding:4px 6px;text-align:center}
+.m.GET{background:var(--okbg);color:var(--ok)}.m.POST{background:var(--tint);color:var(--primary)}.m.PUT,.m.PATCH{background:var(--warnbg);color:var(--warn)}.m.DELETE{background:var(--badbg);color:var(--bad)}
+.p{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;overflow-wrap:anywhere}
+.acc{font-size:12px;color:var(--muted);text-align:right}
+@media (max-width:640px){.op{grid-template-columns:62px minmax(0,1fr)}.op .s,.op .acc{grid-column:2;text-align:left}}
+[hidden]{display:none!important}
+footer{color:var(--muted);font-size:14px;margin-top:40px;display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between}
+@media (prefers-reduced-motion:no-preference){.spin{animation:pulse 1s ease-in-out infinite}@keyframes pulse{50%{opacity:.4}}}
+</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+  <div class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-width="4.5"><path d="M36.68 9.99 A22.5 22.5 0 0 1 54.01 27.32" stroke="#FFC53D"/><path d="M54.01 36.68 A22.5 22.5 0 0 1 36.68 54.01" stroke="#fff" stroke-opacity=".92"/><path d="M27.32 54.01 A22.5 22.5 0 0 1 9.99 36.68" stroke="#fff" stroke-opacity=".92"/><path d="M9.99 27.32 A22.5 22.5 0 0 1 27.32 9.99" stroke="#fff" stroke-opacity=".92"/></g><path d="M36.5 44.5 V19.5 L22 38 H43" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>4draws API</div>
+  <h1>The API behind Kenya's M-Pesa lottery</h1>
+  <p class="lede">Numbered tickets, four jackpots to win, and every prize paid back to M-Pesa. This service runs the wallets, tickets, draws and payments for the 4draws web, Android and iOS apps and the staff back office.</p>
+  <div class="pills">
+    <span class="pill" id="health-pill"><span class="dot wait" id="health-dot"></span><span id="health-word">Checking the service…</span></span>
+    <span class="pill"><span class="dot{{if ok .Status}} ok{{end}}"></span>{{mode .Status}}{{with .Status}}{{if .Paused}}: {{join .Paused}} paused{{end}}{{end}}</span>
+  </div>
+  <div class="links">
+    <a class="primary" href="{{.Website}}">Play at 4draws.co.ke</a>
+    <a href="{{.Contract}}">API contract (OpenAPI)</a>
+    <a href="{{.Fairness}}">Fairness verifier</a>
+    <a href="{{.Source}}">Source code</a>
+  </div>
+</div></header>
+<main><div class="wrap">
+
+  <section class="card lift" aria-labelledby="status-h">
+    <div class="row">
+      <div><h2 id="status-h">Service status</h2><p class="muted small" id="health-at">Each part of the service, checked every 30 seconds.</p></div>
+      <span class="badge wait" id="health-badge">Checking</span>
+    </div>
+    <div class="comps" id="components" aria-live="polite"><noscript><p class="muted">Turn on JavaScript to see the live status, or open <a href="/v1/health">/v1/health</a>.</p></noscript></div>
+  </section>
+
+  <section class="card" style="margin-top:16px" aria-labelledby="checks-h">
+    <div class="row">
+      <div><h2 id="checks-h">Check the endpoints</h2>
+        <p class="muted small">Calls each public endpoint from your browser, and checks that protected ones refuse anyone not signed in. Read-only: nothing is changed.</p></div>
+      <button type="button" id="run">Run the checks</button>
+    </div>
+    <p class="small" id="checks-summary" aria-live="polite" hidden></p>
+    <div style="overflow-x:auto"><table class="table" id="checks" hidden>
+      <caption class="muted small" style="text-align:left">Each check, what it expects and what came back</caption>
+      <thead><tr><th scope="col">Endpoint</th><th scope="col">Checks</th><th scope="col">Expected</th><th scope="col">Got</th><th scope="col" class="num">Time</th><th scope="col">Result</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+
+  <h3 id="explore-h">Explore the API</h3>
+  <p class="muted">All {{.Operations}} operations of the contract, by section. <b>Public</b> needs no sign-in; <b>Player</b> needs a player's token; <b>Staff</b> needs a back-office session. The full details are in <a href="{{.Contract}}">openapi.yaml</a>.</p>
+  <div class="tools" role="group" aria-label="Filter the operations">
+    <input type="search" id="q" placeholder="Search paths and descriptions" aria-label="Search operations" autocomplete="off">
+    <button type="button" class="chip" data-access="" aria-pressed="true">All</button>
+    <button type="button" class="chip" data-access="Public" aria-pressed="false">Public</button>
+    <button type="button" class="chip" data-access="Player" aria-pressed="false">Player</button>
+    <button type="button" class="chip" data-access="Staff" aria-pressed="false">Staff</button>
+  </div>
+  <p class="muted small" id="shown" aria-live="polite"></p>
+  <div id="groups">{{range .Groups}}{{if .Ops}}
+    <details class="group">
+      <summary><span><b>{{.Name}}</b> <span class="muted small">{{.Description}}</span></span><span class="muted small" data-count>{{len .Ops}}</span></summary>
+      {{range .Ops}}<div class="op" data-access="{{.Access}}" data-text="{{lower .Method}} {{lower .Path}} {{lower .Summary}}"><span class="m {{.Method}}">{{.Method}}</span><span class="p">{{.Path}}</span><span class="s muted">{{.Summary}}</span><span class="acc">{{.Access}}</span></div>
+      {{end}}
+    </details>{{end}}{{end}}
+  </div>
+
+  <h3>How it works</h3>
+  <div class="grid">
+    <section class="card"><h2 style="font-size:17px;margin-bottom:8px">Playing</h2><ol>
+      <li>Sign up with the M-Pesa number you will play with.</li>
+      <li>Top up with an M-Pesa prompt on your phone.</li>
+      <li>Buy numbered tickets at KES 50. Every ticket enters that day's, week's, month's and quarter's draw.</li>
+      <li>Prizes are paid back to M-Pesa.</li>
+    </ol></section>
+    <section class="card"><h2 style="font-size:17px;margin-bottom:8px">Fair by design</h2><p>Each draw's entry list and company seed are fixed and committed to before the public drand randomness beacon is published, and two officials sign off before payout. The protocol and a verifier anyone can run are published.</p></section>
+    <section class="card"><h2 style="font-size:17px;margin-bottom:8px">Money you can trust</h2><p>Balances are kept in a double-entry ledger in whole shillings. M-Pesa callbacks are checked against M-Pesa before anything is credited, and every payout is recorded with its receipt.</p></section>
+  </div>
+
+  <h3>Using the API</h3>
+  <table class="card facts" style="padding:0;width:100%;border-collapse:collapse">
+    <tr><td>Base path</td><td><code>{{.BaseURL}}</code> on this host, JSON over HTTPS only.</td></tr>
+    <tr><td>Contract</td><td><a href="{{.Contract}}">openapi.yaml</a> (OpenAPI 3.1, {{.Operations}} operations): the source of truth, tested against the router on every change.</td></tr>
+    <tr><td>Authentication</td><td>Players sign in for a bearer token; staff use the back office's own sign-in with a second step. Public reads need no token.</td></tr>
+    <tr><td>Writes</td><td>Every POST, PUT, PATCH and DELETE needs an <code>Idempotency-Key</code> header; a retry returns the stored answer.</td></tr>
+    <tr><td>Limits</td><td>Every client address has a request limit, and sign-in, codes and money routes have tighter ones; over a limit the answer is <code>429</code> with <code>Retry-After</code>.</td></tr>
+    <tr><td>Errors</td><td>RFC 7807 <code>application/problem+json</code>, never with internal details.</td></tr>
+    <tr><td>Health</td><td><a href="/v1/health">/v1/health</a> (each part of the service), <a href="/v1/status">/v1/status</a> (operating mode), <a href="/healthz">/healthz</a> and <a href="/readyz">/readyz</a> (probes).</td></tr>
+  </table>
+
+  <footer>
+    <span>18+ only. Play responsibly: deposit limits, breaks and self-exclusion are in the app.</span>
+    <span>{{if .Version}}Build {{.Version}}{{end}}</span>
+  </footer>
+</div></main>
+<script src="/home.js" defer></script>
+</body>
+</html>

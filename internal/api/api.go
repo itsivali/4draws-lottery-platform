@@ -82,6 +82,32 @@ type Deps struct {
 	GeoCountryHeader string
 	// DataExport emails a player a copy of their data (ADR 0038); nil (no mail server) answers 503.
 	DataExport *dataexport.Service
+	// Health is the public health report behind the status page; nil answers 503.
+	Health *Health
+}
+
+// The limit every client address has on everything this API serves, before any route's own: a flood from one
+// address is refused while the rest keep working (the edge absorbs larger floods). Mobile networks put many players
+// behind one address, so it is generous; it fails open, as the routes that must fail closed have their own limits.
+const (
+	clientLimit       = 1200
+	clientLimitWindow = time.Minute
+)
+
+// perClient applies the client-wide limit (no-op without a limiter, as in unit tests).
+func (h *handlers) perClient(next http.Handler) http.Handler {
+	if h.Limiter == nil {
+		return next
+	}
+	return ratelimit.Middleware(h.Limiter, ratelimit.Rule{Name: "client", Limit: clientLimit, Window: clientLimitWindow}, h.clientIP)(next)
+}
+
+// noStore keeps API answers out of shared caches unless a handler says otherwise (public draws, the contract).
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 type ctxKey struct{}
@@ -97,8 +123,9 @@ func Mount(d Deps) func(chi.Router) {
 	return func(r chi.Router) {
 		// Daraja's callback: outside /v1 because it carries no token and no Idempotency-Key (it is authenticated by
 		// its secret path and deduplicated by the payments module).
-		r.Get("/", h.home)
-		r.Get("/openapi.yaml", h.openAPI)
+		r.With(h.perClient).Get("/", h.home)
+		r.With(h.perClient).Get("/home.js", h.homeScript)
+		r.With(h.perClient).Get("/openapi.yaml", h.openAPI)
 		r.Post("/hooks/mpesa/stk/{path}", h.stkCallback)
 		// Paybill hooks, under the same secret segment (C2B registration refuses URLs containing "mpesa").
 		r.Post("/hooks/c2b/{path}/validate", h.c2bValidate)
@@ -115,6 +142,8 @@ func Mount(d Deps) func(chi.Router) {
 		r.Post("/auth/apple/android", h.appleAndroidReturn)
 
 		r.Route("/v1", func(r chi.Router) {
+			r.Use(h.perClient)
+			r.Use(noStore)
 			r.Use(httpx.CORS(d.CORSOrigins))
 			r.Use(h.staffAuth)
 			r.Use(h.optionalAuth)
@@ -130,6 +159,7 @@ func Mount(d Deps) func(chi.Router) {
 			r.Post("/auth/attestation/challenge", h.attestationChallenge)
 			r.Get("/auth/providers", h.signInProviders)
 			r.Get("/status", h.status)
+			r.Get("/health", h.health)
 			r.Post("/auth/sso/{provider}", h.ssoSignIn)
 			r.Post("/auth/sso/{provider}/signup", h.ssoSignup)
 			r.Get("/draws", h.listDraws)

@@ -78,6 +78,10 @@ func run(log *slog.Logger) error {
 		Addr:              cfg.HTTPAddr,
 		Handler:           tel.Middleware(handler),
 		ReadHeaderTimeout: 5 * time.Second,
+		// no ReadTimeout or WriteTimeout: they would cut the live streams (server-sent events); request bodies are
+		// bounded in size by every handler instead
+		IdleTimeout:    120 * time.Second,
+		MaxHeaderBytes: 32 << 10,
 	}
 	srv.RegisterOnShutdown(application.StopStreams)
 	errc := make(chan error, 1)
