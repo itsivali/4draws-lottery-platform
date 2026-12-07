@@ -223,3 +223,39 @@ func hasType(r resp, slug string) bool {
 	typ, _ := r.Body["type"].(string)
 	return strings.HasSuffix(typ, "/"+slug)
 }
+
+func TestAPI_ASpendingLimitStopsPurchasesOverItAndARefundGivesTheRoomBack(t *testing.T) {
+	e := setup(t)
+	s := e.signIn(t)
+	e.canBuy(t, s, 1000)
+	if r := e.doKey(t, http.MethodPut, "/v1/rg/limits", s.access, "spend-1", map[string]any{"kind": "spend", "period": "daily", "amount_kes": 100}); r.Code != http.StatusOK {
+		t.Fatalf("set a spending limit: %d %s", r.Code, r.Raw)
+	}
+	l := e.do(t, http.MethodGet, "/v1/rg/limits", s.access, nil)
+	spend, _ := l.Body["spend_limits"].(map[string]any)
+	daily, _ := spend["daily"].(map[string]any)
+	current, _ := daily["current"].(map[string]any)
+	deposit, _ := l.Body["limits"].(map[string]any)
+	if l.Code != http.StatusOK || current["amount_kes"] != float64(100) || len(deposit) != 0 {
+		t.Fatalf("limits: %d %s", l.Code, l.Raw)
+	}
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "within", map[string]any{"quantity": 2}); r.Code != http.StatusCreated {
+		t.Fatalf("KES 100 within a KES 100 limit: %d %s", r.Code, r.Raw)
+	}
+	over := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "over", map[string]any{"quantity": 1})
+	if over.Code != http.StatusForbidden || !hasType(over, "spend-limit") || !strings.Contains(over.Raw, "KES 0") {
+		t.Fatalf("over the limit: %d %s", over.Code, over.Raw)
+	}
+	// a refunded ticket no longer counts against the limit
+	mine := e.do(t, http.MethodGet, "/v1/tickets", s.access, nil)
+	id := mine.Body["tickets"].([]any)[0].(map[string]any)["id"].(string)
+	if rf := e.do(t, http.MethodPost, "/v1/staff/tickets/"+id+"/refund", e.member(staff.Admin), map[string]any{"reason": "bought by mistake"}); rf.Code != http.StatusOK {
+		t.Fatalf("refund: %d %s", rf.Code, rf.Raw)
+	}
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "after-refund", map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
+		t.Fatalf("after the refund: %d %s", r.Code, r.Raw)
+	}
+	if r := e.doKey(t, http.MethodPut, "/v1/rg/limits", s.access, "spend-bad", map[string]any{"kind": "loss", "period": "daily", "amount_kes": 100}); r.Code != http.StatusBadRequest {
+		t.Fatalf("an unknown kind of limit: %d %s", r.Code, r.Raw)
+	}
+}

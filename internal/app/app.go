@@ -239,7 +239,7 @@ func buildServices(pool *pgxpool.Pool, sh shared) services {
 		s.payments.WithC2B(sh.daraja, payments.C2BConfig{ShortCode: p.C2BShortCode})
 	}
 	s.tickets = tickets.NewService(pool, sh.clk, s.identity, s.rg, wallet.NewService(ls), ls, sh.aw, wallet.ErrInsufficientFunds).
-		WithGate(s.gate)
+		WithGate(s.gate).WithSpendLimits(tickets.SpendLimitsFrom(s.rg)) // the player's own spending limits
 	s.jackpots = jackpots.NewService(pool, sh.clk, ls, sh.aw)
 
 	// Payouts need B2C; without it withdrawals are refused (fail closed).

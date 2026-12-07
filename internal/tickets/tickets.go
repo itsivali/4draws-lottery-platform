@@ -53,6 +53,24 @@ type SpendLimits interface {
 	AssertCanSpend(ctx context.Context, tx pgx.Tx, userID string, amountKES int64) error
 }
 
+// SpendRules is the responsible-gambling module's spending-limit check (rg.Service): it is told what the player has
+// spent since a window start, which only this module knows.
+type SpendRules interface {
+	AssertSpendAllowed(ctx context.Context, tx pgx.Tx, userID string, amount int64, spent func(since time.Time) (int64, error)) error
+}
+
+// SpendLimitsFrom enforces the player's own spending limits on purchases, counting what they spent on tickets (net of
+// refunds) in each limit's window, in the purchase's transaction.
+func SpendLimitsFrom(r SpendRules) SpendLimits { return rgSpend{r} }
+
+type rgSpend struct{ rules SpendRules }
+
+func (g rgSpend) AssertCanSpend(ctx context.Context, tx pgx.Tx, userID string, amountKES int64) error {
+	return g.rules.AssertSpendAllowed(ctx, tx, userID, amountKES, func(since time.Time) (int64, error) {
+		return store.New(tx).SpentSince(ctx, store.SpentSinceParams{UserID: userID, Since: since})
+	})
+}
+
 // Wallet debits purchases and reports player debt.
 type Wallet interface {
 	Apply(ctx context.Context, tx pgx.Tx, p ledger.Posting) (int64, error)

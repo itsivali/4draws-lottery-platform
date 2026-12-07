@@ -619,6 +619,7 @@ type RgLimit struct {
 	EffectiveFrom time.Time
 	RequestedAt   time.Time
 	CancelledAt   *time.Time
+	Kind          string
 }
 
 type RgRestriction struct {

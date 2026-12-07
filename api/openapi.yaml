@@ -506,7 +506,7 @@ paths:
     get:
       operationId: getLimits
       tags: [responsible-gaming]
-      summary: Deposit limits in force and pending increases
+      summary: Deposit limits and spending limits on tickets in force, with pending increases
       responses:
         "200":
           description: Limits
@@ -517,7 +517,7 @@ paths:
     put:
       operationId: setLimit
       tags: [responsible-gaming]
-      summary: Set a deposit limit (decreases apply now, increases after the cooling-off)
+      summary: Set a deposit limit or a spending limit on tickets (decreases apply now, increases after the cooling-off)
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody:
         required: true
@@ -764,7 +764,7 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "403":
-          description: KYC (`kyc-required`), phone (`phone-not-verified`), restriction (`restricted`), debt (`in-debt`) or an unverified device (`attestation-required`)
+          description: KYC (`kyc-required`), phone (`phone-not-verified`), restriction (`restricted`), debt (`in-debt`), the player's own spending limit (`spend-limit`, with what is left) or an unverified device (`attestation-required`)
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5144,9 +5144,18 @@ components:
         effective_from: { type: string, format: date-time }
     Limits:
       type: object
-      required: [limits]
+      required: [limits, spend_limits]
       properties:
         limits:
+          description: Deposit limits by period.
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              current: { oneOf: [{ $ref: "#/components/schemas/Limit" }, { type: "null" }] }
+              pending: { oneOf: [{ $ref: "#/components/schemas/Limit" }, { type: "null" }] }
+        spend_limits:
+          description: Spending limits on tickets by period (net of refunds, Africa/Nairobi calendar windows).
           type: object
           additionalProperties:
             type: object
@@ -5158,6 +5167,7 @@ components:
       additionalProperties: false
       required: [period, amount_kes]
       properties:
+        kind: { type: string, enum: [deposit, spend], default: deposit, description: "spend: what may be spent on tickets" }
         period: { type: string, enum: [daily, weekly, monthly] }
         amount_kes: { type: integer, format: int64, minimum: 1 }
     Timeout:

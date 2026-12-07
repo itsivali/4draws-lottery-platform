@@ -13,7 +13,7 @@ final accountProvider = FutureProvider<Account>((ref) async {
   return a;
 });
 
-final limitsProvider = FutureProvider<Map<String, LimitState>>((ref) => ref.watch(accountRepositoryProvider).limits());
+final limitsProvider = FutureProvider<LimitSets>((ref) => ref.watch(accountRepositoryProvider).limits());
 
 /// The names and ID number the player gave at sign-up (null for accounts from before 2026-10-30).
 final declaredIdentityProvider = FutureProvider<DeclaredIdentity?>(

@@ -623,6 +623,24 @@ func (q *Queries) SetRefunded(ctx context.Context, arg SetRefundedParams) error 
 	return err
 }
 
+const spentSince = `-- name: SpentSince :one
+SELECT coalesce(sum(price_kes), 0)::bigint FROM tickets.tickets
+WHERE user_id = $1 AND status = 'paid' AND created_at >= $2::timestamptz
+`
+
+type SpentSinceParams struct {
+	UserID string
+	Since  time.Time
+}
+
+// what a player has spent on tickets since an instant (refunded tickets do not count): a spending limit's window
+func (q *Queries) SpentSince(ctx context.Context, arg SpentSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, spentSince, arg.UserID, arg.Since)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const ticketParticipation = `-- name: TicketParticipation :many
 SELECT p.draw_type, p.period_start, p.period_end,
        coalesce(d.id::text, '')::text AS draw_id, coalesce(d.status, 'scheduled')::text AS draw_status,

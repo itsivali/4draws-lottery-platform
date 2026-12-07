@@ -462,7 +462,8 @@ describe('players: the timeline (owner, 2026-10-31)', () => {
       status_history: [{ id: 2, from: 'active', to: 'suspended', actor_type: 'staff', actor: 'staff:ops-lead', reason: 'chargeback inquiry', at: '2026-10-29T09:00:00Z' }, { id: 1, from: null, to: 'active', actor_type: 'player', actor: 'u1', reason: 'signed up', at: '2026-10-27T09:00:00Z' }],
       locations: [{ id: 3, action: 'ticket', country: 'UG', refused: true, at: '2026-10-29T10:00:00Z' }, { id: 1, action: 'signup', country: 'KE', refused: false, at: '2026-10-27T09:00:00Z' }],
       closure_requested_at: null },
-    limits: { deposit: [{ period: 'daily', amount_kes: 500, effective_from: '2026-10-27T19:00:00Z', pending: false }], restriction: null },
+    limits: { deposit: [{ period: 'daily', amount_kes: 500, effective_from: '2026-10-27T19:00:00Z', pending: false }],
+      spend: [{ period: 'weekly', amount_kes: 700, effective_from: '2026-10-27T19:00:00Z', pending: false }], restriction: null },
     events: [{ id: '7', at: '2026-10-28T09:05:00Z', actor_type: 'player', actor_id: 'u1', action: 'ticket.purchase', entity_type: 'ticket_purchase', entity_id: 't-1', details: { total_kes: 50 } }],
   }
   const server = (asked: URL[]) => (method: string, url: URL) => {
@@ -500,6 +501,7 @@ describe('players: the timeline (owner, 2026-10-31)', () => {
     expect(within(sheet).getByText('refused')).toBeInTheDocument()
     await user.click(within(sheet).getByRole('tab', { name: 'Limits' }))
     expect(within(sheet).getByText('KES 500')).toBeInTheDocument()
+    expect(within(sheet).getByRole('table', { name: /Spending limits/ })).toHaveTextContent('KES 700')
     await user.click(within(sheet).getByRole('tab', { name: 'Activity' }))
     expect(within(sheet).getByText('ticket.purchase')).toBeInTheDocument()
     expect(within(sheet).getByRole('link', { name: 'Everything, in the activity log' })).toHaveAttribute('href', '/activity?entity_id=u1')

@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,9 +25,14 @@ func ticketProblem(w http.ResponseWriter, err error) bool {
 		slug, title string
 	}
 	var re *rg.RestrictedError
+	var le *rg.LimitError
 	switch {
 	case errors.As(err, &re):
 		httpx.WriteProblem(w, http.StatusForbidden, "restricted", "Your account is restricted", "")
+		return true
+	case errors.As(err, &le) && le.Kind == rg.Spend:
+		httpx.WriteProblem(w, http.StatusForbidden, "spend-limit", "This purchase would go over your "+string(le.Period)+" spending limit",
+			"you can still spend KES "+strconv.FormatInt(le.Remaining, 10)+" on tickets in this period")
 		return true
 	case errors.Is(err, compliance.ErrOperationsStopped):
 		operationsStopped(w)

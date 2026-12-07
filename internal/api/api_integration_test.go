@@ -236,13 +236,14 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 	sGate := compliance.NewGate(staffPool, clk, aw, compliance.Config{Mode: compliance.Sandbox})
 	monitor := aml.NewService(pool, clk, aw) // its holds, as the players' services see them (ADR 0033)
 	staffServices := api.StaffServices{
-		AML:       aml.NewService(staffPool, clk, aw),
-		Identity:  sIDs,
-		KYC:       kyc.NewService(staffPool, clk, mock, kr, []byte("0123456789abcdef0123456789abcdef"), aw, enq),
-		Payments:  payments.NewService(staffPool, clk, dc, pay, sIDs, sRG, wallet.NewService(ls), ls, aw, payments.Config{}).WithGate(sGate),
-		Draws:     draws.NewService(staffPool, clk, kr, drawBeacon{}, ls),
-		Payouts:   payouts.NewService(staffPool, clk, dc, payoutQueue{pay}, sIDs, wallet.NewService(ls), ls, aw, payouts.Config{}, wallet.ErrInsufficientFunds).WithGate(sGate),
-		Tickets:   tickets.NewService(staffPool, clk, sIDs, sRG, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(sGate),
+		AML:      aml.NewService(staffPool, clk, aw),
+		Identity: sIDs,
+		KYC:      kyc.NewService(staffPool, clk, mock, kr, []byte("0123456789abcdef0123456789abcdef"), aw, enq),
+		Payments: payments.NewService(staffPool, clk, dc, pay, sIDs, sRG, wallet.NewService(ls), ls, aw, payments.Config{}).WithGate(sGate),
+		Draws:    draws.NewService(staffPool, clk, kr, drawBeacon{}, ls),
+		Payouts:  payouts.NewService(staffPool, clk, dc, payoutQueue{pay}, sIDs, wallet.NewService(ls), ls, aw, payouts.Config{}, wallet.ErrInsufficientFunds).WithGate(sGate),
+		Tickets: tickets.NewService(staffPool, clk, sIDs, sRG, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(sGate).
+			WithSpendLimits(tickets.SpendLimitsFrom(sRG)),
 		Jackpots:  jackpots.NewService(staffPool, clk, ls, aw),
 		Audit:     aw,
 		Gate:      sGate,
@@ -269,9 +270,10 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		RG:            rgs,
 		Payments:      payments.NewService(pool, clk, dc, pay, ids, rgs, wallet.NewService(ls), ls, aw, payments.Config{}).WithC2B(dc, payments.C2BConfig{ShortCode: "600982"}).WithGate(gate).WithHolds(monitor),
 		Live:          live,
-		Tickets:       tickets.NewService(pool, clk, ids, rgs, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(gate),
-		Jackpots:      jackpots.NewService(pool, clk, ls, aw),
-		Draws:         draws.NewService(pool, clk, kr, drawBeacon{}, ls),
+		Tickets: tickets.NewService(pool, clk, ids, rgs, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(gate).
+			WithSpendLimits(tickets.SpendLimitsFrom(rgs)), // as internal/app wires it
+		Jackpots: jackpots.NewService(pool, clk, ls, aw),
+		Draws:    draws.NewService(pool, clk, kr, drawBeacon{}, ls),
 		Payouts: payouts.NewService(pool, clk, dc, payoutQueue{pay}, ids, wallet.NewService(ls), ls, aw, payouts.Config{},
 			wallet.ErrInsufficientFunds).WithGate(gate).WithHolds(monitor),
 		Gate:         gate,

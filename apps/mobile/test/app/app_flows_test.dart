@@ -134,6 +134,35 @@ void main() {
     expect(button.onPressed, isNull);
   });
 
+  testWidgets('a spending limit set in the app stops a purchase over it and says what is left', (t) async {
+    final backend = FakeBackend();
+    final h = await pumpApp(t, backend);
+    h.container.read(routerProvider).go('/account/limits');
+    await t.pumpAndSettle();
+    await tapVisible(t, find.bySemanticsLabel('Change daily spending limit'));
+    await t.pumpAndSettle();
+    expect(find.text('Daily spending limit'), findsOneWidget);
+    await t.enterText(find.byType(TextField), '100');
+    await t.tap(find.widgetWithText(FilledButton, 'Save'));
+    await t.pumpAndSettle();
+    expect(backend.spendLimits, {'daily': 100});
+    expect(find.textContaining('KES 100'), findsWidgets);
+
+    await goToTickets(t);
+    await tapVisible(t, find.byTooltip('One more'));
+    await t.tap(find.byTooltip('One more'));
+    await t.pump();
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Buy 3 tickets · KES 150'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Buy for KES 150'));
+    await pumpUntilFound(t, find.text('This purchase would go over your daily spending limit'));
+    expect(find.textContaining('you can still spend KES 100'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'See my limits'), findsOneWidget);
+    expect(backend.tickets, isEmpty);
+    expect(backend.balance, 1000);
+    await t.pumpAndSettle();
+  });
+
   testWidgets('My tickets lists the numbers; a ticket shows its four draws', (t) async {
     final backend = FakeBackend();
     await pumpApp(t, backend);

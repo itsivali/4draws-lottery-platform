@@ -48,17 +48,24 @@ func (q *Queries) ActiveRestrictions(ctx context.Context, arg ActiveRestrictions
 
 const cancelPendingLimits = `-- name: CancelPendingLimits :exec
 UPDATE rg.limits SET cancelled_at = $1
-WHERE user_id = $2 AND period = $3 AND effective_from > $1 AND cancelled_at IS NULL
+WHERE user_id = $2 AND kind = $3 AND period = $4 AND effective_from > $1
+  AND cancelled_at IS NULL
 `
 
 type CancelPendingLimitsParams struct {
 	At     *time.Time
 	UserID string
+	Kind   string
 	Period string
 }
 
 func (q *Queries) CancelPendingLimits(ctx context.Context, arg CancelPendingLimitsParams) error {
-	_, err := q.db.Exec(ctx, cancelPendingLimits, arg.At, arg.UserID, arg.Period)
+	_, err := q.db.Exec(ctx, cancelPendingLimits,
+		arg.At,
+		arg.UserID,
+		arg.Kind,
+		arg.Period,
+	)
 	return err
 }
 
@@ -85,8 +92,13 @@ func (q *Queries) InsertRestriction(ctx context.Context, arg InsertRestrictionPa
 
 const listLimits = `-- name: ListLimits :many
 SELECT period, amount_kes, effective_from FROM rg.limits
-WHERE user_id = $1 AND cancelled_at IS NULL ORDER BY period, effective_from
+WHERE user_id = $1 AND kind = $2 AND cancelled_at IS NULL ORDER BY period, effective_from
 `
+
+type ListLimitsParams struct {
+	UserID string
+	Kind   string
+}
 
 type ListLimitsRow struct {
 	Period        string
@@ -94,8 +106,8 @@ type ListLimitsRow struct {
 	EffectiveFrom time.Time
 }
 
-func (q *Queries) ListLimits(ctx context.Context, userID string) ([]ListLimitsRow, error) {
-	rows, err := q.db.Query(ctx, listLimits, userID)
+func (q *Queries) ListLimits(ctx context.Context, arg ListLimitsParams) ([]ListLimitsRow, error) {
+	rows, err := q.db.Query(ctx, listLimits, arg.UserID, arg.Kind)
 	if err != nil {
 		return nil, err
 	}
@@ -115,14 +127,15 @@ func (q *Queries) ListLimits(ctx context.Context, userID string) ([]ListLimitsRo
 }
 
 const upsertLimit = `-- name: UpsertLimit :exec
-INSERT INTO rg.limits (user_id, period, amount_kes, effective_from, requested_at)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (user_id, period, effective_from) DO UPDATE
+INSERT INTO rg.limits (user_id, kind, period, amount_kes, effective_from, requested_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (user_id, kind, period, effective_from) DO UPDATE
    SET amount_kes = EXCLUDED.amount_kes, requested_at = EXCLUDED.requested_at, cancelled_at = NULL
 `
 
 type UpsertLimitParams struct {
 	UserID        string
+	Kind          string
 	Period        string
 	AmountKes     int64
 	EffectiveFrom time.Time
@@ -132,6 +145,7 @@ type UpsertLimitParams struct {
 func (q *Queries) UpsertLimit(ctx context.Context, arg UpsertLimitParams) error {
 	_, err := q.db.Exec(ctx, upsertLimit,
 		arg.UserID,
+		arg.Kind,
 		arg.Period,
 		arg.AmountKes,
 		arg.EffectiveFrom,

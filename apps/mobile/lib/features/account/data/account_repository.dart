@@ -39,10 +39,19 @@ class AccountRepository {
     return parse(r, (j) => kycStatusFrom(j.str('status')));
   }
 
-  Future<Map<String, LimitState>> limits() async => parse(await _api.get('/v1/rg/limits'), limitsFromJson);
+  Future<LimitSets> limits() async => parse(await _api.get('/v1/rg/limits'), limitsFromJson);
 
-  Future<void> setLimit({required String period, required int amountKes, required String idempotencyKey}) =>
-      _api.put('/v1/rg/limits', idempotencyKey: idempotencyKey, body: {'period': period, 'amount_kes': amountKes});
+  /// Sets a deposit limit, or with [spend] a spending limit on tickets.
+  Future<void> setLimit({
+    required String period,
+    required int amountKes,
+    required String idempotencyKey,
+    bool spend = false,
+  }) => _api.put(
+    '/v1/rg/limits',
+    idempotencyKey: idempotencyKey,
+    body: {'kind': spend ? 'spend' : 'deposit', 'period': period, 'amount_kes': amountKes},
+  );
 
   Future<void> startTimeout({required String duration, required String idempotencyKey}) =>
       _api.post('/v1/rg/timeout', idempotencyKey: idempotencyKey, body: {'duration': duration});

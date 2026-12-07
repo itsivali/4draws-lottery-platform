@@ -613,6 +613,8 @@ export interface PlayerTimeline {
   }
   limits: {
     deposit: { period: 'daily' | 'weekly' | 'monthly'; amount_kes: number; effective_from: string; pending: boolean }[]
+    /** spending limits on tickets; absent from servers older than the limit */
+    spend?: { period: 'daily' | 'weekly' | 'monthly'; amount_kes: number; effective_from: string; pending: boolean }[]
     restriction: { kind: 'timeout' | 'self_exclusion'; until: string | null } | null
   }
   /** audit records about the player, newest first */
