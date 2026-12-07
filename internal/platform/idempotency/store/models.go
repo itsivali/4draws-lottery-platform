@@ -655,6 +655,9 @@ type StaffMember struct {
 	PasswordChangedAt  pgtype.Timestamptz
 	MustChangePassword bool
 	PhotoUrl           *string
+	TotpSecret         []byte
+	TotpEnrolledAt     pgtype.Timestamptz
+	TotpLastStep       int64
 }
 
 type StaffPasswordReset struct {
@@ -675,6 +678,7 @@ type StaffSession struct {
 	ExpiresAt  pgtype.Timestamptz
 	LastSeenAt pgtype.Timestamptz
 	RevokedAt  pgtype.Timestamptz
+	MfaAt      pgtype.Timestamptz
 }
 
 type TicketsPurchase struct {

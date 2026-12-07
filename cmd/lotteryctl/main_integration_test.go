@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itsivali/4draws-lottery-platform/internal/audit"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/clock"
@@ -15,6 +16,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/crypto"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/db"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/testpg"
+	"github.com/itsivali/4draws-lottery-platform/internal/platform/totp"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
 )
 
@@ -82,8 +84,43 @@ func TestRun_OperatorActionsSignTheStaffMemberIn(t *testing.T) {
 		t.Fatalf("with a wrong password: %v", err)
 	}
 	typed = "my own chosen passphrase"
+	// two-step sign-in (ADR 0047): not set up, the CLI sends the member to the back office first
+	if err := run(ctx, reverse, &out); err == nil || !strings.Contains(err.Error(), "two-step") {
+		t.Fatalf("without two-step sign-in: %v", err)
+	}
+	keys, err := crypto.NewKeyring(cfg.API.DataKeyActive, cfg.API.DataKeys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two := staff.NewService(pool, clock.Postgres{}, nil, audit.NewWriter(), crypto.MAC(cfg.API.AuthKey, "staff-password-pepper")).WithTwoStep(keys)
+	s2, err := two.SignInWithPassword(ctx, opID, typed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := two.StartTwoStep(ctx, s2.Member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := totp.Decode(e.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := two.CompleteTwoStep(ctx, s2.Member, s2.Token, totp.Code(secret, totp.Step(time.Now()))); err != nil {
+		t.Fatal(err)
+	}
+	code := "000000"
+	readPassword = func(prompt string) (string, error) {
+		if strings.HasPrefix(prompt, "Code") {
+			return code, nil
+		}
+		return typed, nil
+	}
+	if err := run(ctx, reverse, &out); err == nil || !strings.Contains(err.Error(), "code is wrong") {
+		t.Fatalf("a wrong code: %v", err)
+	}
+	code = totp.Code(secret, totp.Step(time.Now())+1) // the next step: the one used to enrol cannot be used again
 	err = run(ctx, reverse, &out)
-	if err == nil || strings.Contains(err.Error(), "sign-in") {
+	if err == nil || strings.Contains(err.Error(), "sign-in") || strings.Contains(err.Error(), "two-step") {
 		t.Fatalf("signed in, reversing an unknown receipt: %v", err)
 	}
 	var actor string

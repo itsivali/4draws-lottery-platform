@@ -47,7 +47,8 @@ func readLine(in io.Reader) (string, error) {
 }
 
 // signIn proves who is acting (ADR 0032): the staff member signs in with their back-office email address and password,
-// as on the sign-in page, and the action is recorded under their staff id. A typed id proves nothing, so a two-person
+// then a code from their authenticator app, as on the sign-in page (ADR 0047), and the action is recorded under their
+// staff id. A typed id proves nothing, so a two-person
 // rule could otherwise be met by one person naming a colleague. It returns the operator ("staff:<id>") and a function
 // that ends the session.
 func signIn(ctx context.Context, cfg config.Config, email string) (string, func(), error) {
@@ -62,7 +63,12 @@ func signIn(ctx context.Context, cfg config.Config, email string) (string, func(
 	if err != nil {
 		return "", nil, err
 	}
-	svc := staff.NewService(pool, clock.Postgres{}, nil, audit.NewWriter(), crypto.MAC(cfg.API.AuthKey, "staff-password-pepper"))
+	keys, err := crypto.NewKeyring(cfg.API.DataKeyActive, cfg.API.DataKeys)
+	if err != nil {
+		pool.Close()
+		return "", nil, err
+	}
+	svc := staff.NewService(pool, clock.Postgres{}, nil, audit.NewWriter(), crypto.MAC(cfg.API.AuthKey, "staff-password-pepper")).WithTwoStep(keys)
 	sess, err := svc.SignInWithPassword(ctx, email, pw)
 	if err != nil {
 		pool.Close()
@@ -78,6 +84,23 @@ func signIn(ctx context.Context, cfg config.Config, email string) (string, func(
 	if sess.Member.MustChangePassword {
 		done()
 		return "", nil, errors.New("your password is temporary: sign in to the back office and choose your own first")
+	}
+	switch sess.Member.TwoStep {
+	case staff.TwoStepEnrol:
+		done()
+		return "", nil, errors.New("set up two-step sign-in in the back office first: sign in there and follow the steps")
+	case staff.TwoStepCode:
+		code, err := readPassword("Code from your authenticator app: ")
+		if err == nil {
+			err = svc.CompleteTwoStep(ctx, sess.Member, sess.Token, code)
+		}
+		if err != nil {
+			done()
+			if errors.Is(err, staff.ErrTwoStepCode) {
+				return "", nil, errors.New("sign-in refused: that code is wrong or was already used; wait for the next one")
+			}
+			return "", nil, err
+		}
 	}
 	if !sess.Member.Has(staff.Staff) {
 		done()

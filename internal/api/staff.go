@@ -117,6 +117,12 @@ func (h *handlers) staffAuth(next http.Handler) http.Handler {
 				"set your own password (PUT /v1/staff/password) before anything else")
 			return
 		}
+		// then the second step: a code from an authenticator app (ADR 0047)
+		if m.TwoStepPending() && !allowedBeforeTwoStep(r) {
+			httpx.WriteProblem(w, http.StatusForbidden, "two-step-required", "Finish two-step sign-in first",
+				"set up an authenticator app (POST /v1/staff/two-step) or give a code from it (POST /v1/staff/two-step/code)")
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), staffKey{}, m)))
 	})
 }
@@ -161,12 +167,15 @@ func (h *handlers) mountStaff(r chi.Router) {
 	r.Post("/password/forgot", h.needs(signIn, "Staff sign-in", h.staffForgotPassword))
 	r.Post("/password/reset", h.needs(signIn, "Staff sign-in", h.staffResetWithToken))
 	r.Put("/me/name", h.needs(signIn, "Staff sign-in", h.staffSetName(false)))
+	r.Post("/two-step", h.needs(signIn, "Staff sign-in", h.staffStartTwoStep))
+	r.Post("/two-step/code", h.needs(signIn, "Staff sign-in", h.staffTwoStepCode))
 	r.With(admin).Get("/members", h.needs(signIn, "Staff members", h.staffMembers))
 	r.With(admin).Post("/members", h.needs(signIn, "Staff members", h.staffInvite))
 	r.With(admin).Put("/members/{id}/roles", h.needs(signIn, "Staff members", h.staffSetRoles))
 	r.With(admin).Post("/members/{id}/disable", h.needs(signIn, "Staff members", h.staffSetActive(false)))
 	r.With(admin).Post("/members/{id}/enable", h.needs(signIn, "Staff members", h.staffSetActive(true)))
 	r.With(admin).Post("/members/{id}/password", h.needs(signIn, "Staff members", h.staffResetPassword))
+	r.With(admin).Post("/members/{id}/two-step/reset", h.needs(signIn, "Staff members", h.staffResetTwoStep))
 	r.With(admin).Put("/members/{id}/name", h.needs(signIn, "Staff members", h.staffSetName(true)))
 	r.With(admin).Get("/metrics", h.needs(h.StaffServices.Metrics != nil, "App metrics", h.staffMetrics))
 	r.With(anyStaff).Get("/finance", h.needs(h.StaffServices.Finance != nil, "Finance", h.staffFinance))
@@ -325,6 +334,10 @@ func staffError(w http.ResponseWriter, err error) {
 		{staff.ErrSelf, m{http.StatusConflict, "self", "You cannot change your own roles or disable yourself"}},
 		{staff.ErrLastAdmin, m{http.StatusConflict, "last-admin", "The last admin cannot be removed"}},
 		{staff.ErrWrongPassword, m{http.StatusForbidden, "wrong-password", "Current password is incorrect"}},
+		{staff.ErrTwoStepCode, m{http.StatusBadRequest, "wrong-code", "That code is wrong or was already used"}},
+		{staff.ErrTwoStepEnrolled, m{http.StatusConflict, "two-step-set-up", "Two-step sign-in is already set up; an admin can reset it"}},
+		{staff.ErrTwoStepNotSetUp, m{http.StatusConflict, "two-step-not-started", "Start setting up two-step sign-in first"}},
+		{staff.ErrTwoStepCompleted, m{http.StatusConflict, "two-step-done", "This session has already passed two-step sign-in"}},
 		{metrics.ErrRange, m{http.StatusBadRequest, "invalid-range", "The range must run forward and cover at most 366 days"}},
 		{finance.ErrRange, m{http.StatusBadRequest, "invalid-range", "The range must run forward and cover at most 366 days"}},
 		{finance.ErrGroup, m{http.StatusBadRequest, "invalid-group", "Group must be day, week or month"}},
@@ -1415,7 +1428,7 @@ func memberJSON(m staff.Member) map[string]any {
 		roles = append(roles, string(role))
 	}
 	return map[string]any{"id": m.ID, "name": m.Name, "email": m.Email, "roles": roles, "must_change_password": m.MustChangePassword,
-		"has_password": m.HasPassword, "photo_url": nonEmpty(m.PhotoURL)}
+		"has_password": m.HasPassword, "photo_url": nonEmpty(m.PhotoURL), "two_step": string(m.TwoStep)}
 }
 
 func (h *handlers) staffMembers(w http.ResponseWriter, r *http.Request) {

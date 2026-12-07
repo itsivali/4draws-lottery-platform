@@ -6,17 +6,56 @@
 #
 #   scripts/seed-staff.sh                 seed
 #   scripts/seed-staff.sh token <user>    print a back-office session token for a local staff member (for curl/e2e)
+#
+# Every staff session passes two-step sign-in (ADR 0047): the first session of a member sets up an authenticator whose
+# key is kept in $TOTP_DIR (local only), and each session after gives a code worked out from it.
 set -euo pipefail
 API=${API:-http://localhost:8080}
 REALM=http://localhost:8081/realms/lottery-staff
+TOTP_DIR=${TOTP_DIR:-${TMPDIR:-/tmp}/4draws-staff-totp}
+
+# totp <base32 key> <steps ahead>: the authenticator's code (RFC 6238, as internal/platform/totp)
+totp() {
+  python3 -c 'import base64,hmac,hashlib,struct,sys,time
+k=base64.b32decode(sys.argv[1]+"="*(-len(sys.argv[1])%8)); s=int(time.time())//30+int(sys.argv[2])
+h=hmac.new(k,struct.pack(">Q",s),hashlib.sha1).digest(); o=h[-1]&15
+print("%06d"%((struct.unpack(">I",h[o:o+4])[0]&0x7fffffff)%1000000))' "$1" "$2"
+}
+
+# second_step <user> <token>: sets up the authenticator at a member's first session, else gives a code from it
+second_step() {
+  local state key ahead code
+  state=$(curl -fsS "$API/v1/staff/me" -H "Authorization: Bearer $2" | jq -r '.two_step // "done"')
+  mkdir -p "$TOTP_DIR"
+  case "$state" in
+    done) return 0 ;;
+    enrol)
+      key=$(curl -fsS -X POST "$API/v1/staff/two-step" -H "Authorization: Bearer $2" -H 'Content-Type: application/json' -d '{}' | jq -r .secret)
+      printf '%s' "$key" > "$TOTP_DIR/$1" ;;
+    code)
+      [ -s "$TOTP_DIR/$1" ] || { echo "$1 has two-step sign-in set up but no key in $TOTP_DIR: reset it (lotteryctl staff password)" >&2; exit 1; }
+      key=$(cat "$TOTP_DIR/$1") ;;
+  esac
+  # a code works once: a session right after another one takes the next step's code
+  for ahead in 0 1; do
+    code=$(totp "$key" "$ahead")
+    [ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$API/v1/staff/two-step/code" -H "Authorization: Bearer $2" \
+      -H 'Content-Type: application/json' -d "{\"code\":\"$code\"}")" = 200 ] && return 0
+  done
+  echo "two-step sign-in for $1 was refused" >&2
+  exit 1
+}
 
 # session <user>: the local realm's ID token for user (password grant, local-only client), exchanged for a session
+# that then passes its second step
 session() {
-  local id
+  local id tok
   id=$(curl -fsS -d client_id=lottery-e2e -d grant_type=password -d scope=openid -d "username=$1" -d password=local-dev-staff \
     "$REALM/protocol/openid-connect/token" | jq -r .id_token)
-  curl -fsS -X POST "$API/v1/staff/session" -H 'Content-Type: application/json' -H "Idempotency-Key: seed-$1-$(date +%s%N)" \
-    -d "{\"provider\":\"dev\",\"id_token\":\"$id\",\"nonce\":\"\"}" | jq -r .token
+  tok=$(curl -fsS -X POST "$API/v1/staff/session" -H 'Content-Type: application/json' -H "Idempotency-Key: seed-$1-$(date +%s%N)" \
+    -d "{\"provider\":\"dev\",\"id_token\":\"$id\",\"nonce\":\"\"}" | jq -r .token)
+  second_step "$1" "$tok"
+  printf '%s\n' "$tok"
 }
 
 if [ "${1:-}" = token ]; then

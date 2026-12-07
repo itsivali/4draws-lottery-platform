@@ -9,6 +9,7 @@ import { completeDevPopup } from './providers'
 import { AuthShell } from './components/AuthShell'
 import { NameForm } from './components/NameDialog'
 import { PasswordForm } from './components/PasswordDialog'
+import { TwoStepCode, TwoStepEnrol } from './components/TwoStep'
 import { ResetPassword } from './ResetPassword'
 import { SignIn, type StaffSession } from './SignIn'
 import { ENDED, TIMED_OUT } from './sessionNotices'
@@ -126,6 +127,10 @@ function Root({ config }: { config: Config }) {
     <SessionContext.Provider value={session}>
       {session.me.must_change_password ? (
         <FirstPassword onDone={() => { updateMe({ ...session.me, must_change_password: false }) }} />
+      ) : session.me.two_step === 'enrol' ? (
+        <TwoStepEnrol onDone={(me) => { updateMe({ ...session.me, ...me, two_step: 'done' }) }} />
+      ) : session.me.two_step === 'code' ? (
+        <TwoStepCode onDone={(me) => { updateMe({ ...session.me, ...me, two_step: 'done' }) }} />
       ) : !session.me.name.trim() ? (
         <FirstName onDone={updateMe} />
       ) : <App />}

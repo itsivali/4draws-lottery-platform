@@ -294,6 +294,41 @@ describe('staff', () => {
     expect(within(alice).queryByRole('button', { name: 'Change role' })).not.toBeInTheDocument()
     expect(within(alice).queryByRole('button', { name: 'Reset password' })).not.toBeInTheDocument()
   })
+
+  it('shows who has two-step sign-in, and an admin resets it for a lost phone with a reason', async () => {
+    let list: StaffMember[] = [
+      { ...(members[0] as StaffMember), two_step_since: '2026-12-07T08:00:00Z' },
+      { ...(members[1] as StaffMember), must_change_password: false, two_step_since: '2026-12-07T09:00:00Z' },
+      { ...(members[1] as StaffMember), id: 's3', email: 'otieno@staff.local', name: 'Otieno', must_change_password: false, two_step_since: null },
+    ]
+    const { fetch } = renderSignedIn(<App />, {
+      roles: ['admin'],
+      path: '/staff',
+      route: (method, url) => {
+        if (method === 'GET' && url.pathname === '/v1/staff/members') return { status: 200, body: { members: list } }
+        if (method === 'POST' && url.pathname === '/v1/staff/members/s2/two-step/reset') {
+          list = list.map((m) => (m.id === 's2' ? { ...m, two_step_since: null } : m))
+          return { status: 200, body: list[1] }
+        }
+        return { status: 404 }
+      },
+    })
+    const user = userEvent.setup()
+    const kim = await screen.findByRole('row', { name: /kim@staff.local/ })
+    expect(kim).toHaveTextContent('Two-step on')
+    expect(screen.getByRole('row', { name: /otieno@staff.local/ })).toHaveTextContent('Two-step not set up')
+    expect(within(screen.getByRole('row', { name: /otieno@staff.local/ })).queryByRole('button', { name: 'Reset two-step' })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('row', { name: /alice@staff.local/ })).queryByRole('button', { name: 'Reset two-step' })).not.toBeInTheDocument() // not one's own
+    await user.click(within(kim).getByRole('button', { name: 'Reset two-step' }))
+    const dialog = screen.getByRole('dialog', { name: 'Reset two-step sign-in of Kim?' })
+    expect(within(dialog).getByRole('button', { name: 'Reset two-step' })).toBeDisabled() // a reason first
+    await user.type(within(dialog).getByLabelText(/^Reason/), 'lost her phone')
+    await user.click(within(dialog).getByRole('button', { name: 'Reset two-step' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Kim sets up two-step sign-in again at their next sign-in.')
+    const call = fetch.mock.calls.find(([u, init]) => init?.method === 'POST' && (u as string).endsWith('/s2/two-step/reset'))
+    expect(JSON.parse(call?.[1]?.body as string)).toEqual({ reason: 'lost her phone' })
+    expect(await screen.findByRole('row', { name: /kim@staff.local/ })).toHaveTextContent('Two-step not set up')
+  })
 })
 
 describe('passwords and metrics', () => {

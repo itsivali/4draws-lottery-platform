@@ -17,6 +17,11 @@ export interface Me {
   has_password?: boolean
   /** the photo of the Google account the member signs in with (ADR 0035) */
   photo_url?: string | null
+  /**
+   * two-step sign-in (ADR 0047): enrol, set up an authenticator first; code, give a code from it; done, carry on.
+   * Absent from servers before two-step sign-in.
+   */
+  two_step?: 'done' | 'enrol' | 'code'
 }
 
 export interface KycSubmission {
@@ -287,6 +292,8 @@ export interface StaffMember {
   /** can sign in with a password; must_change_password: it is a temporary one an admin set */
   has_password: boolean
   must_change_password: boolean
+  /** when they set up two-step sign-in (ADR 0047), or null; absent from servers before it */
+  two_step_since?: string | null
 }
 
 /** One platform's counts on one day, or over the range (GET /v1/staff/metrics). Money in whole KES. */

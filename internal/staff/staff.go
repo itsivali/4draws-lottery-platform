@@ -121,6 +121,9 @@ type Member struct {
 	PhotoURL string
 	// SignedInAt is when this session's sign-in happened.
 	SignedInAt time.Time
+	// TwoStep is where this session stands with its second step (ADR 0047): until it is TwoStepDone the session may
+	// only set up an authenticator or give a code from it.
+	TwoStep TwoStep
 }
 
 // FreshSignIn is how recent the sign-in must be for a member without a password to set one (ADR 0035).
@@ -166,6 +169,7 @@ type Service struct {
 	pepper    []byte          // password pepper (derived from the deployment's AUTH_KEY)
 	dummyHash string          // compared when the email is unknown, so a miss costs the same as a wrong password
 	resets    *PasswordResets // nil: forgotten passwords are reset by an admin only
+	keys      Sealer          // nil: two-step sign-in is off (ADR 0047)
 }
 
 // NewService returns a Service. pepper is the password pepper (internal/platform/password).
@@ -396,6 +400,9 @@ func (s *Service) SignInWithPassword(ctx context.Context, email, pw string) (Ses
 	return out, err
 }
 
+// sessionHash is what is stored of a session token.
+func sessionHash(token string) [32]byte { return sha256.Sum256([]byte(token)) }
+
 func newToken() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -404,14 +411,19 @@ func newToken() (string, error) {
 	return tokenPrefix + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// openSession stores the session's hash and audits the sign-in.
+// openSession stores the session's hash and audits the sign-in. The session starts before its second step.
 func (s *Service) openSession(ctx context.Context, tx pgx.Tx, q *store.Queries, now time.Time, token, provider string, member Member) (Session, error) {
-	h := sha256.Sum256([]byte(token))
+	t, err := q.LockMemberTOTP(ctx, member.ID)
+	if err != nil {
+		return Session{}, err
+	}
+	member.TwoStep = s.twoStep(t.TotpEnrolledAt != nil, false)
+	h := sessionHash(token)
 	if err := q.InsertSession(ctx, store.InsertSessionParams{TokenHash: h[:], MemberID: member.ID, Provider: provider, At: now,
 		ExpiresAt: now.Add(SessionMaxAge)}); err != nil {
 		return Session{}, err
 	}
-	err := s.audit.Record(ctx, tx, audit.Event{ActorType: audit.Staff, ActorID: member.Operator(), Action: "staff.sign_in",
+	err = s.audit.Record(ctx, tx, audit.Event{ActorType: audit.Staff, ActorID: member.Operator(), Action: "staff.sign_in",
 		EntityType: "staff_member", EntityID: member.ID, Details: map[string]any{"provider": provider}})
 	return Session{Token: token, ExpiresAt: now.Add(SessionMaxAge), Member: member}, err
 }
@@ -523,6 +535,10 @@ func (s *Service) EmergencyPassword(ctx context.Context, email, temporary string
 		if err := q.SetPassword(ctx, store.SetPasswordParams{PasswordHash: &hash, At: &now, MustChange: true, ID: id}); err != nil {
 			return err
 		}
+		// a member locked out has often lost their authenticator too: they set up a new one at sign-in (ADR 0047)
+		if err := q.ClearTOTP(ctx, store.ClearTOTPParams{At: now, ID: id}); err != nil {
+			return err
+		}
 		if err := q.RevokeMemberSessions(ctx, store.RevokeMemberSessionsParams{At: &now, MemberID: id}); err != nil {
 			return err
 		}
@@ -599,7 +615,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Member, error
 	}
 	// the temporary password holds back the sessions it opened; a Google or Apple sign-in is not using it
 	m := Member{ID: r.ID, Name: r.Name, Email: r.Email, Roles: roles(r.Roles), MustChangePassword: r.MustChangePassword && r.Provider == "password",
-		HasPassword: r.HasPassword, PhotoURL: deref(r.PhotoUrl), SignedInAt: r.SignedInAt}
+		HasPassword: r.HasPassword, PhotoURL: deref(r.PhotoUrl), SignedInAt: r.SignedInAt, TwoStep: s.twoStep(r.MfaEnrolled, r.MfaDone)}
 	if len(m.Roles) == 0 {
 		return Member{}, ErrNoRole
 	}
@@ -635,6 +651,8 @@ type Record struct {
 	// HasPassword: the member can sign in with a password; MustChangePassword: it is a temporary one.
 	HasPassword        bool `json:"has_password"`
 	MustChangePassword bool `json:"must_change_password"`
+	// TwoStepSince is when the member set up two-step sign-in, or nil (ADR 0047).
+	TwoStepSince *time.Time `json:"two_step_since"`
 }
 
 // Members lists every member, active ones first.
@@ -655,7 +673,8 @@ func (s *Service) Members(ctx context.Context) ([]Record, error) {
 	out := make([]Record, 0, len(rows))
 	for _, r := range rows {
 		rec := Record{ID: r.ID, Email: r.Email, Name: r.Name, Roles: roles(r.Roles), Active: r.Active, InvitedBy: r.InvitedBy,
-			Providers: r.Providers, CreatedAt: r.CreatedAt, HasPassword: r.HasPassword, MustChangePassword: r.MustChangePassword}
+			Providers: r.Providers, CreatedAt: r.CreatedAt, HasPassword: r.HasPassword, MustChangePassword: r.MustChangePassword,
+			TwoStepSince: r.TotpEnrolledAt}
 		if t, ok := at[r.ID]; ok {
 			rec.LastSignIn = &t
 		}

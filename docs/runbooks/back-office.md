@@ -14,6 +14,16 @@ of band (never in a chat that keeps history). The person must change it at their
 anything else. An admin can set a new temporary password at any time (*Reset password*), which also signs the person
 out everywhere. A person without a password signs in with the Google or Apple account of that address.
 
+**Two-step sign-in (ADR 0047):** after the password, Google or Apple, every session also asks for a six-digit code
+from an authenticator app on the member's phone (Google Authenticator, Microsoft Authenticator, 1Password and the
+like). At their first sign-in a member sets it up: they scan the QR code the back office shows (or type the key) and
+enter the first code. Until a session has passed this step it can do nothing else. A code works once and for about a
+minute; five wrong codes in a minute and the member waits. `lotteryctl`'s operator sign-in asks for a code as well.
+The *Staff* page shows who has set it up. **A lost or replaced phone:** another admin uses *Reset two-step* on the
+*Staff* page with a reason (audited as `staff.two_step.reset`); the member's sessions end and they set up the app
+again at their next sign-in. Nobody can reset their own. The keys are encrypted with `DATA_KEYS`, so losing those
+keys means every member sets up two-step again (an admin resets each, or the lockout steps below).
+
 The back office shows each member by **name**, never by email address: an invite needs a name, a member without one
 (the bootstrap admin, say) is asked for it right after their first sign-in, anyone can change their own from the
 account menu (*Change name*), and an admin can rename a member on the *Staff* page. Every change is audited
@@ -33,7 +43,8 @@ at the next sign-in before anything else.
 `lotteryctl staff password` needs database access. Without that, set `STAFF_BOOTSTRAP_RESET=true` on the api (Render →
 lottery-api → Environment), with `STAFF_BOOTSTRAP_PASSWORD` set to a fresh temporary password (12 characters or more),
 and deploy. On start the api gives the bootstrap admin that temporary password again, re-enables them and ends their
-sessions (audited as the system). Sign in with it, choose a password, then **remove `STAFF_BOOTSTRAP_RESET`** and
+sessions (audited as the system); it also clears their two-step sign-in, so they set up the authenticator app again
+(the phone may be what was lost). Sign in with it, choose a password, then **remove `STAFF_BOOTSTRAP_RESET`** and
 deploy again: while it is on, every start resets the password and logs a warning. Note that `STAFF_BOOTSTRAP_PASSWORD`
 on its own only applies while the admin has no password at all: changing it after the first sign-in does nothing.
 
@@ -46,9 +57,9 @@ on its own only applies while the admin has no password at all: changing it afte
 draw; the person who records a KRA remittance must not be the one who prepared the batch. Keep at least two staff
 members for the draws and the tax batches, and two admins so one can always restore the other.
 
-Passwords: 12 characters or more (a sentence is fine), nothing common, never your email address. Google or Apple
-accounts should have 2-step verification on; the platform cannot require a second factor for password sign-in, so
-prefer Google or Apple where they are set up. A lost password is reset by an admin; a lost admin password by another
+Passwords: 12 characters or more (a sentence is fine), nothing common, never your email address. Two-step sign-in
+(above) is the second factor whichever way a member signs in; Google or Apple accounts should still have their own
+2-step verification on. A lost password is reset by an admin; a lost admin password by another
 admin, or, for the bootstrap admin with no password yet, by `STAFF_BOOTSTRAP_PASSWORD` (below).
 
 **Every administrator locked out** (passwords lost, Google and Apple not configured): from a shell with the api's
@@ -60,7 +71,8 @@ Temporary password (12 characters or more): ‹typed, not echoed into history›
 ```
 
 It gives that member a temporary password, re-enables them, ends their sessions and, with `-admin`, makes them an
-administrator (creating the member if none exists). The next sign-in must change the password. The action is audited
+administrator (creating the member if none exists). It also clears their two-step sign-in. The next sign-in must
+change the password and set up the authenticator app again. The action is audited
 as `staff.emergency_password` by `lotteryctl`. `-password P` is accepted for scripts but lands in the shell history.
 
 ## Players who cannot sign in
