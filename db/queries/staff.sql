@@ -22,14 +22,16 @@ WHERE member_id = sqlc.arg(member_id) AND token_hash <> sqlc.arg(keep_token_hash
 -- name: BindIdentity :exec
 INSERT INTO staff.identities (provider, subject, member_id) VALUES ($1, $2, $3);
 
--- name: InsertSession :exec
+-- name: InsertSession :one
 INSERT INTO staff.sessions (token_hash, member_id, provider, created_at, expires_at, last_seen_at)
-VALUES (sqlc.arg(token_hash), sqlc.arg(member_id), sqlc.arg(provider), sqlc.arg(at), sqlc.arg(expires_at), sqlc.arg(at));
+VALUES (sqlc.arg(token_hash), sqlc.arg(member_id), sqlc.arg(provider), sqlc.arg(at), sqlc.arg(expires_at), sqlc.arg(at))
+RETURNING id;
 
 -- name: SessionMember :one
 -- a live session and its member as they are now (roles and active state are read on every request)
 SELECT s.id AS session_id, s.last_seen_at, s.provider, s.created_at AS signed_in_at, m.id, m.email, m.name, m.roles, m.active,
-  m.must_change_password, (m.password_hash IS NOT NULL)::boolean AS has_password, m.photo_url
+  m.must_change_password, (m.password_hash IS NOT NULL)::boolean AS has_password, m.photo_url,
+  (m.totp_enrolled_at IS NOT NULL)::boolean AS mfa_enrolled, (s.mfa_at IS NOT NULL)::boolean AS mfa_done
 FROM staff.sessions s JOIN staff.members m ON m.id = s.member_id
 WHERE s.token_hash = sqlc.arg(token_hash) AND s.revoked_at IS NULL AND s.expires_at > sqlc.arg(now)
   AND s.last_seen_at > sqlc.arg(idle_after);
@@ -45,7 +47,7 @@ UPDATE staff.sessions SET revoked_at = sqlc.arg(at) WHERE member_id = sqlc.arg(m
 
 -- name: ListMembers :many
 SELECT m.id, m.email, m.name, m.roles, m.active, m.invited_by, m.created_at, m.updated_at,
-       (m.password_hash IS NOT NULL)::boolean AS has_password, m.must_change_password,
+       (m.password_hash IS NOT NULL)::boolean AS has_password, m.must_change_password, m.totp_enrolled_at,
        coalesce((SELECT array_agg(DISTINCT i.provider ORDER BY i.provider) FROM staff.identities i WHERE i.member_id = m.id), '{}')::text[] AS providers
 FROM staff.members m
 ORDER BY m.active DESC, m.email;
@@ -89,3 +91,25 @@ UPDATE staff.password_resets SET used_at = sqlc.arg(at) WHERE member_id = sqlc.a
 -- name: SetMemberPhoto :exec
 -- The Google account's photo, refreshed at each Google sign-in (ADR 0035).
 UPDATE staff.members SET photo_url = sqlc.narg(photo_url) WHERE id = sqlc.arg(id) AND photo_url IS DISTINCT FROM sqlc.narg(photo_url);
+
+-- name: LockMemberTOTP :one
+-- the member's authenticator secret (encrypted) and the last step a code was used for, held for the change
+SELECT id, email, totp_secret, totp_enrolled_at, totp_last_step FROM staff.members WHERE id = $1 FOR UPDATE;
+
+-- name: SetTOTPSecret :exec
+-- a new secret waiting for its first code; any earlier one stops working
+UPDATE staff.members SET totp_secret = sqlc.arg(secret), totp_enrolled_at = NULL, totp_last_step = 0, updated_at = sqlc.arg(at)
+WHERE id = sqlc.arg(id);
+
+-- name: UseTOTPStep :exec
+-- a code was taken: it cannot be taken again; the first one enrols the member
+UPDATE staff.members SET totp_last_step = sqlc.arg(step), totp_enrolled_at = coalesce(totp_enrolled_at, sqlc.arg(at)), updated_at = sqlc.arg(at)
+WHERE id = sqlc.arg(id);
+
+-- name: ClearTOTP :exec
+UPDATE staff.members SET totp_secret = NULL, totp_enrolled_at = NULL, totp_last_step = 0, updated_at = sqlc.arg(at) WHERE id = sqlc.arg(id);
+
+-- name: CompleteSession :execrows
+-- the session's second step is done
+UPDATE staff.sessions SET mfa_at = sqlc.arg(at)
+WHERE id = sqlc.arg(id) AND member_id = sqlc.arg(member_id) AND revoked_at IS NULL AND mfa_at IS NULL;

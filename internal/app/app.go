@@ -275,7 +275,8 @@ func (a *App) staff(ctx context.Context, sh shared, base services) (staff.Authen
 	if providers := staffProviders(c); len(providers) > 0 {
 		ids = identity.NewOIDCVerifier(clock.Wall{}, sh.hc, providers)
 	}
-	members := staff.NewService(pool, sh.clk, ids, sh.aw, crypto.MAC(sh.cfg.API.AuthKey, "staff-password-pepper"))
+	members := staff.NewService(pool, sh.clk, ids, sh.aw, crypto.MAC(sh.cfg.API.AuthKey, "staff-password-pepper")).
+		WithTwoStep(sh.keyring) // every staff session passes a code from an authenticator app (ADR 0047)
 	if m := sh.cfg.Mail; m.BackOfficeURL != "" {
 		members.WithPasswordResets(staff.PasswordResets{Sender: mailer(m), BackOfficeURL: m.BackOfficeURL})
 	}

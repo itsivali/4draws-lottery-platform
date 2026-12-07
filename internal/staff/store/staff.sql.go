@@ -37,6 +37,40 @@ func (q *Queries) BindIdentity(ctx context.Context, arg BindIdentityParams) erro
 	return err
 }
 
+const clearTOTP = `-- name: ClearTOTP :exec
+UPDATE staff.members SET totp_secret = NULL, totp_enrolled_at = NULL, totp_last_step = 0, updated_at = $1 WHERE id = $2
+`
+
+type ClearTOTPParams struct {
+	At time.Time
+	ID string
+}
+
+func (q *Queries) ClearTOTP(ctx context.Context, arg ClearTOTPParams) error {
+	_, err := q.db.Exec(ctx, clearTOTP, arg.At, arg.ID)
+	return err
+}
+
+const completeSession = `-- name: CompleteSession :execrows
+UPDATE staff.sessions SET mfa_at = $1
+WHERE id = $2 AND member_id = $3 AND revoked_at IS NULL AND mfa_at IS NULL
+`
+
+type CompleteSessionParams struct {
+	At       *time.Time
+	ID       string
+	MemberID string
+}
+
+// the session's second step is done
+func (q *Queries) CompleteSession(ctx context.Context, arg CompleteSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, completeSession, arg.At, arg.ID, arg.MemberID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertMember = `-- name: InsertMember :one
 INSERT INTO staff.members (email, name, roles, invited_by, created_at, updated_at, password_hash, password_changed_at, must_change_password)
 VALUES ($1, $2, $3, $4, $5, $5,
@@ -89,9 +123,10 @@ func (q *Queries) InsertPasswordReset(ctx context.Context, arg InsertPasswordRes
 	return err
 }
 
-const insertSession = `-- name: InsertSession :exec
+const insertSession = `-- name: InsertSession :one
 INSERT INTO staff.sessions (token_hash, member_id, provider, created_at, expires_at, last_seen_at)
 VALUES ($1, $2, $3, $4, $5, $4)
+RETURNING id
 `
 
 type InsertSessionParams struct {
@@ -102,15 +137,17 @@ type InsertSessionParams struct {
 	ExpiresAt time.Time
 }
 
-func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
-	_, err := q.db.Exec(ctx, insertSession,
+func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (string, error) {
+	row := q.db.QueryRow(ctx, insertSession,
 		arg.TokenHash,
 		arg.MemberID,
 		arg.Provider,
 		arg.At,
 		arg.ExpiresAt,
 	)
-	return err
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lastSignIns = `-- name: LastSignIns :many
@@ -144,7 +181,7 @@ func (q *Queries) LastSignIns(ctx context.Context) ([]LastSignInsRow, error) {
 
 const listMembers = `-- name: ListMembers :many
 SELECT m.id, m.email, m.name, m.roles, m.active, m.invited_by, m.created_at, m.updated_at,
-       (m.password_hash IS NOT NULL)::boolean AS has_password, m.must_change_password,
+       (m.password_hash IS NOT NULL)::boolean AS has_password, m.must_change_password, m.totp_enrolled_at,
        coalesce((SELECT array_agg(DISTINCT i.provider ORDER BY i.provider) FROM staff.identities i WHERE i.member_id = m.id), '{}')::text[] AS providers
 FROM staff.members m
 ORDER BY m.active DESC, m.email
@@ -161,6 +198,7 @@ type ListMembersRow struct {
 	UpdatedAt          time.Time
 	HasPassword        bool
 	MustChangePassword bool
+	TotpEnrolledAt     *time.Time
 	Providers          []string
 }
 
@@ -184,6 +222,7 @@ func (q *Queries) ListMembers(ctx context.Context) ([]ListMembersRow, error) {
 			&i.UpdatedAt,
 			&i.HasPassword,
 			&i.MustChangePassword,
+			&i.TotpEnrolledAt,
 			&i.Providers,
 		); err != nil {
 			return nil, err
@@ -219,6 +258,32 @@ func (q *Queries) LockMember(ctx context.Context, id string) (LockMemberRow, err
 		&i.Roles,
 		&i.Active,
 		&i.PasswordHash,
+	)
+	return i, err
+}
+
+const lockMemberTOTP = `-- name: LockMemberTOTP :one
+SELECT id, email, totp_secret, totp_enrolled_at, totp_last_step FROM staff.members WHERE id = $1 FOR UPDATE
+`
+
+type LockMemberTOTPRow struct {
+	ID             string
+	Email          string
+	TotpSecret     []byte
+	TotpEnrolledAt *time.Time
+	TotpLastStep   int64
+}
+
+// the member's authenticator secret (encrypted) and the last step a code was used for, held for the change
+func (q *Queries) LockMemberTOTP(ctx context.Context, id string) (LockMemberTOTPRow, error) {
+	row := q.db.QueryRow(ctx, lockMemberTOTP, id)
+	var i LockMemberTOTPRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.TotpSecret,
+		&i.TotpEnrolledAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
@@ -386,7 +451,8 @@ func (q *Queries) RevokeSession(ctx context.Context, arg RevokeSessionParams) er
 
 const sessionMember = `-- name: SessionMember :one
 SELECT s.id AS session_id, s.last_seen_at, s.provider, s.created_at AS signed_in_at, m.id, m.email, m.name, m.roles, m.active,
-  m.must_change_password, (m.password_hash IS NOT NULL)::boolean AS has_password, m.photo_url
+  m.must_change_password, (m.password_hash IS NOT NULL)::boolean AS has_password, m.photo_url,
+  (m.totp_enrolled_at IS NOT NULL)::boolean AS mfa_enrolled, (s.mfa_at IS NOT NULL)::boolean AS mfa_done
 FROM staff.sessions s JOIN staff.members m ON m.id = s.member_id
 WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2
   AND s.last_seen_at > $3
@@ -411,6 +477,8 @@ type SessionMemberRow struct {
 	MustChangePassword bool
 	HasPassword        bool
 	PhotoUrl           *string
+	MfaEnrolled        bool
+	MfaDone            bool
 }
 
 // a live session and its member as they are now (roles and active state are read on every request)
@@ -430,6 +498,8 @@ func (q *Queries) SessionMember(ctx context.Context, arg SessionMemberParams) (S
 		&i.MustChangePassword,
 		&i.HasPassword,
 		&i.PhotoUrl,
+		&i.MfaEnrolled,
+		&i.MfaDone,
 	)
 	return i, err
 }
@@ -490,6 +560,23 @@ func (q *Queries) SetPassword(ctx context.Context, arg SetPasswordParams) error 
 	return err
 }
 
+const setTOTPSecret = `-- name: SetTOTPSecret :exec
+UPDATE staff.members SET totp_secret = $1, totp_enrolled_at = NULL, totp_last_step = 0, updated_at = $2
+WHERE id = $3
+`
+
+type SetTOTPSecretParams struct {
+	Secret []byte
+	At     time.Time
+	ID     string
+}
+
+// a new secret waiting for its first code; any earlier one stops working
+func (q *Queries) SetTOTPSecret(ctx context.Context, arg SetTOTPSecretParams) error {
+	_, err := q.db.Exec(ctx, setTOTPSecret, arg.Secret, arg.At, arg.ID)
+	return err
+}
+
 const touchSession = `-- name: TouchSession :exec
 UPDATE staff.sessions SET last_seen_at = $1 WHERE id = $2
 `
@@ -537,5 +624,22 @@ type UseMemberPasswordResetsParams struct {
 // a reset consumes every open link of the member, not only the one used
 func (q *Queries) UseMemberPasswordResets(ctx context.Context, arg UseMemberPasswordResetsParams) error {
 	_, err := q.db.Exec(ctx, useMemberPasswordResets, arg.At, arg.MemberID)
+	return err
+}
+
+const useTOTPStep = `-- name: UseTOTPStep :exec
+UPDATE staff.members SET totp_last_step = $1, totp_enrolled_at = coalesce(totp_enrolled_at, $2), updated_at = $2
+WHERE id = $3
+`
+
+type UseTOTPStepParams struct {
+	Step int64
+	At   time.Time
+	ID   string
+}
+
+// a code was taken: it cannot be taken again; the first one enrols the member
+func (q *Queries) UseTOTPStep(ctx context.Context, arg UseTOTPStepParams) error {
+	_, err := q.db.Exec(ctx, useTOTPStep, arg.Step, arg.At, arg.ID)
 	return err
 }

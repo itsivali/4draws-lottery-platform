@@ -1559,6 +1559,89 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/members/{id}/two-step/reset:
+    post:
+      operationId: staffResetTwoStep
+      tags: [back-office]
+      summary: Clear another member's authenticator (a lost phone); ends their sessions
+      description: "Role: `admin`, not for oneself (409 `self`). Audited with the reason. The member sets up a new authenticator at their next sign-in (ADR 0047)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1 }
+      responses:
+        "200": { description: "The member, as in the member list, with two_step_since null" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/two-step:
+    post:
+      operationId: staffStartTwoStep
+      tags: [back-office]
+      summary: Start setting up two-step sign-in, a code from an authenticator app (ADR 0047)
+      description: >-
+        For a member with no authenticator yet. Answers a new secret, to type into the app or read from the QR code
+        (an SVG of the otpauth link). Starting again replaces a secret not yet confirmed; one confirmed is changed only
+        by an admin's reset (409 `two-step-set-up`). Ten starts an hour.
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200":
+          description: The secret, its otpauth link and its QR code
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, uri, qr_svg, issuer]
+                properties:
+                  secret: { type: string, description: "Base32, as authenticator apps take it typed in" }
+                  uri: { type: string, description: "otpauth://totp/ link" }
+                  qr_svg: { type: string, description: "The link as a QR code, an SVG document" }
+                  issuer: { type: string }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/two-step/code:
+    post:
+      operationId: staffTwoStepCode
+      tags: [back-office]
+      summary: Give a code from the authenticator app; the first confirms a new one, each completes the session's second step
+      description: >-
+        Six digits, within 30 seconds either side of now; a code works once (400 `wrong-code`). Five tries a minute (429).
+        Audited (staff.two_step.enrolled or staff.two_step.passed).
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, description: "Six digits; spaces are ignored" }
+      responses:
+        "200":
+          description: The member, two_step done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffMe" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/members/{id}/name:
     put:
       operationId: staffSetName
@@ -4814,6 +4897,14 @@ components:
             False for a member who signs in with Google or Apple only (ADR 0035): PUT /v1/staff/password sets one
             without the current password, within 10 minutes of signing in (403 `sign-in-again` after).
         photo_url: { type: [string, "null"], description: "The photo of the Google account the member signs in with (ADR 0035)." }
+        two_step:
+          type: string
+          enum: [done, enrol, code]
+          description: >-
+            Two-step sign-in (ADR 0047). `enrol`: the member has no authenticator yet and must set one up
+            (POST /v1/staff/two-step, then a code); `code`: the session waits for a code (POST /v1/staff/two-step/code);
+            `done`: the session may do what the member's roles allow. Until `done`, other staff routes answer 403
+            `two-step-required`.
     Draw:
       type: object
       required: [id, draw_type, period_start, period_end, status, freeze_at, entries, entry_list_hash, seed_commit, drand_round,

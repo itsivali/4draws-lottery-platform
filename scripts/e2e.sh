@@ -133,8 +133,13 @@ otis=$(echo "$pw_session" | jq -r .token)
 [ "$(curl -sS -o /dev/null -w '%{http_code}' -X PUT localhost:8080/v1/staff/password -H "Authorization: Bearer $otis" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: e2e-pw-change-$(date +%s%N)" -d '{"current_password":"local-dev-staff-2026","new_password":"a long phrase for the payout queue"}')" = 204 ] \
   || { echo "the password change failed"; exit 1; }
+# then the second step (ADR 0047): a code from the authenticator app, set up at this first session
+[ "$(curl -sS -o /tmp/e2e.body -w '%{http_code}' localhost:8080/v1/staff/payouts -H "Authorization: Bearer $otis")" = 403 ] \
+  && jq -e '.type | endswith("/two-step-required")' /tmp/e2e.body >/dev/null \
+  || { echo "the queue opened before the second step"; cat /tmp/e2e.body; exit 1; }
+scripts/seed-staff.sh two-step otis "$otis"
 [ "$(curl -sS -o /dev/null -w '%{http_code}' localhost:8080/v1/staff/payouts -H "Authorization: Bearer $otis")" = 200 ] \
-  || { echo "the queue is still closed after the password change"; exit 1; }
+  || { echo "the queue is still closed after the password change and the second step"; exit 1; }
 [ "$(curl -sS -o /dev/null -w '%{http_code}' localhost:8080/v1/staff/me -H "Authorization: Bearer $token")" = 401 ] \
   || { echo "a player token reached the back office"; exit 1; }
 echo "e2e smoke ok"

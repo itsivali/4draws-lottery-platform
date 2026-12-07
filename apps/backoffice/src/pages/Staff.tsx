@@ -1,5 +1,5 @@
 import type { ColumnDef } from '@tanstack/react-table'
-import { KeyRound, UserPen, UserPlus, Users } from 'lucide-react'
+import { KeyRound, ShieldOff, UserPen, UserPlus, Users } from 'lucide-react'
 import { useMemo } from 'react'
 import { Actions, DataTable, Stack } from '../components/DataTable'
 import { useConfirmedAction } from '../components/useConfirmedAction'
@@ -56,6 +56,7 @@ export function StaffPage() {
           <div className="grid justify-items-start gap-1">
             {m.active ? null : <Pill tone="error">Disabled</Pill>}
             {m.has_password && m.must_change_password ? <Pill tone="pending">Must change password</Pill> : null}
+            {m.two_step_since === undefined ? null : m.two_step_since ? <Pill tone="success">Two-step on</Pill> : <Pill tone="pending">Two-step not set up</Pill>}
             {m.last_sign_in ? <Stack primary={<span className="font-normal">Last {eat(m.last_sign_in)}</span>} secondary={ways.join(', ')} /> : <Stack primary={<span className="font-normal text-muted-foreground">Never signed in</span>} secondary={ways.length ? ways.join(', ') : 'no password yet'} />}
           </div>
         )
@@ -124,6 +125,27 @@ export function StaffPage() {
             >
               <KeyRound aria-hidden="true" /> Reset password
             </Button>
+            {m.two_step_since ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  ask({
+                    title: `Reset two-step sign-in of ${who(m)}?`,
+                    body: <p>For a lost or replaced phone. Their sessions end at once, and they set up their authenticator app again when they next sign in.</p>,
+                    fields: [{ name: 'reason', label: 'Reason', required: true }],
+                    confirmLabel: 'Reset two-step',
+                    danger: true,
+                    success: `${who(m)} sets up two-step sign-in again at their next sign-in.`,
+                    act: (v) => api.post(`/v1/staff/members/${m.id}/two-step/reset`, { reason: v.reason }),
+                  })
+                }}
+              >
+                <ShieldOff aria-hidden="true" /> Reset two-step
+              </Button>
+            ) : null}
             <Button
               type="button"
               size="sm"
