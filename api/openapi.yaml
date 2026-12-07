@@ -554,7 +554,7 @@ paths:
     put:
       operationId: setRealityCheck
       tags: [responsible-gaming]
-      summary: Choose how often the app reminds the player (15, 30, 60 or 120 minutes; it cannot be turned off)
+      summary: Choose how often the app reminds the player (15, 30, 60 or 120 minutes), or 0 to turn the reminder off
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody:
         required: true
@@ -565,7 +565,7 @@ paths:
               additionalProperties: false
               required: [interval_minutes]
               properties:
-                interval_minutes: { type: integer, enum: [15, 30, 60, 120] }
+                interval_minutes: { type: integer, enum: [0, 15, 30, 60, 120], description: 0 turns the reminder off }
       responses:
         "200":
           description: The interval now in force
@@ -4514,7 +4514,7 @@ paths:
                         type: array
                         description: Loss limits (spent less won), the same shape as deposit.
                         items: { type: object }
-                      reality_check_minutes: { type: integer, description: How often the app reminds the player how long they have played. }
+                      reality_check_minutes: { type: integer, description: How often the app reminds the player how long they have played; 0 when they turned it off. }
                       restriction:
                         type: [object, "null"]
                         required: [kind, until]
@@ -5225,8 +5225,8 @@ components:
       type: object
       required: [interval_minutes, choices]
       properties:
-        interval_minutes: { type: integer, enum: [15, 30, 60, 120] }
-        choices: { type: array, items: { type: integer } }
+        interval_minutes: { type: integer, enum: [0, 15, 30, 60, 120], description: 0 when the player turned the reminder off }
+        choices: { type: array, items: { type: integer }, description: The intervals a player may choose; 0 is off }
         since: { type: string, format: date-time }
         spent_kes: { type: integer, format: int64, description: Spent on tickets since the session start, refunds excluded }
         won_kes: { type: integer, format: int64, description: Won in prizes since the session start }

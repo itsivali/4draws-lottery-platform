@@ -15,9 +15,11 @@ import (
 // DefaultRealityCheckMinutes is how often the app stops a player who has not chosen (ADR 0046).
 const DefaultRealityCheckMinutes = 60
 
-// RealityCheckChoices are the intervals a player may choose. There is no "off": a player may space the reminder out,
-// not silence it.
-var RealityCheckChoices = []int{15, 30, 60, 120}
+// RealityCheckOff is the interval of a player who has turned the reminder off (owner, 2026-12-07).
+const RealityCheckOff = 0
+
+// RealityCheckChoices are the intervals a player may choose, in minutes, and RealityCheckOff last.
+var RealityCheckChoices = []int{15, 30, 60, 120, RealityCheckOff}
 
 // RealityCheckWindow is how far back a reality check may look: an app session longer than a day is not one session.
 const RealityCheckWindow = 24 * time.Hour
@@ -41,7 +43,8 @@ func (s *Service) CheckSessionStart(ctx context.Context, since time.Time) error 
 	return nil
 }
 
-// RealityCheck returns how often, in minutes, the app reminds the player how long they have played.
+// RealityCheck returns how often, in minutes, the app reminds the player how long they have played, or
+// RealityCheckOff.
 func (s *Service) RealityCheck(ctx context.Context, userID string) (int, error) {
 	m, err := store.New(s.pool).RealityCheckInterval(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -50,8 +53,8 @@ func (s *Service) RealityCheck(ctx context.Context, userID string) (int, error) 
 	return int(m), err
 }
 
-// SetRealityCheck sets how often the app reminds the player. It applies at once either way: a reminder is not a limit
-// on play, so spacing it out has no cooling-off.
+// SetRealityCheck sets how often the app reminds the player, or turns the reminder off. It applies at once either
+// way: a reminder is not a limit on play, so spacing it out or turning it off has no cooling-off. It is audited.
 func (s *Service) SetRealityCheck(ctx context.Context, userID string, minutes int) error {
 	if !slices.Contains(RealityCheckChoices, minutes) {
 		return ErrInvalidInterval
@@ -65,6 +68,6 @@ func (s *Service) SetRealityCheck(ctx context.Context, userID string, minutes in
 			return err
 		}
 		return s.audit.Record(ctx, tx, audit.Event{ActorType: audit.Player, ActorID: userID, Action: "rg.reality_check.set", EntityType: "user",
-			EntityID: userID, Details: map[string]any{"interval_minutes": minutes}})
+			EntityID: userID, Details: map[string]any{"interval_minutes": minutes, "off": minutes == RealityCheckOff}})
 	})
 }

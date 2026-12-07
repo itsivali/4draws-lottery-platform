@@ -171,7 +171,8 @@ type PlayerLimits struct {
 	Spend       []DepositLimit `json:"spend"` // the player's spending limits on tickets, the same shape
 	Loss        []DepositLimit `json:"loss"`  // the player's loss limits (spent less won), the same shape
 	Restriction *Restriction   `json:"restriction"`
-	// RealityCheckMinutes is how often the app reminds the player how long they have played (ADR 0046); 0 when unknown.
+	// RealityCheckMinutes is how often the app reminds the player how long they have played (ADR 0046); 0 when they
+	// turned the reminder off.
 	RealityCheckMinutes int `json:"reality_check_minutes"`
 }
 

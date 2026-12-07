@@ -217,8 +217,11 @@ void main() {
     final r = RealityCheck.fromJson(
       j('{"interval_minutes":30,"choices":[15,30,60,120],"since":"2026-10-25T09:00:00Z","spent_kes":150,"won_kes":0}'),
     );
-    expect((r.intervalMinutes, r.choices, r.spentKes, r.wonKes), (30, [15, 30, 60, 120], 150, 0));
-    final bare = RealityCheck.fromJson(j('{"interval_minutes":60}'));
-    expect((bare.choices, bare.spentKes, bare.wonKes), ([15, 30, 60, 120], null, null));
+    // a record compares a list by identity, so the list is checked with its own matcher
+    expect((r.intervalMinutes, r.off, r.spentKes, r.wonKes), (30, false, 150, 0));
+    expect(r.choices, [15, 30, 60, 120]);
+    final bare = RealityCheck.fromJson(j('{"interval_minutes":0}'));
+    expect((bare.off, bare.spentKes, bare.wonKes), (true, null, null));
+    expect(bare.choices, [15, 30, 60, 120, 0], reason: 'an older server that sends no choices');
   });
 }

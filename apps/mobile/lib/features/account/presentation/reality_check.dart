@@ -13,8 +13,9 @@ import '../application/account_providers.dart';
 import '../domain/account_models.dart';
 
 /// Reality checks (ADR 0046): while a signed-in player has the app open, it stops them every so often (an hour unless
-/// they chose otherwise) to show how long they have played and what they spent on tickets and won since. Time in the
-/// background counts towards the session; a break of [newSessionAfter] or more starts a new one.
+/// they chose otherwise) to show how long they have played and what they spent on tickets and won since. A player may
+/// turn the reminders off. Time in the background counts towards the session; a break of [newSessionAfter] or more
+/// starts a new one.
 class RealityCheckGate extends ConsumerStatefulWidget {
   const RealityCheckGate({super.key, required this.child});
 
@@ -56,14 +57,15 @@ class _RealityCheckGateState extends ConsumerState<RealityCheckGate> with Widget
     _schedule();
   }
 
-  Duration get _interval => Duration(minutes: ref.read(realityCheckProvider).value?.intervalMinutes ?? 60);
+  /// Minutes between reminders: an hour until the player's choice is known, 0 when they turned them off.
+  int get _minutes => ref.read(realityCheckProvider).value?.intervalMinutes ?? 60;
 
   /// The next reminder falls on a whole number of intervals from the session's start; one already due fires now.
   void _schedule() {
     _timer?.cancel();
     final start = _start;
-    if (start == null || _showing) return;
-    final every = _interval;
+    if (start == null || _showing || _minutes == 0) return;
+    final every = Duration(minutes: _minutes);
     final played = clock.now().difference(start);
     final due = every * (played.inMicroseconds ~/ every.inMicroseconds + 1);
     _timer = Timer(due - played, _remind);
@@ -91,7 +93,7 @@ class _RealityCheckGateState extends ConsumerState<RealityCheckGate> with Widget
 
   Future<void> _remind() async {
     final start = _start;
-    if (!mounted || start == null || _showing) return;
+    if (!mounted || start == null || _showing || _minutes == 0) return;
     _showing = true;
     RealityCheck? figures;
     try {

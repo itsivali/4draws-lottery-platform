@@ -225,15 +225,20 @@ class RealityCheck {
   factory RealityCheck.fromJson(JsonObject j) => RealityCheck(
     intervalMinutes: j.integer('interval_minutes'),
     choices: [
-      for (final c in j.raw['choices'] as List<Object?>? ?? const [15, 30, 60, 120])
+      for (final c in j.raw['choices'] as List<Object?>? ?? const [15, 30, 60, 120, 0])
         if (c is int) c,
     ],
     spentKes: j.raw['spent_kes'] as int?,
     wonKes: j.raw['won_kes'] as int?,
   );
 
+  /// Minutes between reminders, or 0 when the player turned them off.
   final int intervalMinutes;
+
+  /// The intervals the player may choose; 0 is off.
   final List<int> choices;
+
+  bool get off => intervalMinutes == 0;
   final int? spentKes;
   final int? wonKes;
 }

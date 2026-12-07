@@ -291,7 +291,7 @@ func TestAPI_ALossLimitStopsPurchasesAndRealityChecksReportTheSession(t *testing
 	if rc.Code != http.StatusOK || rc.Body["interval_minutes"] != float64(60) || rc.Body["spent_kes"] != float64(100) || rc.Body["won_kes"] != float64(0) {
 		t.Fatalf("reality check: %d %s", rc.Code, rc.Raw)
 	}
-	if r := e.do(t, http.MethodGet, "/v1/rg/reality-check", s.access, nil); r.Code != http.StatusOK || r.Body["spent_kes"] != nil || len(r.Body["choices"].([]any)) != 4 {
+	if r := e.do(t, http.MethodGet, "/v1/rg/reality-check", s.access, nil); r.Code != http.StatusOK || r.Body["spent_kes"] != nil || len(r.Body["choices"].([]any)) != 5 {
 		t.Fatalf("without a session: %d %s", r.Code, r.Raw)
 	}
 	for _, bad := range []string{"yesterday", now.Add(-48 * time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339)} {
@@ -299,8 +299,14 @@ func TestAPI_ALossLimitStopsPurchasesAndRealityChecksReportTheSession(t *testing
 			t.Fatalf("since %q: %d %s", bad, r.Code, r.Raw)
 		}
 	}
-	if r := e.doKey(t, http.MethodPut, "/v1/rg/reality-check", s.access, "rc-off", map[string]any{"interval_minutes": 0}); r.Code != http.StatusBadRequest || !hasType(r, "invalid-interval") {
+	if r := e.doKey(t, http.MethodPut, "/v1/rg/reality-check", s.access, "rc-45", map[string]any{"interval_minutes": 45}); r.Code != http.StatusBadRequest || !hasType(r, "invalid-interval") {
+		t.Fatalf("an interval not offered: %d %s", r.Code, r.Raw)
+	}
+	if r := e.doKey(t, http.MethodPut, "/v1/rg/reality-check", s.access, "rc-off", map[string]any{"interval_minutes": 0}); r.Code != http.StatusOK || r.Body["interval_minutes"] != float64(0) {
 		t.Fatalf("turning it off: %d %s", r.Code, r.Raw)
+	}
+	if r := e.do(t, http.MethodGet, "/v1/rg/reality-check", s.access, nil); r.Body["interval_minutes"] != float64(0) || len(r.Body["choices"].([]any)) != 5 {
+		t.Fatalf("off: %d %s", r.Code, r.Raw)
 	}
 	if r := e.doKey(t, http.MethodPut, "/v1/rg/reality-check", s.access, "rc-30", map[string]any{"interval_minutes": 30}); r.Code != http.StatusOK || r.Body["interval_minutes"] != float64(30) {
 		t.Fatalf("every 30 minutes: %d %s", r.Code, r.Raw)

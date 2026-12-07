@@ -193,7 +193,7 @@ void main() {
     await t.pumpAndSettle();
   });
 
-  testWidgets('the reminder can be spaced out but not turned off', (t) async {
+  testWidgets('the reminder can be spaced out or turned off, and off means no reminder comes', (t) async {
     final backend = FakeBackend();
     final h = await pumpApp(t, backend);
     h.container.read(routerProvider).go('/account/limits');
@@ -202,14 +202,31 @@ void main() {
     await t.ensureVisible(hour);
     await t.pumpAndSettle();
     expect(t.widget<ChoiceChip>(hour).selected, isTrue);
-    expect(find.widgetWithText(ChoiceChip, 'Off'), findsNothing);
-    expect(find.textContaining('not turn it off'), findsOneWidget);
+    expect(find.textContaining('or turn it off'), findsOneWidget);
     await tapVisible(t, find.widgetWithText(ChoiceChip, '30 minutes'));
     await t.pumpAndSettle();
     expect(backend.realityCheckMinutes, 30);
     expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '30 minutes')).selected, isTrue);
     expect(find.text('Reminder saved'), findsOneWidget);
     await t.pumpAndSettle(const Duration(seconds: 5));
+
+    await tapVisible(t, find.widgetWithText(ChoiceChip, 'Off'));
+    await t.pumpAndSettle();
+    expect(backend.realityCheckMinutes, 0);
+    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Off')).selected, isTrue);
+    expect(find.text('Reminders turned off'), findsOneWidget);
+    await t.pump(const Duration(hours: 3));
+    await t.pumpAndSettle();
+    expect(find.textContaining('You have played for'), findsNothing);
+    expect(backend.realityCheckSince, isEmpty);
+
+    // turned back on, the reminders count from the session's start again
+    await tapVisible(t, find.widgetWithText(ChoiceChip, '15 minutes'));
+    await t.pumpAndSettle();
+    await t.pump(const Duration(minutes: 15));
+    await pumpUntilFound(t, find.textContaining('You have played for 3 hours'));
+    await t.tap(find.widgetWithText(FilledButton, 'Keep playing'));
+    await t.pumpAndSettle();
   });
 
   testWidgets('every interval the app shows how long the player has played and what they spent and won', (t) async {

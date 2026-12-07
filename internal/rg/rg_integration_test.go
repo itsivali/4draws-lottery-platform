@@ -396,18 +396,18 @@ func TestLossLimits_AreTheirOwnKindAndCheckWhatWasLost(t *testing.T) {
 	}
 }
 
-func TestRealityChecks_DefaultToAnHourAndCanBeSpacedOutButNotTurnedOff(t *testing.T) {
+func TestRealityChecks_DefaultToAnHourAndCanBeSpacedOutOrTurnedOff(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	if m, err := e.svc.RealityCheck(ctx, e.user); err != nil || m != rg.DefaultRealityCheckMinutes {
 		t.Fatalf("default %d %v", m, err)
 	}
-	for _, m := range []int{0, -1, 45, 240} {
+	for _, m := range []int{-1, 1, 45, 240} {
 		if err := e.svc.SetRealityCheck(ctx, e.user, m); !errors.Is(err, rg.ErrInvalidInterval) {
 			t.Fatalf("%d minutes: %v", m, err)
 		}
 	}
-	for _, m := range []int{120, 15} {
+	for _, m := range []int{120, rg.RealityCheckOff, 15} {
 		if err := e.svc.SetRealityCheck(ctx, e.user, m); err != nil {
 			t.Fatal(err)
 		}
@@ -416,7 +416,7 @@ func TestRealityChecks_DefaultToAnHourAndCanBeSpacedOutButNotTurnedOff(t *testin
 		}
 	}
 	var n int
-	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit.audit_log WHERE action = 'rg.reality_check.set' AND entity_id = $1`, e.user).Scan(&n); err != nil || n != 2 {
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit.audit_log WHERE action = 'rg.reality_check.set' AND entity_id = $1`, e.user).Scan(&n); err != nil || n != 3 {
 		t.Fatalf("audited %d times: %v", n, err)
 	}
 	now, _ := e.clk.Now(ctx, nil)

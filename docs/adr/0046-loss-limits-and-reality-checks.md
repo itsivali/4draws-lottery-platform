@@ -21,8 +21,9 @@ at it and what it has cost them.
 - A **reality check** is a reminder in the app. While a signed-in player has the app open, it stops them every
   interval to show how long they have played since the session began, what they spent on tickets and what they won.
   The player can then keep playing or go to Play safely. The dialog must be answered; it cannot be swiped away.
-- The interval is the player's choice of 15, 30, 60 or 120 minutes, and **60 by default**. It cannot be turned off.
-  Changing it applies at once (a reminder does not limit play, so there is no cooling-off) and is audited.
+- The interval is the player's choice of 15, 30, 60 or 120 minutes, and **60 by default**. The player may also turn
+  it **off** (owner, 2026-12-07); it is stored as 0 minutes. Changing it or turning it off applies at once (a reminder
+  does not limit play, so there is no cooling-off) and is audited, so staff can see who turned it off and when.
 - A session starts when the player signs in or comes back after 15 minutes or more away. Shorter time in the
   background counts toward the session. The app keeps the session start. The server answers the figures for any start
   within the last 24 hours (`GET /v1/rg/reality-check?since=`).
@@ -31,5 +32,5 @@ at it and what it has cost them.
 ## Consequences
 - Older app builds keep working. They do not show loss limits or reminders, but the server still enforces a loss
   limit set from a newer build.
-- Whether the reminder may be turned off, and the default interval, are owner decisions. The defaults here follow
-  common regulatory practice: on by default, hourly, and the player may make it more frequent.
+- The reminder is on by default, hourly; a player who turns it off can turn it back on at any interval. A regulator
+  that requires reminders which cannot be turned off would need the off choice removed (`rg.RealityCheckChoices`).

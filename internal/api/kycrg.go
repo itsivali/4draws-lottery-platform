@@ -191,7 +191,7 @@ func (h *handlers) rgSetRealityCheck(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"interval_minutes": in.IntervalMinutes, "choices": rg.RealityCheckChoices})
 	case errors.Is(err, rg.ErrInvalidInterval):
-		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-interval", "Invalid reminder interval", "choose 15, 30, 60 or 120 minutes")
+		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-interval", "Invalid reminder interval", "choose 15, 30, 60 or 120 minutes, or 0 for off")
 	default:
 		internalError(w, err)
 	}

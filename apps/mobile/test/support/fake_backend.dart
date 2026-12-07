@@ -551,18 +551,18 @@ class FakeBackend {
         if (since != null) realityCheckSince.add(since);
         return _ok({
           'interval_minutes': realityCheckMinutes,
-          'choices': [15, 30, 60, 120],
+          'choices': [15, 30, 60, 120, 0],
           if (since != null) ...{'since': since, 'spent_kes': ticketsToday * 50, 'won_kes': wonToday},
         });
       case ('PUT', '/v1/rg/reality-check'):
         final m = body['interval_minutes'];
-        if (m is! int || !const [15, 30, 60, 120].contains(m)) {
+        if (m is! int || !const [15, 30, 60, 120, 0].contains(m)) {
           return _problem(400, 'invalid-interval', 'Invalid reminder interval');
         }
         realityCheckMinutes = m;
         return _ok({
           'interval_minutes': m,
-          'choices': [15, 30, 60, 120],
+          'choices': [15, 30, 60, 120, 0],
         });
       case ('POST', '/v1/rg/timeout'):
         restriction = {'kind': 'timeout', 'until': '2026-10-27T12:00:00+03:00'};

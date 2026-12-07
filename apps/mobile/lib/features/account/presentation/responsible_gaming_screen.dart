@@ -94,7 +94,10 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
     done: 'Reminder saved',
     after: () async {
       ref.invalidate(realityCheckProvider);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reminder saved')));
+      if (mounted) {
+        final done = minutes == 0 ? 'Reminders turned off' : 'Reminder saved';
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
+      }
     },
   );
 
@@ -143,8 +146,12 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
     );
   }
 
-  static String _every(int minutes) =>
-      minutes % 60 == 0 ? (minutes == 60 ? '1 hour' : '${minutes ~/ 60} hours') : '$minutes minutes';
+  static String _every(int minutes) => switch (minutes) {
+    0 => 'Off',
+    60 => '1 hour',
+    _ when minutes % 60 == 0 => '${minutes ~/ 60} hours',
+    _ => '$minutes minutes',
+  };
 
   static String _periodLabel(String p) => switch (p) {
     'daily' => 'Daily',
@@ -247,7 +254,7 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
               children: [
                 Text(
                   'While you use the app, it stops you every so often to show how long you have played and what you '
-                  'have spent and won. You can space it out, not turn it off.',
+                  'have spent and won. You can space it out or turn it off.',
                   style: t.bodyMedium?.copyWith(color: c.inkMuted),
                 ),
                 const SizedBox(height: Space.md),
@@ -258,7 +265,7 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
                     for (final m in r.choices)
                       ChoiceChip(
                         label: Text(_every(m)),
-                        tooltip: 'Remind me every ${_every(m)}',
+                        tooltip: m == 0 ? 'Turn reminders off' : 'Remind me every ${_every(m)}',
                         selected: m == r.intervalMinutes,
                         onSelected: _busy == null && m != r.intervalMinutes ? (_) => _remindEvery(m) : null,
                       ),

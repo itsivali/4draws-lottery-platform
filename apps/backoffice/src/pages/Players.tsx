@@ -476,7 +476,13 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
                     </Rows>
                   )
                 ))}
-                {t.limits.reality_check_minutes ? <p className="text-sm text-muted-foreground">The app reminds the player how long they have played every {t.limits.reality_check_minutes} minutes.</p> : null}
+                {t.limits.reality_check_minutes === undefined ? null : (
+                  <p className="text-sm text-muted-foreground">
+                    {t.limits.reality_check_minutes === 0
+                      ? 'The player turned off the reminders of how long they have played.'
+                      : `The app reminds the player how long they have played every ${t.limits.reality_check_minutes} minutes.`}
+                  </p>
+                )}
               </TabsContent>
               <TabsContent value="activity" className="mt-3 grid gap-2">
                 <p className="text-sm text-muted-foreground">The last {t.events.length} audit records about this player. <Link to={`/activity?entity_id=${encodeURIComponent(p.user_id)}`}>Everything, in the activity log</Link>.</p>
