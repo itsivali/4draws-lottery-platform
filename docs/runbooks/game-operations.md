@@ -73,3 +73,10 @@ certificate can be checked by anyone (`docs/runbooks/draws.md`, *Public verifica
 Each draw's winners are picked from its entry list by a published algorithm, using the company's seed (committed
 before the cut-off) and a drand beacon round after it. The nightly job runs a ten-million-pick chi-square test of the
 picking (`go test -tags distribution ./internal/draws`); a failure there is a bug to fix before the next draw.
+
+## Test money in sandbox mode (admins, ADR 0052)
+
+While the platform runs in sandbox mode and Safaricom's sandbox sends no prompts, an admin can put test money in a
+wallet: *Players* → open the player → **Test credit**, with an amount and a reason. The wallet shows it as "Test credit
+(not real money)"; the books take it from `SANDBOX_TEST_CREDITS`; it is in the activity log. The button is hidden, and
+the server refuses, in any other mode, and for good once the platform has ever gone live.

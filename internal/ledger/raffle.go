@@ -155,3 +155,15 @@ func PrizeAward(drawID, pool string, awarded, company int64) (Journal, error) {
 		d(res, awarded+company, ""), c(prizesPayable[pool], awarded, ""), c(JackpotCompanyShare, company, ""))
 	return post.Journal, err
 }
+
+// SandboxTestCredit credits a player's wallet with test money from SANDBOX_TEST_CREDITS (ADR 0052): sandbox mode only,
+// never real money. The reason is the journal's description.
+func SandboxTestCredit(creditID, user string, amount int64, reason string) (Posting, error) {
+	if err := positive(amount); err != nil {
+		return Posting{}, err
+	}
+	post, err := build("test_credit", "test_credit", creditID, user, []WalletTx{{Kind: "test_credit", AmountKES: amount}},
+		d(SandboxTestMoney, amount, ""), c(WalletLiability, amount, user))
+	post.Journal.Description = reason
+	return post, err
+}

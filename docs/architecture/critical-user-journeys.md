@@ -26,3 +26,4 @@ the platform still lacks is in `docs/compliance/gap-report.md` and `docs/release
 | 18 | Staff sign-in | back office | `POST /staff/session`, `POST /staff/two-step[/code]` | `staff` | `staff.sessions`, `staff.members` | none | `staff_twostep_integration_test.go` |
 | 19 | Manual jackpot funding | back office Jackpots | `POST /staff/jackpots/fundings` | `jackpots` | `ledger.jackpot_fundings` | +jackpot | `jackpots` tests |
 | 20 | The regulator's reports | back office Regulator reports | `/staff/regulator/reports` | `regulator` | `regulator.outbox` | none | `regulator_integration_test.go` |
+| 21 | Test money (sandbox) | back office Players | `POST /staff/players/{user}/test-credit` | `testcredit` | `wallet.*`, `ledger.*` | +balance from SANDBOX_TEST_CREDITS | `staff_testcredit_integration_test.go` |
