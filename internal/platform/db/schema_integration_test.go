@@ -203,10 +203,15 @@ func TestAppendOnly_AppRolesCannotUpdateOrDeleteHistory(t *testing.T) {
 func TestAppendOnly_OwnerAndSuperuserAreBlockedByTriggers(t *testing.T) {
 	ctx, c := connect(t) // connected as the bootstrap superuser: grants do not apply, triggers still must
 	mustExec(t, ctx, c, `INSERT INTO audit.audit_log (actor_type, action, entity_type) VALUES ('system','x','y')`)
+	mustExec(t, ctx, c, `INSERT INTO audit.audit_chain (seq, audit_id, mac, sealed_at) SELECT 1, max(id), sha256('x'), now() FROM audit.audit_log`)
 	for _, s := range []string{
 		`UPDATE audit.audit_log SET action = 'z'`,
 		`DELETE FROM audit.audit_log`,
-		`TRUNCATE audit.audit_log`,
+		// with the chain that seals it (ADR 0048): the log alone is refused by the chain's foreign key first
+		`TRUNCATE audit.audit_log, audit.audit_chain`,
+		`UPDATE audit.audit_chain SET mac = mac`,
+		`DELETE FROM audit.audit_chain`,
+		`TRUNCATE audit.audit_chain`,
 	} {
 		_, err := c.Exec(ctx, s)
 		if sqlState(err) != codeRestrict {

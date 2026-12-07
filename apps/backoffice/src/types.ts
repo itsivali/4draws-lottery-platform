@@ -278,6 +278,18 @@ export interface Reconciliation {
   totals: Record<string, number> | null
 }
 
+/** A check of the audit log's chain (ADR 0048). */
+export interface AuditChainReport {
+  ran_at: string
+  ok: boolean
+  links: number
+  /** the last link, hex: noted down elsewhere, it pins the log up to it */
+  head: string
+  head_seq: number
+  /** by kind: row_or_link_changed, row_removed, gap, never_sealed */
+  problems: Record<string, string[]>
+}
+
 /** A back-office member as admins see them (GET /v1/staff/members). */
 export interface StaffMember {
   id: string

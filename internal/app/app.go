@@ -296,6 +296,7 @@ func (a *App) staff(ctx context.Context, sh shared, base services) (staff.Authen
 		Identity: svc.identity, KYC: svc.kyc, Payments: svc.payments, Draws: svc.draws, Payouts: svc.payouts, Tickets: svc.tickets, Jackpots: svc.jackpots, Audit: sh.aw,
 		Alerts: a.alertsOn(pool, svc.draws), Members: members, Finance: finance.NewService(pool, sh.clk, sh.aw), Metrics: metrics.NewService(pool, sh.clk),
 		Oversight: oversight.NewService(pool, sh.clk, oversightSettings(sh.cfg)), Jobs: oversight.NewJobControl(pool, sh.insertOnly, sh.aw), RG: svc.rg, Gate: svc.gate, AML: svc.aml,
+		AuditChain: audit.NewChain(pool, sh.clk, audit.ChainKey(sh.cfg.API.AuthKey)),
 	}, nil
 }
 
@@ -410,7 +411,9 @@ func (a *App) StartWorkers(ctx context.Context) error {
 	payouts.AddWorkers(workers, a.payouts)
 	alerts.AddWorkers(workers, a.alerts())
 	aml.AddWorkers(workers, a.aml)
-	periodic := slices.Concat(payments.PeriodicJobs(), tickets.PeriodicJobs(), draws.PeriodicJobs(), payouts.PeriodicJobs(), alerts.PeriodicJobs(), aml.PeriodicJobs())
+	audit.AddWorkers(workers, audit.NewChain(a.pool, clock.Postgres{}, audit.ChainKey(a.cfg.API.AuthKey)))
+	periodic := slices.Concat(payments.PeriodicJobs(), tickets.PeriodicJobs(), draws.PeriodicJobs(), payouts.PeriodicJobs(), alerts.PeriodicJobs(),
+		aml.PeriodicJobs(), audit.PeriodicJobs())
 	if a.winNotice != nil {
 		winnotice.AddWorkers(workers, a.winNotice)
 		periodic = append(periodic, winnotice.PeriodicJobs()...)

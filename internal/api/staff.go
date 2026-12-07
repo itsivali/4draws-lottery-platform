@@ -51,9 +51,11 @@ type StaffServices struct {
 	Tickets  *tickets.Service  // tickets, their refunds and configuration (ADR 0043)
 	Jackpots *jackpots.Service // the four jackpots and their manual funding (ADR 0044)
 	Audit    *audit.Writer     // for configuration changes recorded outside a service of their own
-	Members  *staff.Service    // sign-in, sessions and members (ADR 0018, 0019)
-	Finance  *finance.Service  // the financial dashboard
-	Metrics  *metrics.Service  // the app metrics (admins)
+	// AuditChain seals and verifies the audit log (ADR 0048); nil answers 503.
+	AuditChain *audit.Chain
+	Members    *staff.Service   // sign-in, sessions and members (ADR 0018, 0019)
+	Finance    *finance.Service // the financial dashboard
+	Metrics    *metrics.Service // the app metrics (admins)
 	// Oversight reads tickets, top-ups, the audit trail and the system's state for the back office.
 	Oversight *oversight.Service
 	// Jobs retries or cancels a background job (ADR 0036).
@@ -264,6 +266,8 @@ func (h *handlers) mountStaff(r chi.Router) {
 	r.With(admin).Post("/jobs/{id}/cancel", h.needs(h.StaffServices.Jobs != nil, "Background jobs", h.staffJob(false)))
 	r.With(admin).Get("/activity", h.needs(h.StaffServices.Oversight != nil, "Activity log", h.staffActivity))
 	r.With(admin).Get("/activity/export", h.needs(h.StaffServices.Oversight != nil, "Activity log", h.staffActivityExport))
+	r.With(admin).Get("/activity/chain", h.needs(h.StaffServices.AuditChain != nil, "Audit chain", h.staffAuditChain))
+	r.With(admin).Post("/activity/chain/verify", h.needs(h.StaffServices.AuditChain != nil, "Audit chain", h.staffVerifyAuditChain))
 
 	r.With(anyStaff).Get("/players", h.staffPlayers)
 	h.mountAML(r, anyStaff, admin)

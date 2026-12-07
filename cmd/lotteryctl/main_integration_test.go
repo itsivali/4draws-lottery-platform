@@ -189,3 +189,30 @@ func TestRun_StaffPasswordLetsALockedOutOwnerBackIn(t *testing.T) {
 		t.Fatalf("output: %s", out.String())
 	}
 }
+
+func TestRun_AuditVerifySealsAndChecksTheChain(t *testing.T) {
+	t.Setenv("DATABASE_URL", testpg.Migrated(t))
+	for _, k := range []string{"AUTH_KEY", "TOKEN_SEED", "DATA_KEY", "DATA_KEYS", "IDENTITY_KEY", "VALKEY_ADDR", "DARAJA_CONSUMER_KEY"} {
+		t.Setenv(k, "")
+	}
+	var out bytes.Buffer
+	if err := run(context.Background(), command{name: "audit verify"}, &out); err == nil || !strings.Contains(err.Error(), "AUTH_KEY") {
+		t.Fatalf("without the api's key: %v", err)
+	}
+	t.Setenv("AUTH_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	t.Setenv("TOKEN_SEED", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	t.Setenv("DATA_KEYS", "1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	t.Setenv("IDENTITY_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	t.Setenv("VALKEY_ADDR", "valkey:6379")
+	t.Setenv("TRUSTED_PROXY_HEADER", "none")
+	if err := run(context.Background(), command{name: "audit verify"}, &out); err != nil {
+		t.Fatalf("verify: %v\n%s", err, out.String())
+	}
+	var r struct {
+		OK    bool  `json:"ok"`
+		Links int64 `json:"links"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil || !r.OK {
+		t.Fatalf("report %s: %v", out.String(), err)
+	}
+}
