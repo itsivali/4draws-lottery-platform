@@ -809,8 +809,8 @@ func TestVerify_SettlesWhatItCannotConfirmAtTheDeadlineWithoutAskingAgain(t *tes
 					}
 				}
 			}
-			if d, err := e.svc.Verify(ctx, tu.ID); err != nil || d != payments.DefaultVerifyAfter {
-				t.Fatalf("before the customer could answer: retry %v err %v", d, err)
+			if d, err := e.svc.Verify(ctx, tu.ID); err != nil || d != 10*time.Second {
+				t.Fatalf("before the customer could answer: retry %v err %v, want a database re-read in 10 s", d, err)
 			}
 			if tc.push { // one query once the customer could have answered
 				e.clk.Advance(payments.DefaultVerifyAfter)
@@ -850,8 +850,8 @@ func TestVerify_DoesNotAskBeforeTheCustomerCouldHaveAnsweredUnlessACallbackCame(
 	e := setup(t)
 	_, tu := e.startPushed(t, darajamock.Fault{QueryStatus: http.StatusTooManyRequests})
 	e.clk.Advance(30 * time.Second)
-	if d, err := e.svc.Verify(context.Background(), tu.ID); err != nil || d != payments.DefaultVerifyAfter-30*time.Second {
-		t.Fatalf("early verify: wait %v err %v", d, err)
+	if d, err := e.svc.Verify(context.Background(), tu.ID); err != nil || d != 10*time.Second {
+		t.Fatalf("early verify: wait %v err %v (the database is read again every 10 s; Daraja is not asked)", d, err)
 	}
 	if n := e.mock.Queries(); n != 0 {
 		t.Fatalf("%d queries before the customer could answer", n)
@@ -1308,7 +1308,7 @@ func TestSandboxSettle_WithoutACallbackNoQueryIsAskedAndTheTopUpIsUnconfirmedAtT
 		t.Fatal(err)
 	}
 	var waited time.Duration
-	for range 50 {
+	for range 200 { // a database re-read every 10 s for 15 minutes
 		d, err := e.svc.Verify(ctx, tu.ID)
 		if err != nil {
 			t.Fatal(err)

@@ -28,6 +28,9 @@ const (
 	leaseBusyWait = 15 * time.Second
 	// pastDeadline puts the run that settles an expired payment just after its deadline.
 	pastDeadline = time.Second
+	// callbackRecheck is how often a payment waiting for its callback looks at the database again (never Daraja): a
+	// callback that arrived before the push recorded its checkout id is kept as an orphan and wakes no job.
+	callbackRecheck = 10 * time.Second
 )
 
 // What a verification step learnt, as recorded in last_verify_result and counted in metrics. Besides these, a failed
@@ -84,7 +87,7 @@ func (s *Service) Verify(ctx context.Context, paymentID string) (time.Duration, 
 	}
 	if p.CheckoutRequestID == nil { // Safaricom never accepted a prompt for it
 		if !expired {
-			return s.untilDeadline(now, deadline, s.cfg.VerifyAfter), nil
+			return s.untilDeadline(now, deadline, min(s.cfg.VerifyAfter, callbackRecheck)), nil
 		}
 		if p.PushAttemptedAt == nil {
 			return 0, s.expire(ctx, paymentID, "failed", reasonPushNotSent)
@@ -98,7 +101,7 @@ func (s *Service) Verify(ctx context.Context, paymentID string) (time.Duration, 
 			return s.settleFromCallback(ctx, paymentID, cb)
 		}
 		if !expired {
-			wait := s.untilDeadline(now, deadline, s.cfg.VerifyAfter)
+			wait := s.untilDeadline(now, deadline, min(s.cfg.VerifyAfter, callbackRecheck))
 			return wait, s.noteVerify(ctx, paymentID, 0, resultWaitingCallback, now, &wait)
 		}
 		return 0, s.expire(ctx, paymentID, "unconfirmed", reasonNoCallback)
@@ -108,8 +111,9 @@ func (s *Service) Verify(ctx context.Context, paymentID string) (time.Duration, 
 		return s.settleAtDeadline(ctx, p, cb, called)
 	}
 	if age := now.Sub(p.CreatedAt); !called && age < s.cfg.VerifyAfter {
-		// the customer cannot have answered yet, and Daraja throttles early queries (seen live 2026-10-24)
-		return s.untilDeadline(now, deadline, s.cfg.VerifyAfter-age), nil
+		// the customer cannot have answered yet, and Daraja throttles early queries (seen live 2026-10-24); the database
+		// is read again meanwhile, for a callback kept as an orphan
+		return s.untilDeadline(now, deadline, min(s.cfg.VerifyAfter-age, callbackRecheck)), nil
 	}
 	// next_verify_at is the payment's own schedule: an extra job (a sweep after a lost one) does not ask early; a
 	// callback that came after the last query does
@@ -123,7 +127,8 @@ func (s *Service) Verify(ctx context.Context, paymentID string) (time.Duration, 
 		return wait, s.noteVerify(ctx, paymentID, 0, resultBudgetSpent, now, &wait)
 	}
 	q := store.New(s.pool)
-	if took, err := q.TakeVerifyLease(ctx, store.TakeVerifyLeaseParams{Until: now.Add(verifyLease), ID: paymentID, Now: now}); err != nil {
+	if took, err := q.TakeVerifyLease(ctx, store.TakeVerifyLeaseParams{Until: now.Add(verifyLease), ID: paymentID, Now: now,
+		Scheduled: true, MaxQueries: int32(s.cfg.MaxQueries)}); err != nil { //nolint:gosec // a small configured number
 		return 0, err
 	} else if took == 0 {
 		s.count(MetricDuplicatePrevented, "kind", "concurrent_query")

@@ -1913,18 +1913,33 @@ const takeVerifyLease = `-- name: TakeVerifyLease :execrows
 UPDATE payments.payments SET verify_lease_until = $1::timestamptz
  WHERE id = $2 AND status IN ('initiated','stk_sent','callback_received')
    AND (verify_lease_until IS NULL OR verify_lease_until <= $3::timestamptz)
+   AND (NOT $4::boolean OR (
+         verify_attempts < $5::integer
+         AND (next_verify_at IS NULL OR next_verify_at <= $3::timestamptz
+              OR (callback_received_at IS NOT NULL AND (last_verify_at IS NULL OR callback_received_at > last_verify_at)))))
 `
 
 type TakeVerifyLeaseParams struct {
-	Until time.Time
-	ID    string
-	Now   time.Time
+	Until      time.Time
+	ID         string
+	Now        time.Time
+	Scheduled  bool
+	MaxQueries int32
 }
 
 // One status query per payment at a time (ADR 0054): the verify job and an operator's recheck take this lease before
 // asking Daraja. It is held only by a pending payment, and lapses on its own if its holder dies.
+// With scheduled, the lease is taken only when the payment is due (its next check has come, or a callback arrived
+// since the last query) and its query budget is not spent, read in the same statement: a worker that read the row
+// before another finished cannot query again on stale data. An operator's recheck passes scheduled = false.
 func (q *Queries) TakeVerifyLease(ctx context.Context, arg TakeVerifyLeaseParams) (int64, error) {
-	result, err := q.db.Exec(ctx, takeVerifyLease, arg.Until, arg.ID, arg.Now)
+	result, err := q.db.Exec(ctx, takeVerifyLease,
+		arg.Until,
+		arg.ID,
+		arg.Now,
+		arg.Scheduled,
+		arg.MaxQueries,
+	)
 	if err != nil {
 		return 0, err
 	}

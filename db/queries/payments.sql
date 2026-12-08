@@ -35,10 +35,17 @@ UPDATE payments.payments
 
 -- One status query per payment at a time (ADR 0054): the verify job and an operator's recheck take this lease before
 -- asking Daraja. It is held only by a pending payment, and lapses on its own if its holder dies.
+-- With scheduled, the lease is taken only when the payment is due (its next check has come, or a callback arrived
+-- since the last query) and its query budget is not spent, read in the same statement: a worker that read the row
+-- before another finished cannot query again on stale data. An operator's recheck passes scheduled = false.
 -- name: TakeVerifyLease :execrows
 UPDATE payments.payments SET verify_lease_until = sqlc.arg(until)::timestamptz
  WHERE id = sqlc.arg(id) AND status IN ('initiated','stk_sent','callback_received')
-   AND (verify_lease_until IS NULL OR verify_lease_until <= sqlc.arg(now)::timestamptz);
+   AND (verify_lease_until IS NULL OR verify_lease_until <= sqlc.arg(now)::timestamptz)
+   AND (NOT sqlc.arg(scheduled)::boolean OR (
+         verify_attempts < sqlc.arg(max_queries)::integer
+         AND (next_verify_at IS NULL OR next_verify_at <= sqlc.arg(now)::timestamptz
+              OR (callback_received_at IS NOT NULL AND (last_verify_at IS NULL OR callback_received_at > last_verify_at)))));
 
 -- Records a verification step: queries counts the status queries made (0 or 1), result what was learnt, next when
 -- the payment is next due to be checked. It releases the lease.

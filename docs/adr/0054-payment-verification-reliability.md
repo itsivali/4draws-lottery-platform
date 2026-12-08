@@ -33,14 +33,17 @@ Daraja and was not a cause. Neither Render nor the API's own limiter returned th
   `not_verified`), never credited and never declared unpaid.
 - **Sandbox settlement never queries.** With `DARAJA_SANDBOX_SETTLE=true` only Safaricom's callback settles a top-up
   (validated against the payment: amount, receipt format, receipt not used elsewhere). Without a callback the job
-  checks the database at most every `VerifyAfter`, and at the deadline the top-up is `unconfirmed` (`no_callback`). A
+  re-reads the database every 10 seconds (never Daraja), and at the deadline the top-up is `unconfirmed` (`no_callback`). A
   late callback still settles it, as before (ADR 0024). The setting changes nothing else: paybill confirmation, receipt
   claims (Transaction Status), payouts (B2C) and an operator's recheck still call Daraja.
 - **Status queries back off** from `STK_QUERY_BACKOFF` base (30 s) doubling to its maximum (4 min), spread over the
   upper half of each wait (jitter), never sooner than Daraja's `Retry-After`, never past the deadline, at most
   `STK_QUERY_MAX` (8) per payment. Each step is recorded on the payment: attempts, last result, next check.
 - **One query per payment at a time.** The verify job and an operator's recheck take a lease on the payment row
-  (`verify_lease_until`, two minutes, lapses on its own) before asking. A verify run that finds the payment's next
+  (`verify_lease_until`, two minutes, lapses on its own) before asking; the job's lease is granted only when the
+  payment is due and its budget not spent, checked in the same statement, so a worker acting on a stale read cannot
+  query again. While waiting for a callback the job re-reads the database every 10 seconds, so a callback that arrived
+  before the push recorded its checkout id (kept as an orphan) is not left waiting for minutes. A verify run that finds the payment's next
   check still ahead (an extra job after a lost one) waits for it, unless a callback came since the last query.
 - **One push per payment, ever.** The push job claims the payment's one attempt (`push_attempted_at`) before calling
   Daraja. A push that never left (held back here, connection or DNS failure, credentials refused) or that Daraja
