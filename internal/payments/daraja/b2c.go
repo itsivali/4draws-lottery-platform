@@ -91,7 +91,7 @@ func (c *Client) B2C(ctx context.Context, r B2CRequest) (B2CAccepted, error) {
 		return B2CAccepted{}, ErrInvalidRequest
 	}
 	const path = "/mpesa/b2c/v3/paymentrequest"
-	status, raw, err := c.call(ctx, path, map[string]any{
+	ans, err := c.call(ctx, path, map[string]any{
 		"OriginatorConversationID": r.OriginatorConversationID, "InitiatorName": c.b2c.Initiator,
 		"SecurityCredential": c.b2c.SecurityCredential, "CommandID": r.CommandID, "Amount": r.AmountKES,
 		"PartyA": c.b2c.ShortCode, "PartyB": r.MSISDN, "Remarks": r.Remarks, "QueueTimeOutURL": c.b2c.TimeoutURL,
@@ -100,13 +100,13 @@ func (c *Client) B2C(ctx context.Context, r B2CRequest) (B2CAccepted, error) {
 	if err != nil {
 		return B2CAccepted{}, err
 	}
-	if err := c.accepted(path, status, raw); err != nil {
+	if err := c.accepted(path, ans); err != nil {
 		return B2CAccepted{}, err
 	}
 	var out struct {
 		ConversationID string `json:"ConversationID"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil || out.ConversationID == "" {
+	if err := json.Unmarshal(ans.raw, &out); err != nil || out.ConversationID == "" {
 		return B2CAccepted{}, fmt.Errorf("%w: b2c answer without a conversation id", ErrUnavailable)
 	}
 	return B2CAccepted{ConversationID: out.ConversationID}, nil
@@ -120,7 +120,7 @@ func (c *Client) B2CStatus(ctx context.Context, receipt, originator, occasion st
 		return StatusRequest{}, ErrInvalidRequest
 	}
 	const path = "/mpesa/transactionstatus/v1/query"
-	status, raw, err := c.call(ctx, path, map[string]any{
+	r, err := c.call(ctx, path, map[string]any{
 		"Initiator": c.b2c.Initiator, "SecurityCredential": c.b2c.SecurityCredential,
 		"CommandID": "TransactionStatusQuery", "TransactionID": receipt, "OriginalConversationID": originator,
 		"PartyA": c.b2c.ShortCode, "IdentifierType": "4", "ResultURL": c.b2c.StatusResultURL,
@@ -129,14 +129,14 @@ func (c *Client) B2CStatus(ctx context.Context, receipt, originator, occasion st
 	if err != nil {
 		return StatusRequest{}, err
 	}
-	if err := c.accepted(path, status, raw); err != nil {
+	if err := c.accepted(path, r); err != nil {
 		return StatusRequest{}, err
 	}
 	var out struct {
 		OriginatorConversationID string `json:"OriginatorConversationID"`
 		ConversationID           string `json:"ConversationID"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil || out.OriginatorConversationID == "" {
+	if err := json.Unmarshal(r.raw, &out); err != nil || out.OriginatorConversationID == "" {
 		return StatusRequest{}, fmt.Errorf("%w: status answer without a conversation id", ErrUnavailable)
 	}
 	return StatusRequest{OriginatorConversationID: out.OriginatorConversationID, ConversationID: out.ConversationID}, nil
