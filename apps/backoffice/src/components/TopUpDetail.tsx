@@ -4,7 +4,7 @@ import { useSession } from '../context'
 import { eat, kes, msisdn } from '../format'
 import { useLoad } from '../hooks'
 import { can } from '../roles'
-import type { CallbackView, Recheck, TopUpDetail } from '../types'
+import type { CallbackView, Recheck, TopUpDetail, TopUpVerification } from '../types'
 import { Loaded, Mono, Pill, type Tone } from './ui'
 import { useConfirmedAction } from './useConfirmedAction'
 import { Button } from '@/components/ui/button'
@@ -146,6 +146,11 @@ export function TopUpDetailSheet({ id, onClose, onChanged }: { id: string | null
                     {d.raw_callback ? <Raw label="Raw callback" value={d.raw_callback} /> : null}
                   </dl>
                 </Section>
+                {d.verification ? (
+                  <Section title="Verification">
+                    <Verification v={d.verification} status={d.status} />
+                  </Section>
+                ) : null}
                 <Section title="What happened">
                   {d.events.length === 0 ? <p className="text-sm text-muted-foreground">No audit records.</p> : (
                     <ol className="grid gap-2 text-sm">
@@ -240,6 +245,43 @@ function Row({ k, children }: { k: string; children: React.ReactNode }) {
       <dt className="text-muted-foreground">{k}</dt>
       <dd className="m-0 min-w-0 break-words font-medium">{children}</dd>
     </div>
+  )
+}
+
+/** What each verification result means, for an operator. */
+export const verifyResults: Record<string, [Tone, string]> = {
+  pending: ['pending', 'M-Pesa: not finished yet'],
+  paid: ['success', 'M-Pesa: paid'],
+  failed: ['neutral', 'M-Pesa: not paid'],
+  waiting_callback: ['pending', 'Waiting for Safaricom’s callback (sandbox: no status query)'],
+  query_budget_spent: ['warning', 'Query budget spent: waiting for the deadline'],
+  throttled: ['warning', 'Daraja throttled the query (429)'],
+  unavailable: ['warning', 'Daraja unavailable (5xx)'],
+  not_sent: ['warning', 'Held back here (limiter or open circuit)'],
+  outcome_unknown: ['warning', 'No answer from Daraja (timeout)'],
+  auth: ['error', 'Daraja refused our credentials'],
+  rejected: ['neutral', 'Daraja refused the query'],
+}
+
+function Verification({ v, status }: { v: TopUpVerification; status: string }) {
+  const result = v.last_result ? (verifyResults[v.last_result] ?? ['neutral', v.last_result] as [Tone, string]) : null
+  const pending = status === 'initiated' || status === 'stk_sent' || status === 'callback_received'
+  return (
+    <dl className="grid gap-1 text-sm">
+      {v.provider_outage ? (
+        <p className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm dark:border-amber-700 dark:bg-amber-950/40">
+          M-Pesa could not be asked what happened: this top-up’s outcome is <strong>unknown</strong>, not failed. Check the statement before crediting or dismissing it.
+        </p>
+      ) : null}
+      <Row k="Prompt attempted">{v.push_attempted_at ? eat(v.push_attempted_at) : <span className="text-muted-foreground">never</span>}</Row>
+      <Row k="Prompt accepted">{v.prompt_sent_at ? eat(v.prompt_sent_at) : <span className="text-muted-foreground">not by Safaricom</span>}</Row>
+      <Row k="Callback received">{v.callback_received_at ? eat(v.callback_received_at) : <span className="text-muted-foreground">none</span>}</Row>
+      <Row k="Status queries">{v.queries}{v.last_query_at ? <span className="text-muted-foreground"> · last {eat(v.last_query_at)}</span> : null}</Row>
+      <Row k="Last result">{result ? <Pill tone={result[0]}>{result[1]}</Pill> : <span className="text-muted-foreground">nothing yet</span>}</Row>
+      {pending ? <Row k="Next check">{v.next_check_at ? eat(v.next_check_at) : <span className="text-muted-foreground">when the job runs</span>}</Row> : null}
+      <Row k={pending ? 'Expires' : 'Deadline was'}>{eat(v.expires_at)}</Row>
+      {v.settled_at ? <Row k="Settled">{eat(v.settled_at)}</Row> : null}
+    </dl>
   )
 }
 

@@ -581,6 +581,24 @@ export interface TopUpDetail extends TopUpRow {
   jobs: { kind: string; state: string; attempt: number; scheduled_at: string; finalized_at: string | null; last_error?: string }[]
   events: AuditEvent[]
   player: { status: string; kyc_status: string; phone_verified: boolean; email: string | null; balance_kes: number; top_ups: number; credited_kes: number; unconfirmed_count: number }
+  /** how the platform followed the top-up (ADR 0054); absent from an older server */
+  verification?: TopUpVerification
+}
+
+/** How an STK top-up was followed: prompt, callback, status queries, deadline (ADR 0054). */
+export interface TopUpVerification {
+  push_attempted_at: string | null
+  prompt_sent_at: string | null
+  callback_received_at: string | null
+  queries: number
+  last_query_at: string | null
+  /** pending, paid, failed, waiting_callback, query_budget_spent, or a failure: throttled, unavailable, not_sent, outcome_unknown, auth, rejected */
+  last_result: string | null
+  next_check_at: string | null
+  expires_at: string
+  settled_at: string | null
+  /** the last thing learnt was that M-Pesa could not be asked: the outcome is unknown, not failed */
+  provider_outage: boolean
 }
 
 /** What M-Pesa said when an operator asked again (POST /v1/staff/topups/{id}/recheck). */
@@ -654,6 +672,8 @@ export interface SystemState {
   settings: {
     daraja: string
     sandbox_settlement: boolean
+    /** callback (sandbox settlement: the status query is never asked) or status_query; absent from an older server */
+    stk_settlement?: string
     top_up_min_kes: number
     top_up_cooldown_s: number
     buy_goods: boolean
@@ -683,6 +703,10 @@ export interface SystemState {
   top_ups_pending: number
   top_ups_unconfirmed: number
   receipt_claims: number
+  /** pending top-ups whose checks are late: their verify job is not running (absent from an older server) */
+  top_ups_overdue?: number
+  /** the shared limiter in front of Daraja (ADR 0054); null when top-ups are off, absent from an older server */
+  daraja_guard?: { available: boolean; cooldown_s: number; in_flight: number; open_circuits: string[] } | null
 }
 
 /** One player's timeline (GET /v1/staff/players/{id}): what happened to them and their money (owner, 2026-10-31). */

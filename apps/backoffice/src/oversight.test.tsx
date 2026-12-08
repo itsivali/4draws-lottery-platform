@@ -92,6 +92,29 @@ describe('top-up reconciliation', () => {
       expect(post?.body).toEqual({ receipt: 'QJ7XK2M9PL', amount_kes: 1, note: 'statement 31 Oct' })
     })
   })
+
+  it('tells an operator when M-Pesa could not be asked, so an unknown outcome is not mistaken for a failure', async () => {
+    const outage: TopUpDetail = {
+      ...detail, failure_reason: 'provider_unavailable', claimed_receipt: null, claim_status: null, claim: null,
+      verification: {
+        push_attempted_at: '2026-10-30T18:35:00Z', prompt_sent_at: '2026-10-30T18:35:01Z', callback_received_at: null,
+        queries: 6, last_query_at: '2026-10-30T18:48:00Z', last_result: 'unavailable', next_check_at: null,
+        expires_at: '2026-10-30T18:50:00Z', settled_at: '2026-10-30T18:50:01Z', provider_outage: true,
+      },
+    }
+    renderSignedIn(<TopUpsPage />, {
+      roles: ['staff'],
+      route: (_m, url) => url.pathname === '/v1/staff/topups/p-2' ? { status: 200, body: outage } : { status: 200, body: { topups: [claimed], next_before: null } },
+    })
+    const table = await screen.findByRole('table', { name: /Top-ups, newest first/ })
+    await userEvent.click(await within(table).findByRole('button', { name: 'Open top-up p-2' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Top-up' })
+    expect(await within(sheet).findByText(/outcome is/)).toHaveTextContent('M-Pesa could not be asked what happened: this top-up’s outcome is unknown, not failed.')
+    expect(within(sheet).getByText('Daraja unavailable (5xx)')).toBeInTheDocument()
+    expect(within(sheet).getByText('Status queries').nextSibling).toHaveTextContent(/^6/)
+    expect(within(sheet).getByText('Deadline was')).toBeInTheDocument()
+    expect(within(sheet).queryByText('Next check')).not.toBeInTheDocument()
+  })
 })
 
 const operating: OperatingState = {
@@ -104,6 +127,19 @@ const running: AreaSwitch[] = [{ area: 'top-ups', paused: false }, { area: 'tick
 /** Answers the System page's reads: the system state, the operating mode and the money switches. */
 const systemServer = (sys: SystemState, op: OperatingState = operating, switches: AreaSwitch[] = running) => (_m: string, url: URL) =>
   ({ status: 200, body: url.pathname === '/v1/staff/operating' ? op : url.pathname === '/v1/staff/operating/switches' ? { switches } : sys })
+
+describe('daraja limiter on the system page', () => {
+  it('shows an unreachable limiter, a hold after throttling and open circuits', async () => {
+    renderSignedIn(<SystemPage />, { roles: ['staff'], route: systemServer({ ...system, top_ups_overdue: 2, daraja_guard: { available: true, cooldown_s: 4.2, in_flight: 1, open_circuits: ['stk_query'] } }) })
+    expect(await screen.findByText('Holding back 5 s after a 429')).toBeInTheDocument()
+    expect(screen.getByText('stk query: circuit open')).toBeInTheDocument()
+    expect(screen.getByText('Top-ups not being checked')).toBeInTheDocument()
+  })
+  it('says when nothing can reach M-Pesa', async () => {
+    renderSignedIn(<SystemPage />, { roles: ['staff'], route: systemServer({ ...system, daraja_guard: { available: false, cooldown_s: 0, in_flight: 0, open_circuits: [] } }) })
+    expect(await screen.findByText('Unreachable: nothing goes to M-Pesa')).toBeInTheDocument()
+  })
+})
 
 describe('system status', () => {
   it('shows the settings, failing jobs and reconciliations', async () => {
