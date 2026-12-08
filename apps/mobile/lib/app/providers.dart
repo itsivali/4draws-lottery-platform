@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/api/api_client.dart';
 import '../core/api/reachability.dart';
+import '../core/api/streaming_client.dart';
 import '../core/auth/session_manager.dart';
 import '../core/auth/token_store.dart';
 import 'config.dart';
@@ -13,6 +14,13 @@ final appConfigProvider = Provider<AppConfig>((ref) => throw StateError('AppConf
 
 final httpClientProvider = Provider<http.Client>((ref) {
   final c = http.Client();
+  ref.onDispose(c.close);
+  return c;
+});
+
+/// The client for the payment event stream: responses arrive as they are written (Fetch on the web).
+final streamingHttpClientProvider = Provider<http.Client>((ref) {
+  final c = newStreamingClient();
   ref.onDispose(c.close);
   return c;
 });

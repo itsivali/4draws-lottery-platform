@@ -395,6 +395,61 @@ void main() {
     expect(find.text('KES 500'), findsWidgets, reason: 'the whole top-up is credited');
   });
 
+  Future<void> startTopUp(WidgetTester t, FakeBackend backend) async {
+    await t.tap(find.text('Wallet').last);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Top up'));
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextFormField, 'Amount'), '500');
+    await t.tap(find.widgetWithText(FilledButton, 'Continue'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Send M-Pesa prompt'));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  int statusReads(FakeBackend b) => b.requests
+      .where((r) => r.method == 'GET' && r.url.path.startsWith('/v1/payments/') && r.url.path != '/v1/payments/events')
+      .length;
+
+  testWidgets('with the live stream a top-up is credited as M-Pesa confirms it, without waiting for a poll', (t) async {
+    final backend = FakeBackend(balance: 0)
+      ..liveEvents = true
+      ..topUpPendingPolls = null; // only the stream can settle it
+    await pumpApp(t, backend, size: const Size(390, 1600));
+    await startTopUp(t, backend);
+    expect(backend.eventConnections, 1, reason: 'the stream opens while the top-up is followed');
+    expect(find.textContaining('Waiting for M-Pesa'), findsNothing);
+    final reads = statusReads(backend);
+    backend.settleTopUpLive(backend.topUps.keys.single);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('Credited'), findsOneWidget);
+    expect(statusReads(backend), reads, reason: 'the credit came from the stream, not a poll');
+    expect(backend.balance, 500);
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Back to wallet'));
+    await t.pumpAndSettle();
+    expect(backend.openStreams, 0, reason: 'nothing followed, nothing streamed');
+  });
+
+  testWidgets('a dropped stream reconnects and its snapshot brings what happened meanwhile', (t) async {
+    final backend = FakeBackend(balance: 0)
+      ..liveEvents = true
+      ..topUpPendingPolls = null;
+    await pumpApp(t, backend, size: const Size(390, 1600));
+    await startTopUp(t, backend);
+    backend.dropStreams(); // a deploy restarts the server
+    await t.pump();
+    backend.settleTopUpLive(backend.topUps.keys.single); // confirmed while no stream was open
+    await t.pump(const Duration(seconds: 2)); // the app reconnects after a short wait
+    await t.pump(const Duration(milliseconds: 100));
+    expect(backend.eventConnections, 2);
+    expect(find.text('Credited'), findsOneWidget);
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Back to wallet'));
+    await t.pumpAndSettle();
+  });
+
   testWidgets('a top-up M-Pesa never confirms says so, is not left "waiting", and credits nothing', (t) async {
     // 2026-10-30: a real KES 1 sandbox payment sat on "pending" after the M-Pesa message arrived
     final backend = FakeBackend(balance: 0)

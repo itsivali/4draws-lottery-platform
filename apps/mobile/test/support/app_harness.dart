@@ -87,6 +87,7 @@ Future<AppHarness> pumpApp(
     overrides: [
       appConfigProvider.overrideWithValue(AppConfig(apiBaseUrl: Uri.parse('https://api.test'))),
       httpClientProvider.overrideWithValue(backend.client),
+      streamingHttpClientProvider.overrideWithValue(backend.streamingClient),
       tokenStoreProvider.overrideWithValue(MemoryTokenStore()..value = storedRefresh),
       deviceIdentityProvider.overrideWithValue(const DeviceIdentity(platform: 'android', fingerprint: 'fp-test')),
       pendingPurchaseStoreProvider.overrideWithValue(pending),

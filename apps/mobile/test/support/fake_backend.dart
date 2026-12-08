@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -217,6 +218,69 @@ class FakeBackend {
   bool refreshFails = false;
 
   late final http.Client client = MockClient(_handle);
+
+  /// Whether GET /v1/payments/events streams (off: it answers 503 and the app keeps polling).
+  bool liveEvents = false;
+
+  /// How many times the app opened the event stream, and the streams now open.
+  int eventConnections = 0;
+  final _streams = <StreamController<List<int>>>[];
+  int get openStreams => _streams.length;
+
+  /// The client the app streams through (the web's Fetch client, dart:io elsewhere).
+  late final http.Client streamingClient = MockClient.streaming((r, _) async {
+    if (r.url.path != '/v1/payments/events') return http.StreamedResponse(Stream.value(utf8.encode('{}')), 404);
+    if (r.headers['Authorization'] != 'Bearer $access') {
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode(problemJson(401, 'unauthorized', 'Unauthorized')))),
+        401,
+        headers: {'content-type': 'application/problem+json'},
+      );
+    }
+    if (!liveEvents || offline) {
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode(problemJson(503, 'unavailable', 'Unavailable')))),
+        503,
+        headers: {'content-type': 'application/problem+json', 'retry-after': '60'},
+      );
+    }
+    eventConnections++;
+    late final StreamController<List<int>> c;
+    c = StreamController<List<int>>(onCancel: () => _streams.remove(c));
+    _streams.add(c);
+    // the snapshot (oldest first), then ready, as the server does
+    for (final t in topUps.values.toList().reversed) {
+      c.add(_event('payment', t));
+    }
+    c.add(_event('ready', <String, Object?>{}));
+    return http.StreamedResponse(c.stream, 200, headers: {'content-type': 'text/event-stream'});
+  });
+
+  List<int> _event(String name, Object data) => utf8.encode('event: $name\ndata: ${jsonEncode(data)}\n\n');
+
+  /// M-Pesa confirms a top-up now (as [topUpOutcome] says) and the server announces it on every open stream.
+  void settleTopUpLive(String id) {
+    final t = topUps[id]!;
+    final amount = t['amount_requested_kes']! as int;
+    if (topUpOutcome == 'credited') {
+      topUps[id] = topUpJson(id: id, status: 'credited', amount: amount, confirmed: amount);
+      balance += amount;
+      phoneVerified = true;
+    } else {
+      topUps[id] = {...topUpJson(id: id, status: topUpOutcome, amount: amount), 'reason': ?topUpReason};
+    }
+    for (final c in [..._streams]) {
+      c.add(_event('payment', topUps[id]!));
+    }
+  }
+
+  /// The server ends every stream (a deploy restarts the instance): the app reconnects.
+  void dropStreams() {
+    for (final c in [..._streams]) {
+      unawaited(c.close());
+    }
+    _streams.clear();
+  }
 
   static const _json = {'content-type': 'application/json'};
 

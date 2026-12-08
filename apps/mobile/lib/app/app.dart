@@ -61,10 +61,15 @@ class _LotteryAppState extends ConsumerState<LotteryApp> with WidgetsBindingObse
   /// re-read, and a money request still being followed asks again now rather than when its paused timer fires.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && ref.exists(paymentEventsProvider)) {
+      ref.read(paymentEventsProvider).pause(); // the system would cut the stream in the background anyway
+    }
     if (state != AppLifecycleState.resumed) return;
     reconnectFocusedTextField(); // the web drops the field's input while the window is away
     if (_session.status.value != SessionStatus.signedIn) return;
     refreshAll(ref);
+    // the payment stream reconnects if a top-up is being followed; its snapshot catches up on what was missed
+    if (ref.exists(paymentEventsProvider)) ref.read(paymentEventsProvider).resume();
     if (ref.exists(topUpFlowProvider)) ref.read(topUpFlowProvider).flow.resume();
     if (ref.exists(withdrawFlowProvider)) ref.read(withdrawFlowProvider).flow.resume();
   }

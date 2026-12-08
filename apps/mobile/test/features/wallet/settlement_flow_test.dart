@@ -386,4 +386,64 @@ void main() {
       });
     });
   });
+
+  group('live stream', () {
+    test('a change offered by the stream settles the item at once, without a poll', () {
+      fakeAsync((async) {
+        var live = true;
+        final f = SettlementFlow<TopUp>(
+          send: (key) async => topUp('pending'),
+          fetch: (id) async {
+            fetches++;
+            return topUp('pending');
+          },
+          idOf: (t) => t.id,
+          settled: (t) => t.status.settled,
+          streaming: () => live,
+          random: () => 0,
+        );
+        f.submit();
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 29));
+        expect(fetches, 0, reason: 'with the stream live, polling waits 30 s');
+        f.offer(TopUp.fromJson(JsonObject(topUpJson(id: 'other', status: 'credited', confirmed: 1))));
+        expect(f.state.value.stage, SettlementStage.waiting, reason: 'another payment changes nothing here');
+        f.offer(topUp('credited', confirmed: 500));
+        expect(f.state.value.stage, SettlementStage.settled);
+        async.elapse(const Duration(minutes: 5));
+        expect(fetches, 0);
+        live = false;
+        f.dispose();
+      });
+    });
+
+    test('when the stream drops, polling returns to its own pace', () {
+      fakeAsync((async) {
+        var live = true;
+        final f = SettlementFlow<TopUp>(
+          send: (key) async => topUp('pending'),
+          fetch: (id) async {
+            fetches++;
+            return topUp('pending');
+          },
+          idOf: (t) => t.id,
+          settled: (t) => t.status.settled,
+          streaming: () => live,
+          random: () => 0,
+        );
+        f.submit();
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 30));
+        expect(fetches, 1);
+        live = false;
+        async.elapse(const Duration(seconds: 29));
+        expect(fetches, 1, reason: 'the timer set while live runs out first');
+        async.elapse(const Duration(seconds: 1));
+        expect(fetches, 2);
+        async.elapse(const Duration(seconds: 5)); // the backoff's third step
+        expect(fetches, 3, reason: 'then the app polls at its own pace again');
+        f.dispose();
+      });
+    });
+  });
 }
