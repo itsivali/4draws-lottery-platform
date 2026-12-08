@@ -9,6 +9,7 @@ import { PasswordDialog } from './components/PasswordDialog'
 import { MetricsPage } from './pages/Metrics'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AlertWatchProvider, useAlertWatch } from './alertWatch'
+import { counterTone } from './alertTone'
 import { useSession } from './context'
 import { ActivityPage } from './pages/Activity'
 import { AlertsPage } from './pages/Alerts'
@@ -205,6 +206,7 @@ function AppSidebar({ sections }: { sections: Section[] }) {
   const { queue } = useReviewQueue()
   const { open: openAlerts } = useAlertWatch()
   const alerting = openAlerts?.length ?? 0
+  const alertTone = counterTone(openAlerts ?? [])
   const { pathname } = useLocation()
   const { isMobile, setOpenMobile } = useSidebar()
   const close = () => { if (isMobile) setOpenMobile(false) }
@@ -263,14 +265,14 @@ function AppSidebar({ sections }: { sections: Section[] }) {
                               <Icon />
                               <span>{s.label}</span>
                               {s.path === '/kyc' && waiting > 0 ? <span className="sr-only">, {waiting} waiting</span> : null}
-                              {s.path === '/alerts' && alerting > 0 ? <span className="sr-only">, {alerting} open</span> : null}
+                              {s.path === '/alerts' && alerting > 0 ? <span className="sr-only">, {alerting} open{alertTone.needs ? `, ${alertTone.needs}` : ''}</span> : null}
                             </NavLink>
                           </SidebarMenuButton>
                           {s.path === '/kyc' && waiting > 0 ? (
                             <SidebarMenuBadge aria-hidden="true" className="rounded-full bg-primary px-1.5 text-primary-foreground">{waiting}</SidebarMenuBadge>
                           ) : null}
                           {s.path === '/alerts' && alerting > 0 ? (
-                            <SidebarMenuBadge aria-hidden="true" className="rounded-full bg-destructive px-1.5 text-white">{alerting}</SidebarMenuBadge>
+                            <SidebarMenuBadge aria-hidden="true" data-tone={alertTone.tone} className={`rounded-full px-1.5 ${alertTone.className}`}>{alerting}</SidebarMenuBadge>
                           ) : null}
                         </SidebarMenuItem>
                       )

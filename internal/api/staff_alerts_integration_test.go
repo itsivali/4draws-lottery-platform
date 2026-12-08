@@ -103,3 +103,20 @@ func TestStaffAPI_AlertsAreListedByStateKindAndSeverityAndOpenedWithTheirHistory
 		t.Fatalf("unknown: %d %s", r.Code, r.Raw)
 	}
 }
+
+// An admin can send a test to every alert channel and see what each did; other staff cannot (ADR 0056).
+func TestStaffAPI_AnAdminSendsATestAlertAndSeesEachChannel(t *testing.T) {
+	e := setup(t)
+	if r := e.do(t, http.MethodPost, "/v1/staff/alerts/test", e.member(staff.Staff), map[string]any{}); r.Code != http.StatusForbidden {
+		t.Fatalf("staff: %d %s", r.Code, r.Raw)
+	}
+	r := e.do(t, http.MethodPost, "/v1/staff/alerts/test", e.member(staff.Admin), map[string]any{})
+	ch, _ := r.Body["channels"].([]any)
+	if r.Code != http.StatusOK || len(ch) != 1 {
+		t.Fatalf("admin: %d %s", r.Code, r.Raw)
+	}
+	first := ch[0].(map[string]any)
+	if first["channel"] != "log" || first["ok"] != false || first["error"] == nil {
+		t.Fatalf("with no channel configured the result says alerts only reach the log: %s", r.Raw)
+	}
+}

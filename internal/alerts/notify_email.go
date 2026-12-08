@@ -46,12 +46,9 @@ func (Email) Subject(m Message) string {
 }
 
 // Link is the alert's page in the back office.
-func (e Email) Link(id string) string {
-	if e.BackOfficeURL == "" {
-		return ""
-	}
-	return strings.TrimRight(e.BackOfficeURL, "/") + "/alerts?alert=" + url.QueryEscape(id)
-}
+func (e Email) Link(id string) string { return Link(e.BackOfficeURL, id) }
+
+func urlQueryEscape(s string) string { return url.QueryEscape(s) }
 
 // Body is the plain-text message.
 func (e Email) Body(m Message) string {
@@ -128,6 +125,8 @@ func name(n Notifier) string {
 	switch n.(type) {
 	case Webhook, *Webhook:
 		return "webhook"
+	case Telegram, *Telegram:
+		return "telegram"
 	case Email, *Email:
 		return "email"
 	case LogNotifier, *LogNotifier:

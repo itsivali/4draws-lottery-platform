@@ -572,12 +572,17 @@ func (a *App) alertsOn(pool *pgxpool.Pool, ds *draws.Service) *alerts.Service {
 	return alerts.NewService(pool, clk, AlertNotifier(a.cfg, hc), audit.NewWriter(), cfg, checks...)
 }
 
-// AlertNotifier is every configured alert channel: the webhook (ALERT_WEBHOOK_URL), email to ALERT_EMAILS through the
+// AlertNotifier is every configured alert channel: Telegram (ALERT_TELEGRAM_BOT_TOKEN and ALERT_TELEGRAM_CHAT_ID, ADR
+// 0056), the webhook (ALERT_WEBHOOK_URL), email to ALERT_EMAILS through the
 // SMTP server, and the log when there is neither. A channel that fails does not stop the others.
 func AlertNotifier(cfg config.Config, hc *http.Client) alerts.Notifier {
 	var n alerts.Multi
+	if a := cfg.Alerts; a.TelegramToken != "" {
+		n = append(n, alerts.Telegram{Token: a.TelegramToken, ChatID: a.TelegramChatID, Client: hc, BackOfficeURL: cfg.Mail.BackOfficeURL})
+	}
 	if u := cfg.Alerts.WebhookURL; u != "" {
-		n = append(n, alerts.Webhook{URL: u, Client: hc})
+		n = append(n, alerts.Webhook{URL: u, Client: hc, Format: cfg.Alerts.WebhookFormat, Secret: cfg.Alerts.WebhookSecret,
+			BackOfficeURL: cfg.Mail.BackOfficeURL})
 	}
 	if to := cfg.Alerts.Emails; len(to) > 0 {
 		n = append(n, alerts.Email{Sender: mailer(cfg.Mail), To: to, BackOfficeURL: cfg.Mail.BackOfficeURL})
@@ -588,10 +593,13 @@ func AlertNotifier(cfg config.Config, hc *http.Client) alerts.Notifier {
 	return n
 }
 
-// AlertChannels names the channels AlertNotifier sends to, for the System page: "webhook", "email", "webhook, email"
-// or "log".
+// AlertChannels names the channels AlertNotifier sends to, for the System page: "telegram", "webhook", "email", a list
+// of them ("telegram, email"), or "log".
 func AlertChannels(cfg config.Config) string {
 	var names []string
+	if cfg.Alerts.TelegramToken != "" {
+		names = append(names, "telegram")
+	}
 	if cfg.Alerts.WebhookURL != "" {
 		names = append(names, "webhook")
 	}

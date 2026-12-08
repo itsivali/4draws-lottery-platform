@@ -1,5 +1,6 @@
 import { CircleCheck, CircleX, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { AlertTest } from '../components/AlertTest'
 import { JobsPanel } from '../components/Jobs'
 import { OperatingMode } from '../components/OperatingMode'
 import { Switches } from '../components/Switches'
@@ -12,7 +13,7 @@ import { eat, kes } from '../format'
 import { useLoad } from '../hooks'
 import type { SystemState } from '../types'
 
-const channelNames: Record<string, string> = { webhook: 'Webhook', email: 'Email' }
+const channelNames: Record<string, string> = { telegram: 'Telegram', webhook: 'Webhook', email: 'Email' }
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 
@@ -138,6 +139,7 @@ export function SystemPage() {
                       <Row label="Alerts go to">{st.alerts_delivery === 'log' || !st.alerts_delivery ? <Pill tone="warning">Logs only</Pill> : (
                         <span className="flex flex-wrap gap-1">{st.alerts_delivery.split(',').map((c) => c.trim()).filter(Boolean).map((c) => <Pill key={c} tone="success">{channelNames[c] ?? c}</Pill>)}</span>
                       )}</Row>
+                      {admin ? <Row label="Test the channels" help="sends a test to every channel and shows what each did"><AlertTest /></Row> : null}
                       <Row label="Heartbeat"><On on={st.heartbeat} yes="Pinged" no="Not set" /></Row>
                       <Row label="Workers"><span className="capitalize">{st.workers}</span></Row>
                     </dl>

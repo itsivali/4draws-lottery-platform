@@ -79,6 +79,7 @@ const usage = `usage:
   lotteryctl alerts list [-all] [-kind K] [-state open|acknowledged|resolved|all]   (-all is -state all)
   lotteryctl alerts ack -alert ID -note TEXT -operator EMAIL   (stops reminders; closes a payout freeze)
   lotteryctl alerts watch                                (run the checks and send what is due now)
+  lotteryctl alerts test -operator EMAIL                 (send a test to every alert channel; says what each did)
   lotteryctl compliance status                          (the operating mode as recorded, live requests waiting, the latest changes)
   lotteryctl aml rules                      (the monitoring rules as they stand, and whether their thresholds are approved)
   lotteryctl aml scan                       (run the rules now; the worker runs them hourly)
@@ -138,6 +139,7 @@ var flagsOf = map[string][]string{
 	"alerts list":              nil,
 	"alerts ack":               {"alert", "note", "operator"},
 	"alerts watch":             nil,
+	"alerts test":              {"operator"},
 	"staff password":           {"email"},
 	"compliance status":        nil,
 	"aml rules":                nil,
@@ -269,7 +271,7 @@ func run(ctx context.Context, cmd command, out io.Writer) error {
 	case "payouts list", "payouts approve", "payouts reject", "payouts settle-paid", "payouts settle-failed", "payouts retry-prize",
 		"payouts reconcile", "tax batch", "tax file", "tax remit", "tax batches":
 		return payoutsCmd(ctx, cfg, cmd, out)
-	case "alerts list", "alerts ack", "alerts watch":
+	case "alerts list", "alerts ack", "alerts watch", "alerts test":
 		return alertsCmd(ctx, cfg, cmd, out)
 	case "staff password":
 		return staffPassword(ctx, cfg, cmd, os.Stdin, out)
@@ -680,6 +682,8 @@ func alertsCmd(ctx context.Context, cfg config.Config, cmd command, out io.Write
 		res = l.Alerts
 	case "alerts ack":
 		res, err = svc.Acknowledge(ctx, cmd.alert, cmd.operator, cmd.note)
+	case "alerts test":
+		res, err = svc.SendTest(ctx, cmd.operator)
 	case "alerts watch":
 		if err = svc.Watch(ctx); err == nil {
 			var l alerts.Listing

@@ -5,6 +5,8 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,8 +16,16 @@ import (
 // Every channel is optional: without any, alerts are logged (ERROR "alert") and kept in audit.alerts; without a
 // heartbeat, nothing notices a worker that stopped running.
 type Alerts struct {
-	// WebhookURL receives each alert as JSON with a "text" field (a Slack-compatible incoming webhook). It is a secret.
-	WebhookURL string
+	// WebhookURL receives each alert (ALERT_WEBHOOK_URL, a secret): Slack, Discord, a Teams workflow, Google Chat or any
+	// receiver of JSON. WebhookFormat (ALERT_WEBHOOK_FORMAT) overrides the format chosen from the URL's host;
+	// WebhookSecret (ALERT_WEBHOOK_SECRET, a secret) signs generic payloads (ADR 0056).
+	WebhookURL    string
+	WebhookFormat string
+	WebhookSecret string
+	// TelegramToken and TelegramChatID (ALERT_TELEGRAM_BOT_TOKEN, a secret, and ALERT_TELEGRAM_CHAT_ID) send each alert
+	// to a Telegram chat through a bot; both or neither.
+	TelegramToken  string
+	TelegramChatID string
 	// Emails are the on-call addresses (ALERT_EMAILS, comma-separated) that receive each alert as plain text through the
 	// SMTP server of Mail; with no SMTP_HOST the emails are only logged.
 	Emails []string
@@ -63,6 +73,11 @@ func defaultAlertThresholds() AlertThresholds {
 	}
 }
 
+var (
+	telegramTokenRE = regexp.MustCompile(`^[0-9]{5,15}:[A-Za-z0-9_-]{30,64}$`)
+	telegramChatRE  = regexp.MustCompile(`^(-?[0-9]{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$`)
+)
+
 func loadAlerts() (Alerts, error) {
 	a := Alerts{WebhookURL: os.Getenv("ALERT_WEBHOOK_URL"), HeartbeatURL: os.Getenv("ALERT_HEARTBEAT_URL"),
 		KRARemitWarnAfter: 72 * time.Hour, KRARemitDueAfter: 120 * time.Hour, Thresholds: defaultAlertThresholds()}
@@ -74,6 +89,26 @@ func loadAlerts() (Alerts, error) {
 		if err != nil || p.Scheme != "https" || p.Host == "" {
 			return Alerts{}, errors.New("config: ALERT_WEBHOOK_URL and ALERT_HEARTBEAT_URL must be https URLs")
 		}
+	}
+	a.WebhookFormat = strings.ToLower(strings.TrimSpace(os.Getenv("ALERT_WEBHOOK_FORMAT")))
+	if a.WebhookFormat == "auto" {
+		a.WebhookFormat = ""
+	}
+	if a.WebhookFormat != "" && !slices.Contains([]string{"slack", "discord", "teams", "googlechat", "generic"}, a.WebhookFormat) {
+		return Alerts{}, errors.New("config: ALERT_WEBHOOK_FORMAT must be auto, slack, discord, teams, googlechat or generic")
+	}
+	a.WebhookSecret = os.Getenv("ALERT_WEBHOOK_SECRET")
+	if a.WebhookSecret != "" && len(a.WebhookSecret) < 16 {
+		return Alerts{}, errors.New("config: ALERT_WEBHOOK_SECRET must be at least 16 random characters")
+	}
+	a.TelegramToken, a.TelegramChatID = strings.TrimSpace(os.Getenv("ALERT_TELEGRAM_BOT_TOKEN")), strings.TrimSpace(os.Getenv("ALERT_TELEGRAM_CHAT_ID"))
+	switch {
+	case (a.TelegramToken == "") != (a.TelegramChatID == ""):
+		return Alerts{}, errors.New("config: set both ALERT_TELEGRAM_BOT_TOKEN and ALERT_TELEGRAM_CHAT_ID, or neither")
+	case a.TelegramToken != "" && !telegramTokenRE.MatchString(a.TelegramToken):
+		return Alerts{}, errors.New("config: ALERT_TELEGRAM_BOT_TOKEN is not a bot token from @BotFather (digits, a colon, then the secret)")
+	case a.TelegramChatID != "" && !telegramChatRE.MatchString(a.TelegramChatID):
+		return Alerts{}, errors.New("config: ALERT_TELEGRAM_CHAT_ID must be a chat id (such as -1001234567890) or @channelname")
 	}
 	for _, addr := range strings.Split(os.Getenv("ALERT_EMAILS"), ",") {
 		addr = strings.TrimSpace(addr)

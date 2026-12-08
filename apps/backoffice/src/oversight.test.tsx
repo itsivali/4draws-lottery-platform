@@ -141,6 +141,33 @@ describe('daraja limiter on the system page', () => {
   })
 })
 
+describe('testing the alert channels', () => {
+  it('lets an admin send a test and shows what each channel did', async () => {
+    const posts: string[] = []
+    renderSignedIn(<SystemPage />, {
+      roles: ['admin'],
+      route: (method, url) => {
+        if (method === 'POST' && url.pathname === '/v1/staff/alerts/test') {
+          posts.push(url.pathname)
+          return { status: 200, body: { channels: [{ channel: 'telegram', ok: true }, { channel: 'email', ok: false, error: 'alerts: email answered 550' }] } }
+        }
+        return systemServer({ ...system, settings: { ...system.settings, alerts_delivery: 'telegram, email' } })(method, url)
+      },
+    })
+    expect(await screen.findByText('Telegram')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Send a test alert' }))
+    expect(await screen.findByText('Telegram: delivered')).toBeInTheDocument()
+    expect(screen.getByText('Email: not delivered')).toBeInTheDocument()
+    expect(screen.getByText('alerts: email answered 550')).toBeInTheDocument()
+    expect(posts).toHaveLength(1)
+  })
+  it('is not offered to staff who are not admins', async () => {
+    renderSignedIn(<SystemPage />, { roles: ['staff'], route: systemServer(system) })
+    expect(await screen.findByText('Alerts go to')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send a test alert' })).not.toBeInTheDocument()
+  })
+})
+
 describe('system status', () => {
   it('shows the settings, failing jobs and reconciliations', async () => {
     renderSignedIn(<SystemPage />, { roles: ['staff'], route: systemServer(system) })
@@ -331,13 +358,17 @@ describe('system alerts everywhere', () => {
     expect(within(banner).getByText('Payouts reconciliation found mismatches')).toBeInTheDocument()
     expect(within(banner).getByText(/Payouts are frozen/)).toBeInTheDocument()
     const nav = screen.getByRole('navigation', { name: 'Back office' })
-    expect(within(nav).getByRole('link', { name: 'Alerts, 2 open' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: /^Alerts, 2 open, \d pages? not acknowledged$/ })).toBeInTheDocument()
+    const badge = document.querySelector('[data-tone]')
+    expect(badge?.getAttribute('data-tone')).toBe('page') // a soft red tint while a page waits, not a solid block
+    expect(badge?.className).not.toMatch(/(^| )bg-destructive( |$)/)
   })
 
   it('warnings alone are counted but do not take over the page', async () => {
     renderSignedIn(<App />, { roles: ['staff'], route: (_m, url) => url.pathname === '/v1/staff/alerts' ? { status: 200, body: { alerts: [warning] } } : { status: 200, body: {} } })
     const nav = screen.getByRole('navigation', { name: 'Back office' })
-    expect(await within(nav).findByRole('link', { name: 'Alerts, 1 open' })).toBeInTheDocument()
+    expect(await within(nav).findByRole('link', { name: 'Alerts, 1 open, 1 not acknowledged' })).toBeInTheDocument()
+    expect(document.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('warning')
     expect(screen.queryByText('KRA remittance due soon')).not.toBeInTheDocument()
   })
 })
