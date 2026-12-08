@@ -224,6 +224,19 @@ services:
         name: X-Frame-Options
         value: DENY
 
+  # The old domain (tajirika.co.ke, www.tajirika.co.ke; custom domains added in the dashboard) sends every path to the
+  # same path on https://4draws.co.ke with a 301 (docs/runbooks/domain-cutover.md step 8). Render's redirect rules match
+  # paths, not hosts, so this lives apart from lottery-web. It publishes no page: a rule is skipped where a file exists.
+  - type: web
+    name: tajirika-redirect
+    runtime: static
+    buildCommand: "true"
+    staticPublishPath: deploy/tajirika-redirect
+    routes:
+      - type: redirect
+        source: /*
+        destination: https://4draws.co.ke/*
+
   # The staff back office (React) at https://backoffice.4draws.co.ke, against https://api.4draws.co.ke. Staff sign in with
   # Google or Apple: the same client ids as the api's STAFF_GOOGLE_CLIENT_ID / STAFF_APPLE_CLIENT_ID.
   - type: web
