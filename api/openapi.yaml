@@ -3875,6 +3875,39 @@ paths:
         "409": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/alerts/test:
+    post:
+      operationId: staffAlertTest
+      tags: [back-office]
+      summary: Send a test to every alert channel and say what each did
+      description: |
+        Role: `admin`. Each configured channel (telegram, webhook, email) is sent a test message on its own; the answer
+        says which delivered and why the others did not (never a URL or token). With no channel configured the only
+        result is `log`, not delivered. Audited as `alert.test_sent`; 6 an hour per admin. No alert is created.
+      security: [{ staffBearer: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "200":
+          description: What each channel did
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channels]
+                properties:
+                  channels:
+                    type: array
+                    items:
+                      type: object
+                      required: [channel, ok]
+                      properties:
+                        channel: { type: string, enum: [telegram, webhook, email, log, other] }
+                        ok: { type: boolean }
+                        error: { type: string }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
   /v1/staff/alerts/{id}/acknowledge:
     post:
       operationId: staffAlertAcknowledge

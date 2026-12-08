@@ -148,10 +148,18 @@ services:
         sync: false
       - key: DARAJA_SECURITY_CREDENTIAL
         sync: false
-      # Alerts (docs/runbooks/alerts.md, ADR 0025): a Slack-compatible incoming webhook that receives alerts, and a
-      # dead man's switch (healthchecks.io or similar) pinged after every watch. Both secrets; unset means alerts are
-      # only logged and kept in the database, and nothing notices a stopped worker.
+      # Alerts (docs/runbooks/alerts.md, ADR 0025, ADR 0056). Telegram: a bot token from @BotFather (secret) and the
+      # chat it posts to (the runbook says how to find the id). A webhook: Slack, Discord, a Teams workflow, Google Chat or
+      # any JSON receiver (secret; ALERT_WEBHOOK_FORMAT overrides the format chosen from the host, ALERT_WEBHOOK_SECRET
+      # signs generic payloads). A dead man's switch (healthchecks.io or similar) pinged after every watch. All optional:
+      # with none, alerts are only logged and kept in the database. Check them with System -> Send a test alert.
+      - key: ALERT_TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ALERT_TELEGRAM_CHAT_ID
+        sync: false
       - key: ALERT_WEBHOOK_URL
+        sync: false
+      - key: ALERT_WEBHOOK_SECRET
         sync: false
       - key: ALERT_HEARTBEAT_URL
         sync: false

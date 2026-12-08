@@ -271,6 +271,8 @@ func Text(event string, a View) string {
 		b.WriteString("[REMINDER] ")
 	case "escalated":
 		b.WriteString("[ESCALATED] ")
+	case "test":
+		b.WriteString("[TEST] ")
 	}
 	b.WriteString("[" + strings.ToUpper(string(a.Severity)) + "] " + a.Summary + " (" + a.Kind + " " + a.Subject + ", alert " + a.ID + ")")
 	if event != "resolved" && a.FreezesPayouts {

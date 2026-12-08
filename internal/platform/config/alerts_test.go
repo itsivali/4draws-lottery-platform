@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -77,5 +78,47 @@ func TestLoad_AlertEmailsAndThresholds(t *testing.T) {
 				t.Errorf("%s=%s accepted", env[0], env[1])
 			}
 		})
+	}
+}
+
+func TestLoad_TelegramAndWebhookOptions(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x")
+	token := "123456789:" + strings.Repeat("A", 35)
+	t.Setenv("ALERT_TELEGRAM_BOT_TOKEN", " "+token+" ")
+	t.Setenv("ALERT_TELEGRAM_CHAT_ID", "-1001234567890")
+	t.Setenv("ALERT_WEBHOOK_FORMAT", "Discord")
+	t.Setenv("ALERT_WEBHOOK_SECRET", strings.Repeat("s", 16)) // built at runtime: no key-shaped literal
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := cfg.Alerts; a.TelegramToken != token || a.TelegramChatID != "-1001234567890" || a.WebhookFormat != "discord" || a.WebhookSecret == "" {
+		t.Fatalf("%+v", a)
+	}
+	t.Setenv("ALERT_WEBHOOK_FORMAT", "auto")
+	if cfg, err = config.Load(); err != nil || cfg.Alerts.WebhookFormat != "" {
+		t.Fatalf("auto: %q %v", cfg.Alerts.WebhookFormat, err)
+	}
+	for name, env := range map[string][2]string{
+		"token without a chat": {"ALERT_TELEGRAM_CHAT_ID", ""},
+		"not a bot token":      {"ALERT_TELEGRAM_BOT_TOKEN", "my-bot-token"},
+		"a chat name":          {"ALERT_TELEGRAM_CHAT_ID", "my group"},
+		"unknown format":       {"ALERT_WEBHOOK_FORMAT", "pager"},
+		"short secret":         {"ALERT_WEBHOOK_SECRET", "short"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(env[0], env[1])
+			_, err := config.Load()
+			if err == nil {
+				t.Fatalf("%s=%q accepted", env[0], env[1])
+			}
+			if strings.Contains(err.Error(), strings.Repeat("A", 35)) {
+				t.Fatalf("the token is in the error: %v", err)
+			}
+		})
+	}
+	t.Setenv("ALERT_TELEGRAM_CHAT_ID", "@fourdraws_ops")
+	if _, err := config.Load(); err != nil {
+		t.Fatalf("a channel name: %v", err)
 	}
 }

@@ -449,6 +449,7 @@ func TestAlerts_TheDatabaseKeepsWhatWasRaisedAndAcknowledged(t *testing.T) {
 }
 
 func TestWebhookAndHeartbeat(t *testing.T) {
+	alerts.FastRetries(t)
 	ctx := context.Background()
 	var body string
 	status := http.StatusOK
@@ -504,4 +505,48 @@ func openAlerts(svc *alerts.Service) ([]alerts.View, error) {
 func allAlerts(svc *alerts.Service) ([]alerts.View, error) {
 	l, err := svc.List(context.Background(), alerts.Filter{State: alerts.All, Limit: 10})
 	return l.Alerts, err
+}
+
+// A test reaches every channel on its own, says what each did, and is audited; with no channel the log says so.
+func TestSendTest_EveryChannelIsTriedAndTheResultAudited(t *testing.T) {
+	alerts.FastRetries(t)
+	ctx := context.Background()
+	e := setup(t)
+	var got []string
+	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = append(got, string(raw))
+	}))
+	defer ok.Close()
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }))
+	defer broken.Close()
+	svc := alerts.NewService(e.pool, e.clk, alerts.Multi{
+		alerts.Webhook{URL: ok.URL + "/ok", Client: ok.Client(), Format: alerts.FormatSlack},
+		alerts.Webhook{URL: broken.URL + "/gone-secret", Client: broken.Client()},
+	}, audit.NewWriter(), alerts.Config{})
+	res, err := svc.SendTest(ctx, "staff:7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 || !res[0].OK || res[1].OK || !strings.Contains(res[1].Error, "404") || strings.Contains(res[1].Error, "gone-secret") {
+		t.Fatalf("results %+v", res)
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "Test: WARN · alerts.test") || !strings.Contains(got[0], "sent by staff:7") {
+		t.Fatalf("delivered %v", got)
+	}
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit.audit_log WHERE action = 'alert.test_sent' AND actor_id = 'staff:7'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("audited %d %v", n, err)
+	}
+	if open, _ := openAlerts(svc); len(open) != 0 {
+		t.Fatalf("a test made an alert: %v", open)
+	}
+	logOnly := alerts.NewService(e.pool, e.clk, nil, audit.NewWriter(), alerts.Config{})
+	res, err = logOnly.SendTest(ctx, "staff:7")
+	if err != nil || len(res) != 1 || res[0].Channel != "log" || res[0].OK || !strings.Contains(res[0].Error, "ALERT_TELEGRAM_BOT_TOKEN") {
+		t.Fatalf("log only: %+v %v", res, err)
+	}
+	if _, err := svc.SendTest(ctx, ""); err == nil {
+		t.Fatal("an anonymous test")
+	}
 }

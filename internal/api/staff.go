@@ -259,6 +259,7 @@ func (h *handlers) mountStaff(r chi.Router) {
 	r.With(anyStaff).Get("/alerts", h.staffAlerts)
 	r.With(anyStaff).Get("/alerts/{id}", h.staffAlert)
 	r.With(anyStaff).Post("/alerts/{id}/acknowledge", h.staffAlertAck)
+	r.With(admin).Post("/alerts/test", h.staffAlertTest)
 
 	hasGate := h.StaffServices.Gate != nil
 	r.With(anyStaff).Get("/operating", h.needs(hasGate, "Operating mode", h.staffOperating))
@@ -1088,6 +1089,25 @@ func (h *handlers) staffAlertAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, v)
+}
+
+// staffAlertTest sends a test message to every alert channel and says what each did with it (ADR 0056): admins,
+// audited, a few an hour.
+func (h *handlers) staffAlertTest(w http.ResponseWriter, r *http.Request) {
+	if h.StaffServices.Alerts == nil {
+		unavailable(w, "Alerts")
+		return
+	}
+	op := member(r).Operator()
+	if !h.limit(w, r, "alerts-test:"+op, 6, time.Hour) {
+		return
+	}
+	res, err := h.StaffServices.Alerts.SendTest(r.Context(), op)
+	if err != nil {
+		staffError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"channels": res})
 }
 
 func (h *handlers) staffClosures(w http.ResponseWriter, r *http.Request) {

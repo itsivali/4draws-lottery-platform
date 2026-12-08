@@ -1,13 +1,44 @@
 # Runbook: alerts
 
 Every 5 minutes the worker's `alerts.watch` runs the checks below. Each condition becomes **one** alert in
-`audit.alerts` however often it fires. New alerts go to every configured channel: `ALERT_WEBHOOK_URL` (a
-Slack-compatible incoming webhook that gets JSON with a `text` field) and `ALERT_EMAILS` (plain-text email through the
-SMTP server, with a link that opens the alert in the back office). Pages are sent again every hour until someone
+`audit.alerts` however often it fires. New alerts go to every configured channel (below): Telegram, a webhook
+(Slack, Discord, Teams, Google Chat or generic JSON) and email. Pages are sent again every hour until someone
 acknowledges them; warnings are sent once. A warning that waits past its page threshold **escalates**: it becomes a
 page, is sent again, and its details record `escalated_at` (ADR 0025). When an alert's condition clears, it is
 resolved and the resolution is sent too. Without any channel, alerts are logged (`ERROR alert`) and kept in the
 database; the back office's Alerts page shows them either way.
+
+## Channels (ADR 0056)
+
+| Channel | Set on Render | Notes |
+|---|---|---|
+| Telegram | `ALERT_TELEGRAM_BOT_TOKEN` (secret), `ALERT_TELEGRAM_CHAT_ID` | pages ring, everything else arrives silently; a button opens the alert in the back office |
+| Webhook | `ALERT_WEBHOOK_URL` (secret); optional `ALERT_WEBHOOK_FORMAT` (`auto`, `slack`, `discord`, `teams`, `googlechat`, `generic`), `ALERT_WEBHOOK_SECRET` | the format is chosen from the URL's host; generic payloads are signed when a secret is set |
+| Email | `ALERT_EMAILS` and the SMTP settings | plain text with a link |
+
+Any, all or none (then alerts are only logged, and kept on the Alerts page). A timeout, 429 or 5xx is retried within
+seconds; anything still undelivered is sent again at the next watch. **After changing a channel, open System →
+Operations → *Send a test alert*** (admins; or `lotteryctl alerts test -operator EMAIL`): each channel says whether it
+delivered, and why not.
+
+### Setting up Telegram
+1. In Telegram, talk to **@BotFather**: `/newbot`, give it a name (such as *4draws alerts*); it answers with the bot
+   token (`123456789:AA…`). Keep it secret.
+2. Create a group for the on-call people (or use an existing one) and add the bot to it. Send any message in the group.
+3. Find the group's chat id: open `https://api.telegram.org/bot<token>/getUpdates` in a browser and read
+   `"chat":{"id":-100…}` (group ids are negative). For a public channel, `@channelname` works too (make the bot an
+   admin of the channel).
+4. On Render → `lottery-api` → Environment: set `ALERT_TELEGRAM_BOT_TOKEN` and `ALERT_TELEGRAM_CHAT_ID`, save (the
+   service redeploys), then send a test from the System page. "chat not found" means the id is wrong or the bot is not
+   in the group; "Unauthorized" means the token is wrong.
+
+### Verifying a generic webhook's signature
+`X-4draws-Signature` is `sha256=` and the hex HMAC-SHA256, keyed with `ALERT_WEBHOOK_SECRET`, of
+`<X-4draws-Timestamp>.<raw body>`. Reject a signature that does not match, or a timestamp more than five minutes old.
+
+## The back office's Alerts counter
+Indigo once every open alert has been acknowledged; a soft amber tint while a warning waits for someone; a soft red
+tint while a page, or an alert that freezes payouts, is unacknowledged.
 
 ## Every kind of alert
 
