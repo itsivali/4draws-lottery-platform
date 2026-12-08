@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lottery_mobile/core/api/api_failure.dart';
@@ -258,6 +260,130 @@ void main() {
       async.flushMicrotasks();
       expect(f.state.value.retried, isFalse);
       f.dispose();
+    });
+  });
+
+  group('pacing (ADR 0054)', () {
+    TopUp paced(int seconds, {String status = 'pending'}) =>
+        TopUp.fromJson(JsonObject(topUpJson(status: status, nextCheckInS: seconds, stage: 'prompt_sent')));
+
+    SettlementFlow<TopUp> pacedFlow({double jitter = 0, Future<TopUp> Function()? fetchWith}) => SettlementFlow<TopUp>(
+      send: (key) async {
+        sendKeys.add(key);
+        return sendAnswers.removeAt(0) as TopUp;
+      },
+      fetch: (id) async {
+        fetches++;
+        if (fetchWith != null) return fetchWith();
+        return statusAnswers.isEmpty ? paced(10) : statusAnswers.removeAt(0) as TopUp;
+      },
+      idOf: (t) => t.id,
+      settled: (t) => t.status.settled,
+      nextPoll: (t) => t.nextCheckIn,
+      random: () => jitter,
+    );
+
+    test('the app asks again when the server says, not sooner', () {
+      fakeAsync((async) {
+        final f = pacedFlow();
+        sendAnswers.add(paced(10));
+        f.submit();
+        async.flushMicrotasks();
+        async.elapse(const Duration(milliseconds: 9900));
+        expect(fetches, 0);
+        async.elapse(const Duration(milliseconds: 200));
+        expect(fetches, 1);
+        f.dispose();
+      });
+    });
+
+    test('a server pace is held between 2 and 30 seconds', () {
+      fakeAsync((async) {
+        final f = pacedFlow();
+        sendAnswers.add(paced(1));
+        statusAnswers.add(paced(600));
+        f.submit();
+        async.flushMicrotasks();
+        async.elapse(const Duration(milliseconds: 1900));
+        expect(fetches, 0, reason: 'no faster than every 2 s');
+        async.elapse(const Duration(milliseconds: 200));
+        expect(fetches, 1);
+        async.elapse(const Duration(seconds: 29));
+        expect(fetches, 1, reason: 'no slower than every 30 s');
+        async.elapse(const Duration(seconds: 2));
+        expect(fetches, 2);
+        f.dispose();
+      });
+    });
+
+    test('jitter only brings a check forward, by at most a fifth', () {
+      fakeAsync((async) {
+        final f = pacedFlow(jitter: 1);
+        sendAnswers.add(paced(10));
+        f.submit();
+        async.flushMicrotasks();
+        async.elapse(const Duration(milliseconds: 7900));
+        expect(fetches, 0);
+        async.elapse(const Duration(milliseconds: 200));
+        expect(fetches, 1);
+        f.dispose();
+      });
+    });
+
+    test('a manual check while one is in flight does not start a second, and one timer follows', () {
+      fakeAsync((async) {
+        final answers = <Completer<TopUp>>[];
+        var inFlight = 0;
+        var most = 0;
+        final f = pacedFlow(
+          fetchWith: () {
+            inFlight++;
+            most = inFlight > most ? inFlight : most;
+            final c = Completer<TopUp>();
+            answers.add(c);
+            return c.future.whenComplete(() => inFlight--);
+          },
+        );
+        sendAnswers.add(paced(5));
+        f.submit();
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 5)); // the scheduled check starts and hangs
+        expect(fetches, 1);
+        for (var i = 0; i < 5; i++) {
+          f.refresh();
+          f.resume();
+        }
+        async.flushMicrotasks();
+        expect(fetches, 1, reason: 'no request while one is in flight');
+        answers.single.complete(paced(5));
+        async.flushMicrotasks();
+        f.refresh(); // now a manual check is allowed: it replaces the timer
+        async.flushMicrotasks();
+        expect(fetches, 2);
+        answers.last.complete(paced(5));
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 5));
+        expect(fetches, 3, reason: 'one timer, not one per check');
+        expect(most, 1);
+        f.dispose();
+      });
+    });
+
+    test('an unknown outcome stops polling and is flagged for attention', () {
+      fakeAsync((async) {
+        final f = pacedFlow();
+        sendAnswers.add(paced(3));
+        statusAnswers.add(TopUp.fromJson(JsonObject(topUpJson(status: 'unconfirmed', reason: 'mpesa_unavailable'))));
+        f.submit();
+        async.elapse(const Duration(seconds: 4));
+        expect(f.state.value.stage, SettlementStage.settled);
+        expect(f.state.value.item!.needsAttention, isTrue);
+        expect(f.state.value.item!.nextCheckIn, isNull);
+        final n = fetches;
+        async.elapse(const Duration(minutes: 10));
+        expect(fetches, n);
+        f.dispose();
+      });
     });
   });
 }

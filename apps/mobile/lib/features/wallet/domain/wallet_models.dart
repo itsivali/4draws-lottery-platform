@@ -166,6 +166,9 @@ class TopUp {
     required this.createdAt,
     this.claim,
     this.reason,
+    this.stage,
+    this.nextCheckIn,
+    this.needsAttention = false,
   });
 
   factory TopUp.fromJson(JsonObject j) => TopUp(
@@ -179,6 +182,13 @@ class TopUp {
       null => null,
     },
     reason: j.raw['reason'] as String?,
+    stage: j.raw['stage'] as String?,
+    nextCheckIn: switch (j.raw['next_check_in_s']) {
+      final int s when s > 0 => Duration(seconds: s),
+      _ => null,
+    },
+    needsAttention:
+        j.raw['needs_attention'] == true || TopUpStatus.values.byName(j.str('status')) == TopUpStatus.unconfirmed,
   );
 
   final String id;
@@ -195,6 +205,16 @@ class TopUp {
 
   /// The receipt the player gave for a top-up that was not credited, if any.
   final ReceiptClaim? claim;
+
+  /// Where a pending top-up is, finer than [status]: requested (the prompt is being sent), prompt_sent (waiting for
+  /// the player's PIN), confirming (M-Pesa answered; being confirmed). Null from servers before it.
+  final String? stage;
+
+  /// When the server says to ask again about a pending top-up; null once settled and from older servers.
+  final Duration? nextCheckIn;
+
+  /// The outcome is unknown and is being checked: the player may have paid, so another top-up is not invited.
+  final bool needsAttention;
 
   /// Whether the player may give the receipt from their M-Pesa message: settled without being credited, and no
   /// receipt is being checked right now.

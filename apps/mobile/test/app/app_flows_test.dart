@@ -419,6 +419,15 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Not confirmed yet · being checked'), findsOneWidget, reason: 'the history says the same');
     expect(find.text('Pending M-Pesa confirmation'), findsNothing);
+    // starting another top-up: the player is told first that the last one may have been paid (ADR 0054)
+    await t.tap(find.widgetWithText(FilledButton, 'Top up'));
+    await t.pumpAndSettle();
+    expect(find.text('Your last top-up is being checked'), findsOneWidget);
+    expect(find.textContaining('do not pay again'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextFormField, 'Amount'), '200');
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Continue'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('is still being checked: if M-Pesa took that money, do not pay again'), findsOneWidget);
   });
 
   testWidgets('for a top-up M-Pesa never confirmed, the receipt from the M-Pesa message gets it credited', (t) async {

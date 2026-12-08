@@ -43,7 +43,7 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> {
     super.dispose();
   }
 
-  Future<void> _submit(Account account, MoneyFlow<TopUp> m) async {
+  Future<void> _submit(Account account, MoneyFlow<TopUp> m, TopUp? unresolved) async {
     if (!_form.currentState!.validate()) return;
     final amount = int.parse(_amount.text);
     final ok = await confirmAction(
@@ -51,6 +51,8 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> {
       title: 'Top up ${formatKes(amount)}?',
       facts: [('Amount', formatKes(amount)), ('M-Pesa prompt goes to', formatMsisdn(account.msisdn))],
       note:
+          '${unresolved == null ? '' : 'Your top-up of ${formatKes(unresolved.amountRequestedKes)} is still being checked: if M-Pesa took '
+                    'that money, do not pay again; it will be credited. '}'
           'Approve the prompt on your phone with your M-Pesa PIN. Your wallet is credited the full amount once '
           'M-Pesa confirms the payment. Tax is only withheld from prizes.',
       confirmLabel: 'Send M-Pesa prompt',
@@ -89,11 +91,19 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> {
                   return _PendingElsewhere(topUp: pendingOnServer, onTrack: () => m.flow.track(pendingOnServer));
                 }
                 final started = s.stage != SettlementStage.ready && s.stage != SettlementStage.refused;
+                // a recent top-up whose outcome is unknown: the player may already have paid, so say so first
+                final unresolved = topUps.value
+                    ?.where((x) => x.needsAttention && x.claim?.status != ReceiptClaimStatus.confirmed)
+                    .firstOrNull;
                 return Form(
                   key: _form,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (!started && unresolved != null) ...[
+                        _UnresolvedTopUp(topUp: unresolved),
+                        const SizedBox(height: Space.lg),
+                      ],
                       AppCard(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -141,7 +151,7 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> {
                                     BusyButton(
                                       label: 'Continue',
                                       busy: false,
-                                      onPressed: ready ? () => _submit(a, m) : null,
+                                      onPressed: ready ? () => _submit(a, m, unresolved) : null,
                                     ),
                                     if (note != null) ...[const SizedBox(height: Space.sm), note],
                                   ],
@@ -158,6 +168,7 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> {
                             pendingText:
                                 'Approve the M-Pesa prompt on your phone. M-Pesa then confirms it, usually within a '
                                 'minute; if it takes longer we keep checking for up to 15 minutes.',
+                            pendingTextOf: (x) => topUpPendingText(x.stage),
                             describe: (x) => switch (x.status) {
                               TopUpStatus.credited => (
                                 StatusTone.success,
@@ -172,10 +183,15 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> {
                               TopUpStatus.unconfirmed => (
                                 StatusTone.warning,
                                 'Not confirmed yet',
-                                '${x.reason == 'no_reply' ? 'M-Pesa never told us what happened to the prompt. ' : ''}'
+                                '${switch (x.reason) {
+                                      'no_reply' => 'M-Pesa never told us what happened to the prompt. ',
+                                      'mpesa_unavailable' => 'M-Pesa was unavailable, so we could not ask it what happened. ',
+                                      _ => '',
+                                    }}'
                                     'M-Pesa has not confirmed this payment to us. If you got an M-Pesa message for it, '
                                     'the money was taken and we credit it once we have checked the statement; you '
-                                    'will not be charged again. If no money left your M-Pesa, nothing was paid.',
+                                    'will not be charged again, so please do not pay again. If no money left your '
+                                    'M-Pesa, nothing was paid.',
                               ),
                               TopUpStatus.reversed => (
                                 StatusTone.warning,
@@ -235,5 +251,22 @@ class _PendingElsewhere extends StatelessWidget {
         'top-up can start once this one is settled.',
     actionLabel: 'Follow its status',
     onAction: onTrack,
+  );
+}
+
+/// A recent top-up whose outcome is unknown: the player is told before starting another, not stopped from it.
+class _UnresolvedTopUp extends StatelessWidget {
+  const _UnresolvedTopUp({required this.topUp});
+
+  final TopUp topUp;
+
+  @override
+  Widget build(BuildContext context) => InlineBanner(
+    tone: StatusTone.warning,
+    title: 'Your last top-up is being checked',
+    message:
+        'We could not confirm your top-up of ${formatKes(topUp.amountRequestedKes)} with M-Pesa. If money left your '
+        'M-Pesa for it, do not pay again: it will be credited once checked. You can give us its M-Pesa receipt from '
+        'your wallet to speed this up.',
   );
 }

@@ -133,13 +133,22 @@ Map<String, Object?> topUpJson({
   int amount = 500,
   int? confirmed,
   Map<String, Object?>? claim,
+  String? stage,
+  int? nextCheckInS,
+  String? reason,
+  String createdAt = '2026-10-26T09:00:00+03:00',
 }) => {
   'id': id,
   'status': status,
   'amount_requested_kes': amount,
   'amount_confirmed_kes': confirmed,
-  'created_at': '2026-10-26T09:00:00+03:00',
+  'created_at': createdAt,
   'receipt_claim': ?claim,
+  'stage': ?stage,
+  'next_check_in_s': ?nextCheckInS,
+  'reason': ?reason,
+  'settled': status != 'pending',
+  'needs_attention': status == 'unconfirmed',
 };
 
 Map<String, Object?> payoutJson({String id = 'po-1', String status = 'processing', int amount = 400}) => {

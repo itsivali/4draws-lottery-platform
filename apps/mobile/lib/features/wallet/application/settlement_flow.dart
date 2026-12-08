@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -46,16 +47,20 @@ class SettlementState<T> {
 }
 
 /// One money request (a top-up or a withdrawal) from sending to the server's final answer. The server is the only
-/// source of truth: a returned prompt, an elapsed timer or a callback the app saw prove nothing. Polling backs off and
-/// stops after [maxWait]; the player can check again, or leave and come back (the server lists unsettled items).
+/// source of truth: a returned prompt, an elapsed timer or a callback the app saw prove nothing. Polling backs off,
+/// follows the pace the server asks for ([nextPoll]) and stops after [maxWait]; the player can check again, or leave
+/// and come back (the server lists unsettled items). One request at a time and one timer: a manual check while a
+/// poll is in flight does not start a second, and polling never asks Safaricom anything (the API reads its database).
 class SettlementFlow<T> {
   SettlementFlow({
     required this.send,
     required this.fetch,
     required this.idOf,
     required this.settled,
+    this.nextPoll,
     this.maxWait = const Duration(minutes: 3),
-  });
+    double Function()? random,
+  }) : _random = random ?? Random().nextDouble;
 
   static const sendRetries = [Duration(seconds: 1), Duration(seconds: 3), Duration(seconds: 6)];
   static const pollDelays = [
@@ -71,7 +76,15 @@ class SettlementFlow<T> {
   final Future<T> Function(String id) fetch;
   final String Function(T) idOf;
   final bool Function(T) settled;
+
+  /// The wait the server asks for before the next check of an item (null: the app's own backoff, [pollDelays]).
+  final Duration? Function(T)? nextPoll;
   final Duration maxWait;
+  final double Function() _random;
+
+  /// The bounds a server-given wait is held to.
+  static const minPoll = Duration(seconds: 2);
+  static const maxPoll = Duration(seconds: 30);
 
   /// Called once per item when it reaches a final state.
   void Function(T item)? onSettled;
@@ -87,6 +100,7 @@ class SettlementFlow<T> {
   int _polls = 0;
   Duration _waited = Duration.zero;
   bool _disposed = false;
+  bool _polling = false; // a status request is in flight
   String? _reportedSettled;
 
   /// Sends the request once. Ignored while a request is unresolved or already followed.
@@ -123,10 +137,10 @@ class SettlementFlow<T> {
     unawaited(_send());
   }
 
-  /// Asks the server for the latest status now.
+  /// Asks the server for the latest status now (ignored while a check is already in flight: its answer is coming).
   void refresh() {
     final item = state.value.item;
-    if (item == null || state.value.checking) return;
+    if (item == null || state.value.checking || _polling) return;
     _timer?.cancel();
     unawaited(_poll(idOf(item), manual: true));
   }
@@ -179,7 +193,14 @@ class SettlementFlow<T> {
   }
 
   void _schedule(String id) {
-    final wait = pollDelays[_polls < pollDelays.length ? _polls : pollDelays.length - 1];
+    _timer?.cancel(); // never two timers for one item
+    final item = state.value.item;
+    final asked = item == null ? null : nextPoll?.call(item);
+    var wait = asked == null
+        ? pollDelays[_polls < pollDelays.length ? _polls : pollDelays.length - 1]
+        : Duration(milliseconds: asked.inMilliseconds.clamp(minPoll.inMilliseconds, maxPoll.inMilliseconds));
+    // spread over the last fifth of the wait, earlier rather than later, so many apps do not ask in step
+    wait = wait - Duration(milliseconds: (wait.inMilliseconds * 0.2 * _random()).round());
     if (_waited + wait > maxWait) {
       _set(SettlementState(SettlementStage.stillWaiting, item: state.value.item));
       return;
@@ -190,6 +211,16 @@ class SettlementFlow<T> {
   }
 
   Future<void> _poll(String id, {bool manual = false}) async {
+    if (_polling) return;
+    _polling = true;
+    try {
+      await _pollOnce(id, manual: manual);
+    } finally {
+      _polling = false;
+    }
+  }
+
+  Future<void> _pollOnce(String id, {required bool manual}) async {
     if (manual) _set(SettlementState(state.value.stage, item: state.value.item, checking: true));
     try {
       final item = await fetch(id);
