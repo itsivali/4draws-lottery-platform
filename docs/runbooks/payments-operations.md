@@ -68,6 +68,10 @@ warning). The callback is stored and brings the payment's one verify job forward
 Production Daraja answers within seconds; the **sandbox** sends real prompts but often calls back a timeout (1037) for
 an answered prompt, or nothing, and throttles queries routinely.
 
+While a top-up is being followed the app also holds `GET /v1/payments/events` open (ADR 0055): the change shows
+the moment the server settles it, and polling drops to a 30-second safety net. The stream closes when the top-up
+settles or the app goes to the background, and reconnects after deploys; nothing depends on it.
+
 ### Following one top-up
 
 Back office → Top-ups → the row → **Verification**: when the prompt was attempted and accepted, when Safaricom called

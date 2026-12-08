@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'api_failure.dart';
+import 'sse.dart';
 
 /// Supplies access tokens; the session manager implements it.
 abstract interface class AccessTokenSource {
@@ -53,6 +54,53 @@ class ApiClient {
 
   Future<ApiResponse> put(String path, {required String idempotencyKey, Object? body}) =>
       _send('PUT', path, body: body, idempotencyKey: idempotencyKey, authenticated: true);
+
+  /// Opens a server-sent event stream at [path] through [streaming] (a client that does not buffer bodies). It
+  /// answers once the server has accepted the stream (a refused token is refreshed once, as for every request); the
+  /// events then arrive until the server or [streaming] ends them. A refusal is thrown as for any request.
+  Future<Stream<SseEvent>> openEvents(String path, http.Client streaming, {void Function()? onActivity}) async {
+    var token = await _tokens.accessToken();
+    if (token == null) throw const SessionEndedFailure();
+    var res = await _openOnce(path, streaming, token);
+    if (res.statusCode == 401) {
+      await res.stream.drain<void>();
+      token = await _tokens.refreshAfterRejection(token);
+      if (token == null) throw const SessionEndedFailure();
+      res = await _openOnce(path, streaming, token);
+      if (res.statusCode == 401) throw const SessionEndedFailure();
+    }
+    if (res.statusCode != 200) {
+      _decode(await http.Response.fromStream(res).timeout(timeout)); // throws the server's problem
+      throw ProblemFailure(
+        status: res.statusCode,
+        slug: 'http-${res.statusCode}',
+        title: 'Unexpected answer from the server',
+      );
+    }
+    if (!(res.headers['content-type'] ?? '').startsWith('text/event-stream')) {
+      await res.stream.drain<void>();
+      throw MalformedResponseFailure(res.statusCode, 'not an event stream');
+    }
+    return res.stream.transform(sseDecoder(onActivity: onActivity));
+  }
+
+  Future<http.StreamedResponse> _openOnce(String path, http.Client streaming, String token) async {
+    final prefix = baseUrl.path.endsWith('/') ? baseUrl.path.substring(0, baseUrl.path.length - 1) : baseUrl.path;
+    final req = http.Request('GET', baseUrl.replace(path: '$prefix$path'))
+      ..headers['Accept'] = 'text/event-stream'
+      ..headers['Authorization'] = 'Bearer $token';
+    try {
+      final res = await streaming.send(req).timeout(timeout); // until the headers; the body may last minutes
+      onReachability?.call(reached: true);
+      return res;
+    } on TimeoutException catch (e) {
+      onReachability?.call(reached: false);
+      throw NetworkFailure(timedOut: true, cause: e);
+    } on http.ClientException catch (e) {
+      onReachability?.call(reached: false);
+      throw NetworkFailure(cause: e);
+    }
+  }
 
   Future<ApiResponse> _send(
     String method,

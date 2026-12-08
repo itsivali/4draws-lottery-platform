@@ -58,6 +58,7 @@ class SettlementFlow<T> {
     required this.idOf,
     required this.settled,
     this.nextPoll,
+    this.streaming,
     this.maxWait = const Duration(minutes: 3),
     double Function()? random,
   }) : _random = random ?? Random().nextDouble;
@@ -79,6 +80,11 @@ class SettlementFlow<T> {
 
   /// The wait the server asks for before the next check of an item (null: the app's own backoff, [pollDelays]).
   final Duration? Function(T)? nextPoll;
+
+  /// Whether a live event stream is delivering changes now ([offer]): polling then only checks every
+  /// [streamingPoll], in case an event was lost.
+  final bool Function()? streaming;
+  static const streamingPoll = Duration(seconds: 30);
   final Duration maxWait;
   final double Function() _random;
 
@@ -145,6 +151,20 @@ class SettlementFlow<T> {
     unawaited(_poll(idOf(item), manual: true));
   }
 
+  /// A change the live stream delivered: the same answer a poll would have given, so it is applied at once (settling
+  /// the item when final). Ignored unless it is about the item being followed.
+  void offer(T item) {
+    final cur = state.value.item;
+    final s = state.value.stage;
+    if (_disposed || cur == null || idOf(cur) != idOf(item)) return;
+    if (s != SettlementStage.waiting && s != SettlementStage.stillWaiting) return;
+    if (settled(item)) {
+      _settle(item);
+      return;
+    }
+    _set(SettlementState(s, item: item, checking: state.value.checking));
+  }
+
   /// The app is back in the foreground: a paused timer is not waited for.
   void resume() {
     final s = state.value.stage;
@@ -199,6 +219,7 @@ class SettlementFlow<T> {
     var wait = asked == null
         ? pollDelays[_polls < pollDelays.length ? _polls : pollDelays.length - 1]
         : Duration(milliseconds: asked.inMilliseconds.clamp(minPoll.inMilliseconds, maxPoll.inMilliseconds));
+    if ((streaming?.call() ?? false) && wait < streamingPoll) wait = streamingPoll; // events carry the changes
     // spread over the last fifth of the wait, earlier rather than later, so many apps do not ask in step
     wait = wait - Duration(milliseconds: (wait.inMilliseconds * 0.2 * _random()).round());
     if (_waited + wait > maxWait) {
