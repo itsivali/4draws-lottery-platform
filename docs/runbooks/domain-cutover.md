@@ -73,23 +73,31 @@ Until then paybill payments still arrive on the old host, which keeps working.
 - Mail: when a sender on `@4draws.co.ke` exists, change `SMTP_FROM` in the dashboard. Staff accounts keep the email
   addresses they were created with.
 
-## 8. Retire the old domain
+## 8. Retire the old domain (done 2026-12-08)
 
-The API's and the back office's tajirika domains were removed on 2026-12-08 (Render custom domains and the Safaricom
-DNS records), after the paybill addresses were registered on `api.4draws.co.ke` from the back office.
+- **API and back office:** `api.tajirika.co.ke` and `backoffice.tajirika.co.ke` were removed from their Render
+  services and their Safaricom DNS records deleted, after the paybill addresses were registered on
+  `api.4draws.co.ke` from the back office (System → Money → Paybill addresses; Daraja accepted).
+- **Player web app:** `tajirika.co.ke` and `www.tajirika.co.ke` belong to the `tajirika-redirect` static site
+  (`render.yaml`), which answers every path with a 301 to the same path on `https://4draws.co.ke`, query string kept
+  (`www` first redirects to the apex: two hops). Render's redirect rules match paths, not hosts, so this cannot be a
+  rule on `lottery-web`. DNS needed no change: the apex A record is Render's shared address and `www` is a CNAME to
+  the apex.
+- **CORS:** `CORS_ALLOWED_ORIGINS` on `lottery-api` lists only `https://4draws.co.ke`, `https://backoffice.4draws.co.ke`
+  and the two static sites' onrender.com addresses.
 
-The player web app's old addresses redirect: the `tajirika-redirect` static site (`render.yaml`) answers every path on
-`tajirika.co.ke` and `www.tajirika.co.ke` with a 301 to the same path on `https://4draws.co.ke`. Render's redirect
-rules match paths, not hosts, so this cannot be a rule on `lottery-web`. To switch it on (owner, dashboard):
+Check at any time:
 
-1. Merge the change that adds `tajirika-redirect`; the Blueprint creates the site (approve it under Blueprints if the
-   dashboard asks).
-2. Check it on its own address first: `curl -sI https://<tajirika-redirect>.onrender.com/privacy/` must answer
-   `301` with `location: https://4draws.co.ke/privacy/`.
-3. `lottery-web` → Settings → Custom Domains: remove `tajirika.co.ke` and `www.tajirika.co.ke`.
-4. `tajirika-redirect` → Settings → Custom Domains: add `tajirika.co.ke` and `www.tajirika.co.ke`. DNS needs no change
-   (the apex A record is Render's shared address and `www` is a CNAME to the apex); wait for both certificates.
-5. Check: `curl -sI https://tajirika.co.ke/terms/` → `301` to `https://4draws.co.ke/terms/`.
+```sh
+curl -sI https://tajirika.co.ke/terms/ | grep -i '^location'      # https://4draws.co.ke/terms/
+curl -sI https://www.tajirika.co.ke/ | grep -i '^location'        # https://tajirika.co.ke/
+```
 
-Between steps 3 and 4 the old addresses do not answer for a few minutes. Then remove the tajirika origins from
-`CORS_ALLOWED_ORIGINS`, and keep the domain registered for as long as old links and bookmarks matter.
+Still to keep in mind: keep `tajirika.co.ke` registered with Safaricom for as long as old links and bookmarks matter
+(if it lapses the redirects stop); the remaining step 7 items (Search Console change of address, sign-in origins,
+`SMTP_FROM`) are separate.
+
+**Doing it again without the dashboard:** the Blueprint's auto-sync is off, and its *Manual sync* applies the whole of
+`render.yaml` at once, without a preview. Custom domains and environment variables have no Render CLI command; Render's
+API does them (`/v1/services/{id}/custom-domains`, `/v1/services/{id}/env-vars/{key}`), and an environment change
+takes effect at the next deploy.

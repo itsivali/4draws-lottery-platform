@@ -124,6 +124,10 @@ record of those decisions; where it disagrees with the section above, the sectio
   origins. Still to do, in order: register the paybill (C2B) addresses again on the new host; Search Console change
   of address; verify `4draws.co.ke` with the mail provider and move `SMTP_FROM` (it is `4draws
   <noreply@tajirika.co.ke>`); sign-in providers' origins. `docs/runbooks/domain-cutover.md`.
+- **Old domain retired (2026-12-08):** the paybill addresses were registered again on `api.4draws.co.ke` (back office
+  button, PR #25); `api.tajirika.co.ke` and `backoffice.tajirika.co.ke` were removed (Render and DNS);
+  `tajirika.co.ke` and `www.tajirika.co.ke` now 301 to the same path on `4draws.co.ke` through the `tajirika-redirect`
+  static site (PR #26); the tajirika origins left `CORS_ALLOWED_ORIGINS`. Runbook step 8.
 - **Google sign-in for players (2026-11-12):** on, Apple off. `GOOGLE_CLIENT_ID` on `lottery-api` is the OAuth web
   client "4draws web" (origins `https://4draws.co.ke`, `https://tajirika.co.ke`); an Android client "4draws Android
   (upload key)" exists for `ke.co.fourdraws.app` with the upload key's SHA-1. Still the owner's: the Google project's
