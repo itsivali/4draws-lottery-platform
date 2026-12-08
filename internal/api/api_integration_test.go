@@ -43,9 +43,11 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/daraja"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/darajamock"
+	"github.com/itsivali/4draws-lottery-platform/internal/payments/paybill"
 	"github.com/itsivali/4draws-lottery-platform/internal/payouts"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/challenge"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/clock"
+	"github.com/itsivali/4draws-lottery-platform/internal/platform/config"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/crypto"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/idempotency"
@@ -197,7 +199,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 	enq := &kycQueue{}
 	pay := &payQueue{}
 	dmock := darajamock.New(darajamock.Options{ConsumerKey: "ck", ConsumerSecret: "cs", ShortCode: "174379", Passkey: "pk",
-		B2CShortCode: "600992", Initiator: "i", SecurityCredential: "c"})
+		C2BShortCode: "600982", B2CShortCode: "600992", Initiator: "i", SecurityCredential: "c"})
 	darajaCalls := &atomic.Int64{}
 	dm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { darajaCalls.Add(1); dmock.ServeHTTP(w, r) }))
 	t.Cleanup(dm.Close)
@@ -262,12 +264,15 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		Regulator:  regulator.NewService(staffPool, clk, aw, nil),
 		TestCredit: testcredit.NewService(staffPool, sGate, wallet.NewService(ls), aw),
 		Raffle:     raffle.NewService(staffPool, clk, sGate, draws.NewService(staffPool, clk, kr, drawBeacon{}, ls), aw),
-		Gate:       sGate,
-		Members:    staff.NewService(staffPool, clk, staffIDTokens{}, aw, []byte("staff-pepper")),
-		Metrics:    metrics.NewService(staffPool, clk),
-		Finance:    finance.NewService(staffPool, clk, aw),
-		Oversight:  oversight.NewService(staffPool, clk, oversight.Settings{Daraja: "sandbox", SandboxSettlement: true}),
-		RG:         sRG,
+		// the paybill's addresses, registered with the Daraja mock (its paybill is 600982)
+		Paybill: paybill.New(staffPool, dc, aw, config.Payments{BaseURL: config.SandboxURL, C2BShortCode: "600982",
+			CallbackPath: strings.Repeat("h", 24), PublicURL: "https://api.4draws.test"}),
+		Gate:      sGate,
+		Members:   staff.NewService(staffPool, clk, staffIDTokens{}, aw, []byte("staff-pepper")),
+		Metrics:   metrics.NewService(staffPool, clk),
+		Finance:   finance.NewService(staffPool, clk, aw),
+		Oversight: oversight.NewService(staffPool, clk, oversight.Settings{Daraja: "sandbox", SandboxSettlement: true}),
+		RG:        sRG,
 		// the alert watch as the worker runs it, without a channel: tests raise alerts through Watch and read them back
 		Alerts: alerts.NewService(staffPool, clk, nil, aw, alerts.Config{},
 			alerts.TopUpsCheck(staffPool, clk, payments.DefaultExpiry, alerts.DefaultThresholds()),

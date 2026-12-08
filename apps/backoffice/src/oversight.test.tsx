@@ -7,6 +7,7 @@ import { AlertsPage } from './pages/Alerts'
 import { SystemPage } from './pages/System'
 import { TopUpsPage } from './pages/TopUps'
 import { renderSignedIn } from './test/render'
+import type { PaybillStatus } from './components/PaybillRegister'
 import type { Alert, AlertDetail, AreaSwitch, AuditEvent, OperatingState, StaffMember, SystemState, TopUpDetail, TopUpRow } from './types'
 
 const topUp: TopUpRow = {
@@ -126,7 +127,12 @@ const running: AreaSwitch[] = [{ area: 'top-ups', paused: false }, { area: 'tick
 
 /** Answers the System page's reads: the system state, the operating mode and the money switches. */
 const systemServer = (sys: SystemState, op: OperatingState = operating, switches: AreaSwitch[] = running) => (_m: string, url: URL) =>
-  ({ status: 200, body: url.pathname === '/v1/staff/operating' ? op : url.pathname === '/v1/staff/operating/switches' ? { switches } : sys })
+  ({ status: 200, body: url.pathname === '/v1/staff/operating' ? op : url.pathname === '/v1/staff/operating/switches' ? { switches } : url.pathname === '/v1/staff/paybill' ? paybill : sys })
+
+const paybill: PaybillStatus = {
+  shortcode: '600992', environment: 'sandbox',
+  validation_url: 'https://api.4draws.co.ke/hooks/c2b/…/validate', confirmation_url: 'https://api.4draws.co.ke/hooks/c2b/…/confirm',
+}
 
 describe('daraja limiter on the system page', () => {
   it('shows an unreachable limiter, a hold after throttling and open circuits', async () => {
@@ -165,6 +171,45 @@ describe('testing the alert channels', () => {
     renderSignedIn(<SystemPage />, { roles: ['staff'], route: systemServer(system) })
     expect(await screen.findByText('Alerts go to')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Send a test alert' })).not.toBeInTheDocument()
+  })
+})
+
+describe('registering the paybill addresses', () => {
+  const withPaybill = { ...system, settings: { ...system.settings, paybill: true } }
+  it('lets an admin register them on this host and shows what Daraja answered', async () => {
+    const bodies: unknown[] = []
+    renderSignedIn(<SystemPage />, {
+      roles: ['admin'],
+      route: (method, url, body) => {
+        if (method === 'POST' && url.pathname === '/v1/staff/paybill/register') {
+          bodies.push(body)
+          return { status: 200, body: { at: '2026-12-08T17:00:00Z', operator: 'admin@4draws.co.ke', ok: false, error: 'daraja: rejected: code 400.003.02', validation_url: paybill.validation_url, confirmation_url: paybill.confirmation_url } }
+        }
+        return systemServer(withPaybill)(method, url)
+      },
+    })
+    expect(await screen.findByText('Not registered from the back office yet.')).toBeInTheDocument()
+    expect(screen.getByText(paybill.validation_url)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Re-register paybill URLs' }))
+    expect(await screen.findByText('Daraja refused')).toBeInTheDocument()
+    expect(screen.getByText('daraja: rejected: code 400.003.02')).toBeInTheDocument()
+    expect(screen.getByText('refused')).toBeInTheDocument()
+    expect(bodies).toHaveLength(1)
+  })
+  it('asks for the shortcode typed back against production', async () => {
+    renderSignedIn(<SystemPage />, {
+      roles: ['admin'],
+      route: (method, url) => url.pathname === '/v1/staff/paybill' ? { status: 200, body: { ...paybill, environment: 'production' } } : systemServer(withPaybill)(method, url),
+    })
+    const button = await screen.findByRole('button', { name: 'Re-register paybill URLs' })
+    expect(button).toBeDisabled()
+    await userEvent.type(screen.getByRole('textbox', { name: 'Shortcode to confirm' }), '600992')
+    expect(button).toBeEnabled()
+  })
+  it('is not offered to staff who are not admins', async () => {
+    renderSignedIn(<SystemPage />, { roles: ['staff'], route: systemServer(withPaybill) })
+    expect(await screen.findByText('Paybill payments')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Re-register paybill URLs' })).not.toBeInTheDocument()
   })
 })
 

@@ -56,11 +56,11 @@ arrives at `api.4draws.co.ke`), and open the back office.
 ## 6. M-Pesa: register the paybill addresses again
 
 STK callbacks follow `PUBLIC_BASE_URL` on their own. The paybill (C2B) validation and confirmation addresses are
-registered with Safaricom once, so register them again on the new host:
-
-```sh
-go run ./cmd/lotteryctl payments c2b-register   # see docs/runbooks/payments-operations.md
-```
+registered with Safaricom once, so register them again on the new host: back office → **System → Money → Paybill
+addresses → Re-register paybill URLs** (admins). The API registers its own `PUBLIC_BASE_URL` with the credentials it
+already holds; nobody copies a secret. The result and the last attempt show there and in the audit log
+(`paybill.urls_registered` / `paybill.urls_register_failed`). From a shell instead:
+`go run ./cmd/lotteryctl payments c2b-register` (see `docs/runbooks/payments-operations.md`).
 
 Until then paybill payments still arrive on the old host, which keeps working.
 
