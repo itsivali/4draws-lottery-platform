@@ -27,6 +27,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/metrics"
 	"github.com/itsivali/4draws-lottery-platform/internal/oversight"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments"
+	"github.com/itsivali/4draws-lottery-platform/internal/payments/paybill"
 	"github.com/itsivali/4draws-lottery-platform/internal/payouts"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 	"github.com/itsivali/4draws-lottery-platform/internal/raffle"
@@ -80,6 +81,8 @@ type StaffServices struct {
 	TestCredit *testcredit.Service
 	// Raffle is the raffle page: the board, the live draw ceremony, practice draws (ADR 0053); nil answers 503.
 	Raffle *raffle.Service
+	// Paybill registers the paybill's addresses with Daraja from inside the API; nil without a paybill (503).
+	Paybill *paybill.Service
 }
 
 type staffKey struct{}
@@ -261,6 +264,9 @@ func (h *handlers) mountStaff(r chi.Router) {
 	r.With(anyStaff).Post("/alerts/{id}/acknowledge", h.staffAlertAck)
 	r.With(admin).Post("/alerts/test", h.staffAlertTest)
 
+	r.With(admin).Get("/paybill", h.staffPaybill)
+	r.With(admin).Post("/paybill/register", h.staffPaybillRegister)
+
 	hasGate := h.StaffServices.Gate != nil
 	r.With(anyStaff).Get("/operating", h.needs(hasGate, "Operating mode", h.staffOperating))
 	r.With(anyStaff).Post("/operating/stop", h.needs(hasGate, "Operating mode", h.staffOperatingStop))
@@ -366,6 +372,7 @@ func staffError(w http.ResponseWriter, err error) {
 		{finance.ErrRange, m{http.StatusBadRequest, "invalid-range", "The range must run forward and cover at most 366 days"}},
 		{finance.ErrGroup, m{http.StatusBadRequest, "invalid-group", "Group must be day, week or month"}},
 		{finance.ErrTooManyRows, m{http.StatusBadRequest, "too-many-rows", "Too many ledger entries for one file; narrow the range"}},
+		{paybill.ErrConfirmationRequired, m{http.StatusConflict, "confirmation-required", "Type the shortcode to register production addresses"}},
 		{payments.ErrNotFound, m{http.StatusNotFound, "not-found", "Not found"}},
 		{payments.ErrNotReversible, m{http.StatusConflict, "state", "Only a credited payment can be reversed"}},
 		{payments.ErrNotResolvable, m{http.StatusConflict, "state", "Only a settled, uncredited top-up can be resolved"}},
@@ -1108,6 +1115,45 @@ func (h *handlers) staffAlertTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"channels": res})
+}
+
+// staffPaybill says which addresses this API would register for the paybill and how the last registration went.
+func (h *handlers) staffPaybill(w http.ResponseWriter, r *http.Request) {
+	if h.StaffServices.Paybill == nil {
+		unavailable(w, "Paybill")
+		return
+	}
+	st, err := h.StaffServices.Paybill.Status(r.Context())
+	if err != nil {
+		staffError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, st)
+}
+
+// staffPaybillRegister registers the paybill's validation and confirmation addresses on this API's public host, with
+// the credentials the API already holds: admins, audited, a few an hour. Production needs the shortcode typed back.
+func (h *handlers) staffPaybillRegister(w http.ResponseWriter, r *http.Request) {
+	if h.StaffServices.Paybill == nil {
+		unavailable(w, "Paybill")
+		return
+	}
+	var in struct {
+		Confirm string `json:"confirm"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	op := member(r).Operator()
+	if !h.limit(w, r, "paybill-register:"+op, 6, time.Hour) {
+		return
+	}
+	res, err := h.StaffServices.Paybill.Register(r.Context(), op, in.Confirm)
+	if err != nil {
+		staffError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, res)
 }
 
 func (h *handlers) staffClosures(w http.ResponseWriter, r *http.Request) {

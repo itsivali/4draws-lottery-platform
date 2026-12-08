@@ -3908,6 +3908,64 @@ paths:
         "401": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
+  /v1/staff/paybill:
+    get:
+      operationId: staffPaybill
+      tags: [back-office]
+      summary: The paybill addresses this API would register, and the last registration
+      description: |
+        Role: `admin`. The validation and confirmation addresses are built from `PUBLIC_BASE_URL`; the callback secret in
+        them is shown as `…`. `last` is the most recent registration from the audit log, refused or not. 503 without a
+        paybill (`DARAJA_C2B_SHORTCODE`).
+      security: [{ staffBearer: [] }]
+      responses:
+        "200":
+          description: The addresses and the last attempt
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shortcode, environment, validation_url, confirmation_url]
+                properties:
+                  shortcode: { type: string }
+                  environment: { type: string, enum: [sandbox, production] }
+                  validation_url: { type: string }
+                  confirmation_url: { type: string }
+                  last: { $ref: "#/components/schemas/PaybillRegistration" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/paybill/register:
+    post:
+      operationId: staffPaybillRegister
+      tags: [back-office]
+      summary: Register the paybill's addresses with Daraja on this API's host
+      description: |
+        Role: `admin`. Calls Daraja's C2B register-URL API with the credentials the API already holds (ResponseType
+        `Cancelled`: a payment the API cannot validate is refused). A Daraja refusal is answered 200 with `ok: false`
+        and its reason. Against production Daraja the shortcode must be typed back in `confirm` (409
+        `confirmation-required` otherwise): a production shortcode registers once and changing it needs Safaricom.
+        Audited as `paybill.urls_registered` or `paybill.urls_register_failed`; 6 an hour per admin.
+      security: [{ staffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm: { type: string, description: "The shortcode, typed back (production only)" }
+      responses:
+        "200":
+          description: What Daraja answered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaybillRegistration" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/alerts/{id}/acknowledge:
     post:
       operationId: staffAlertAcknowledge
@@ -5299,6 +5357,17 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
   schemas:
+    PaybillRegistration:
+      type: object
+      description: One registration of the paybill's addresses; the callback secret in the addresses is shown as `…`.
+      required: [at, operator, ok, validation_url, confirmation_url]
+      properties:
+        at: { type: string, format: date-time }
+        operator: { type: string }
+        ok: { type: boolean }
+        error: { type: string, description: "Daraja's refusal in safe words" }
+        validation_url: { type: string }
+        confirmation_url: { type: string }
     IdentityDeclaration:
       type: object
       additionalProperties: false

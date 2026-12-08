@@ -2,6 +2,7 @@ import { CircleCheck, CircleX, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { AlertTest } from '../components/AlertTest'
 import { JobsPanel } from '../components/Jobs'
+import { PaybillRegister } from '../components/PaybillRegister'
 import { OperatingMode } from '../components/OperatingMode'
 import { Switches } from '../components/Switches'
 import { useConfirmedAction } from '../components/useConfirmedAction'
@@ -115,6 +116,7 @@ export function SystemPage() {
                       <Row label="Top-up cooldown">{minutes(st.top_up_cooldown_s)}</Row>
                       <Row label="Prompt pays">{st.buy_goods ? 'a till (Buy Goods)' : 'the paybill'}</Row>
                       <Row label="Paybill payments"><On on={st.paybill} /></Row>
+                      {admin && st.paybill ? <Row label="Paybill addresses" help="registers this API's validation and confirmation addresses with Daraja, with the credentials it already holds: after a domain change"><PaybillRegister /></Row> : null}
                       <Row label="Withdrawals (B2C)"><On on={st.payouts} /></Row>
                     </dl>
                   </CardContent>

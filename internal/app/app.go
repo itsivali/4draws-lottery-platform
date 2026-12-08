@@ -44,6 +44,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/daraja"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/darajaguard"
+	"github.com/itsivali/4draws-lottery-platform/internal/payments/paybill"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/paymetrics"
 	"github.com/itsivali/4draws-lottery-platform/internal/payouts"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/challenge"
@@ -346,7 +347,17 @@ func (a *App) staff(ctx context.Context, sh shared, base services) (staff.Authen
 		Regulator:  regulator.NewService(pool, sh.clk, sh.aw, nil),
 		TestCredit: testcredit.NewService(pool, svc.gate, wallet.NewService(ledger.NewStore()), sh.aw),
 		Raffle:     raffle.NewService(pool, sh.clk, svc.gate, svc.draws, sh.aw),
+		Paybill:    paybillService(pool, sh),
 	}, nil
+}
+
+// paybillService registers the paybill's addresses with the API's own Daraja client (through the shared limiter), or
+// is nil without a paybill.
+func paybillService(pool *pgxpool.Pool, sh shared) *paybill.Service {
+	if sh.daraja == nil {
+		return nil
+	}
+	return paybill.New(pool, sh.daraja, sh.aw, sh.cfg.Payments)
 }
 
 // started is when this process started, for the back office's System page.

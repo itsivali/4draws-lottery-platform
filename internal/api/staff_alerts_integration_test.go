@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/itsivali/4draws-lottery-platform/internal/alerts"
@@ -118,5 +119,29 @@ func TestStaffAPI_AnAdminSendsATestAlertAndSeesEachChannel(t *testing.T) {
 	first := ch[0].(map[string]any)
 	if first["channel"] != "log" || first["ok"] != false || first["error"] == nil {
 		t.Fatalf("with no channel configured the result says alerts only reach the log: %s", r.Raw)
+	}
+}
+
+// An admin registers the paybill's addresses on this API's host with the API's own Daraja credentials, sees the
+// result and the last attempt; the callback secret is never shown; other staff cannot.
+func TestStaffAPI_AnAdminRegistersThePaybillAddresses(t *testing.T) {
+	e := setup(t)
+	if r := e.do(t, http.MethodPost, "/v1/staff/paybill/register", e.member(staff.Staff), map[string]any{}); r.Code != http.StatusForbidden {
+		t.Fatalf("staff: %d %s", r.Code, r.Raw)
+	}
+	admin := e.member(staff.Admin)
+	r := e.do(t, http.MethodGet, "/v1/staff/paybill", admin, nil)
+	if r.Code != http.StatusOK || r.Body["shortcode"] != "600982" || r.Body["environment"] != "sandbox" || r.Body["last"] != nil ||
+		r.Body["validation_url"] != "https://api.4draws.test/hooks/c2b/…/validate" {
+		t.Fatalf("status: %d %s", r.Code, r.Raw)
+	}
+	r = e.do(t, http.MethodPost, "/v1/staff/paybill/register", admin, map[string]any{})
+	if r.Code != http.StatusOK || r.Body["ok"] != true || strings.Contains(string(r.Raw), strings.Repeat("h", 24)) {
+		t.Fatalf("register: %d %s", r.Code, r.Raw)
+	}
+	r = e.do(t, http.MethodGet, "/v1/staff/paybill", admin, nil)
+	last, _ := r.Body["last"].(map[string]any)
+	if r.Code != http.StatusOK || last == nil || last["ok"] != true || last["operator"] == "" {
+		t.Fatalf("last: %d %s", r.Code, r.Raw)
 	}
 }

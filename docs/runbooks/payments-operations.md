@@ -183,7 +183,12 @@ for suspense, `payments.c2b_unmatched.reason`: `unknown_account` (the account nu
 
 ### Register the paybill URLs (once per shortcode)
 
-Needs the api's Daraja variables, the three C2B variables, `DARAJA_CALLBACK_TOKEN` and `PUBLIC_BASE_URL` (copy them
+From the back office (preferred): **System → Money → Paybill addresses → Re-register paybill URLs** (admins; 6 an hour).
+The API registers `PUBLIC_BASE_URL/hooks/c2b/<secret>/validate|confirm` with its own Daraja credentials, shows Daraja's
+answer and records it in the audit log; the secret is shown as `…`. Against production Daraja it asks for the shortcode
+to be typed back first. `GET /v1/staff/paybill` and `POST /v1/staff/paybill/register` are the API calls.
+
+From a shell, the command needs the api's Daraja variables, the three C2B variables, `DARAJA_CALLBACK_TOKEN` and `PUBLIC_BASE_URL` (copy them
 from the Render dashboard into your shell; never commit them):
 
 ```sh
