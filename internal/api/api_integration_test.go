@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -170,6 +171,8 @@ type env struct {
 	keys int
 	// header is sent with every request (a test playing the edge, such as Cloudflare's CF-IPCountry)
 	header map[string]string
+	// darajaCalls counts every request made to the Daraja mock
+	darajaCalls *atomic.Int64
 }
 
 type apiDeps = api.Deps
@@ -193,8 +196,10 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 	mock := kyc.NewMock()
 	enq := &kycQueue{}
 	pay := &payQueue{}
-	dm := httptest.NewServer(darajamock.New(darajamock.Options{ConsumerKey: "ck", ConsumerSecret: "cs", ShortCode: "174379", Passkey: "pk",
-		B2CShortCode: "600992", Initiator: "i", SecurityCredential: "c"}))
+	dmock := darajamock.New(darajamock.Options{ConsumerKey: "ck", ConsumerSecret: "cs", ShortCode: "174379", Passkey: "pk",
+		B2CShortCode: "600992", Initiator: "i", SecurityCredential: "c"})
+	darajaCalls := &atomic.Int64{}
+	dm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { darajaCalls.Add(1); dmock.ServeHTTP(w, r) }))
 	t.Cleanup(dm.Close)
 	dc, err := daraja.New(daraja.Config{BaseURL: dm.URL, ConsumerKey: "ck", ConsumerSecret: "cs", ShortCode: "174379", Passkey: "pk",
 		CallbackURL: "http://api/hooks/mpesa/stk/" + callbackPath}, dm.Client(), clk)
@@ -310,7 +315,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 	enq.process = func(ctx context.Context, id string) error { return deps.KYC.Process(ctx, id) }
 	t.Cleanup(srv.Close)
 	t.Cleanup(live.Close) // before srv.Close (cleanups run last-in first-out), so open streams end
-	return &env{pool: pool, clk: clk, kyc: mock, vk: vk, srv: srv, live: live, enq: enq, pay: pay, staff: staffAuth, deps: deps, mail: mailbox}
+	return &env{pool: pool, clk: clk, kyc: mock, vk: vk, srv: srv, live: live, enq: enq, pay: pay, staff: staffAuth, deps: deps, mail: mailbox, darajaCalls: darajaCalls}
 }
 
 type resp struct {
@@ -800,6 +805,51 @@ func TestAPI_TopUpStartsAPushAndOnlyItsOwnerCanSeeIt(t *testing.T) {
 	}
 }
 
+// Reading a top-up is read-only: however often the app asks, Daraja is not asked and no verification starts. The
+// answer says where the top-up is, whether to keep asking and when.
+func TestAPI_ReadingATopUpNeverCallsDarajaAndSaysWhenToAskAgain(t *testing.T) {
+	e := setup(t)
+	a := e.signIn(t)
+	e.verified(t, a)
+	r := e.do(t, http.MethodPost, "/v1/payments/topups", a.access, map[string]any{"amount_kes": 150})
+	if r.Code != http.StatusAccepted || r.Body["stage"] != "requested" || r.Body["settled"] != false || r.Body["needs_attention"] != false {
+		t.Fatalf("top-up: %d %s", r.Code, r.Raw)
+	}
+	id, _ := r.Body["id"].(string)
+	jobs := len(e.pay.jobs)
+	calls := e.darajaCalls.Load()
+	for range 25 {
+		r = e.do(t, http.MethodGet, "/v1/payments/"+id, a.access, nil)
+		if r.Code != http.StatusOK {
+			t.Fatalf("get: %d %s", r.Code, r.Raw)
+		}
+	}
+	if n := e.darajaCalls.Load() - calls; n != 0 {
+		t.Fatalf("reading a top-up made %d Daraja requests", n)
+	}
+	if len(e.pay.jobs) != jobs {
+		t.Fatalf("reading a top-up enqueued jobs: %v", e.pay.jobs[jobs:])
+	}
+	if r.Body["next_check_in_s"] != float64(3) || r.Body["expires_at"] == nil || r.Body["status"] != "pending" {
+		t.Fatalf("pending top-up: %s", r.Raw)
+	}
+	if r.Raw != "" && strings.Contains(r.Raw, "checkout") {
+		t.Fatalf("the player sees Daraja's identifiers: %s", r.Raw)
+	}
+	e.clk.Advance(3 * time.Minute)
+	if r := e.do(t, http.MethodGet, "/v1/payments/"+id, a.access, nil); r.Body["next_check_in_s"] != float64(15) {
+		t.Fatalf("later: %s", r.Raw)
+	}
+	if _, err := e.pool.Exec(context.Background(), `UPDATE payments.payments SET status = 'unconfirmed', failure_reason = 'provider_unavailable' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	r = e.do(t, http.MethodGet, "/v1/payments/"+id, a.access, nil)
+	if r.Body["status"] != "unconfirmed" || r.Body["settled"] != true || r.Body["needs_attention"] != true ||
+		r.Body["reason"] != "mpesa_unavailable" || r.Body["next_check_in_s"] != nil || r.Body["stage"] != "unconfirmed" {
+		t.Fatalf("unconfirmed: %s", r.Raw)
+	}
+}
+
 func TestAPI_TopUpErrorMapping(t *testing.T) {
 	e := setup(t)
 	s := e.signIn(t)
@@ -853,6 +903,43 @@ func TestAPI_STKCallbackNeedsTheSecretPathAndIsAcknowledgedWithoutAnIdempotencyK
 	}
 	if code, _ := e.callback(t, callbackPath, `<xml/>`); code != http.StatusBadRequest {
 		t.Fatalf("garbage: %d", code)
+	}
+}
+
+// The callback is the edge of the money: an oversized body, a malformed one or a "paid" one without its amount and
+// receipt is refused and stores nothing; a replayed one is acknowledged each time (Safaricom stops resending).
+func TestAPI_STKCallbackRefusesWhatCannotBeTrustedAndAcknowledgesReplays(t *testing.T) {
+	e := setup(t)
+	stored := func() int {
+		var n int
+		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM payments.stk_orphan_callbacks`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for name, body := range map[string]string{
+		"oversized":            `{"Body":{"stkCallback":{"CheckoutRequestID":"ws_CO_big","ResultCode":1032,"ResultDesc":"` + strings.Repeat("x", 70<<10) + `"}}}`,
+		"not json":             `{"Body":`,
+		"no checkout id":       `{"Body":{"stkCallback":{"ResultCode":0}}}`,
+		"paid without receipt": `{"Body":{"stkCallback":{"CheckoutRequestID":"ws_CO_p","ResultCode":0,"CallbackMetadata":{"Item":[{"Name":"Amount","Value":100}]}}}}`,
+		"fractional amount":    `{"Body":{"stkCallback":{"CheckoutRequestID":"ws_CO_f","ResultCode":0,"CallbackMetadata":{"Item":[{"Name":"Amount","Value":10.5},{"Name":"MpesaReceiptNumber","Value":"QJ7XK2M9PL"}]}}}}`,
+	} {
+		if code, raw := e.callback(t, callbackPath, body); code != http.StatusBadRequest || strings.Contains(raw, callbackPath) {
+			t.Errorf("%s: %d %s", name, code, raw)
+		}
+	}
+	if n := stored(); n != 0 {
+		t.Fatalf("%d refused callbacks stored", n)
+	}
+	body := `{"Body":{"stkCallback":{"CheckoutRequestID":"ws_CO_replay","ResultCode":1032,"ResultDesc":"cancelled"}}}`
+	for range 3 {
+		if code, _ := e.callback(t, callbackPath, body); code != http.StatusOK {
+			t.Fatalf("replay: %d", code)
+		}
+	}
+	// a callback for no payment of ours is kept for reconciliation (append-only): each delivery is evidence
+	if n := stored(); n != 3 {
+		t.Fatalf("orphans stored %d, want 3 (append-only evidence of each delivery)", n)
 	}
 }
 

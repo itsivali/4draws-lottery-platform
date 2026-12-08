@@ -8,40 +8,74 @@ SELECT id FROM payments.payments WHERE user_id = $1 AND idempotency_key = $2;
 
 -- name: GetPayment :one
 SELECT id, user_id, status, amount_requested_kes, amount_confirmed_kes, msisdn, checkout_request_id, mpesa_receipt,
-       raw_callback, failure_reason, result_code, created_at, updated_at
+       raw_callback, failure_reason, result_code, created_at, updated_at, push_attempted_at, callback_received_at,
+       verify_attempts, last_verify_at, last_verify_result, next_verify_at
 FROM payments.payments WHERE id = $1;
 
 -- name: LockPayment :one
 SELECT id, user_id, status, amount_requested_kes, amount_confirmed_kes, msisdn, checkout_request_id, mpesa_receipt,
-       raw_callback, failure_reason, result_code, created_at, updated_at
+       raw_callback, failure_reason, result_code, created_at, updated_at, push_attempted_at, callback_received_at,
+       verify_attempts, last_verify_at, last_verify_result, next_verify_at
 FROM payments.payments WHERE id = $1 FOR UPDATE;
 
 -- name: LockPaymentByCheckout :one
 SELECT id, user_id, status, msisdn, amount_requested_kes, raw_callback FROM payments.payments WHERE checkout_request_id = $1 FOR UPDATE;
 
+-- The push job claims the one attempt a top-up gets before it calls Daraja (ADR 0054): a second worker, a retried job
+-- or a restart finds the marker and never sends a second prompt.
+-- name: ClaimPush :execrows
+UPDATE payments.payments SET push_attempted_at = sqlc.arg(at)::timestamptz, updated_at = sqlc.arg(at)
+ WHERE id = sqlc.arg(id) AND status = 'initiated' AND push_attempted_at IS NULL;
+
 -- name: MarkSTKSent :execrows
 UPDATE payments.payments
    SET status = 'stk_sent', merchant_request_id = sqlc.arg(merchant_request_id),
-       checkout_request_id = sqlc.arg(checkout_request_id), updated_at = sqlc.arg(at)
+       checkout_request_id = sqlc.arg(checkout_request_id), stk_sent_at = sqlc.arg(at)::timestamptz, updated_at = sqlc.arg(at)
  WHERE id = sqlc.arg(id) AND status = 'initiated';
+
+-- One status query per payment at a time (ADR 0054): the verify job and an operator's recheck take this lease before
+-- asking Daraja. It is held only by a pending payment, and lapses on its own if its holder dies.
+-- With scheduled, the lease is taken only when the payment is due (its next check has come, or a callback arrived
+-- since the last query) and its query budget is not spent, read in the same statement: a worker that read the row
+-- before another finished cannot query again on stale data. An operator's recheck passes scheduled = false.
+-- name: TakeVerifyLease :execrows
+UPDATE payments.payments SET verify_lease_until = sqlc.arg(until)::timestamptz
+ WHERE id = sqlc.arg(id) AND status IN ('initiated','stk_sent','callback_received')
+   AND (verify_lease_until IS NULL OR verify_lease_until <= sqlc.arg(now)::timestamptz)
+   AND (NOT sqlc.arg(scheduled)::boolean OR (
+         verify_attempts < sqlc.arg(max_queries)::integer
+         AND (next_verify_at IS NULL OR next_verify_at <= sqlc.arg(now)::timestamptz
+              OR (callback_received_at IS NOT NULL AND (last_verify_at IS NULL OR callback_received_at > last_verify_at)))));
+
+-- Records a verification step: queries counts the status queries made (0 or 1), result what was learnt, next when
+-- the payment is next due to be checked. It releases the lease.
+-- name: NoteVerify :exec
+UPDATE payments.payments
+   SET verify_attempts = verify_attempts + sqlc.arg(queries)::integer,
+       last_verify_at = CASE WHEN sqlc.arg(queries)::integer > 0 THEN sqlc.arg(at)::timestamptz ELSE last_verify_at END,
+       last_verify_result = coalesce(sqlc.narg(result), last_verify_result),
+       next_verify_at = CASE WHEN status IN ('initiated','stk_sent','callback_received') THEN sqlc.narg(next)::timestamptz END,
+       verify_lease_until = NULL
+ WHERE id = sqlc.arg(id);
 
 -- The first callback is kept (ADR 0028): a later one, repeated or forged, cannot replace the amount and receipt it carries.
 -- name: RecordCallback :exec
 UPDATE payments.payments
    SET status = CASE WHEN status IN ('initiated','stk_sent') THEN 'callback_received' ELSE status END,
-       raw_callback = coalesce(raw_callback, sqlc.arg(raw_callback)), updated_at = sqlc.arg(at)
+       raw_callback = coalesce(raw_callback, sqlc.arg(raw_callback)),
+       callback_received_at = coalesce(callback_received_at, sqlc.arg(at)::timestamptz), updated_at = sqlc.arg(at)
  WHERE id = sqlc.arg(id);
 
 -- name: SetPaymentOutcome :exec
 UPDATE payments.payments
    SET status = sqlc.arg(status), failure_reason = sqlc.narg(failure_reason), result_code = sqlc.narg(result_code),
-       updated_at = sqlc.arg(at)
+       settled_at = sqlc.arg(at)::timestamptz, next_verify_at = NULL, verify_lease_until = NULL, updated_at = sqlc.arg(at)
  WHERE id = sqlc.arg(id);
 
 -- name: MarkCredited :exec
 UPDATE payments.payments
    SET status = 'credited', amount_confirmed_kes = sqlc.arg(amount_kes), mpesa_receipt = sqlc.arg(receipt),
-       result_code = 0, updated_at = sqlc.arg(at)
+       result_code = 0, settled_at = sqlc.arg(at)::timestamptz, next_verify_at = NULL, verify_lease_until = NULL, updated_at = sqlc.arg(at)
  WHERE id = sqlc.arg(id);
 
 -- name: ReceiptUsedElsewhere :one
@@ -272,6 +306,15 @@ FROM payments.payments
 WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(lim);
 
+-- The page after the top-up before (the player's own; another's gives nothing).
+-- name: ListPaymentsBefore :many
+SELECT p.id, p.status, p.amount_requested_kes, p.amount_confirmed_kes, p.created_at, p.claimed_receipt, p.claim_status, p.claim_note,
+       p.failure_reason, p.result_code
+FROM payments.payments p, payments.payments b
+WHERE b.id = sqlc.arg(before)::uuid AND b.user_id = sqlc.arg(user_id) AND p.user_id = sqlc.arg(user_id)
+  AND (p.created_at, p.id) < (b.created_at, b.id)
+ORDER BY p.created_at DESC, p.id DESC LIMIT sqlc.arg(lim);
+
 -- name: UnsettledPayments :one
 -- Top-ups of the player still being settled (an account cannot be closed while one may still credit it).
 SELECT count(*)::int FROM payments.payments
@@ -288,7 +331,9 @@ ORDER BY created_at DESC LIMIT 1;
 -- name: GetPaymentDetail :one
 SELECT id, user_id, channel, status, amount_requested_kes, amount_confirmed_kes, msisdn, merchant_request_id,
        checkout_request_id, mpesa_receipt, raw_callback, failure_reason, result_code, reversed_at, reversal_reason,
-       claimed_receipt, claimed_at, claim_status, claim_originator, claim_result, claim_note, created_at, updated_at
+       claimed_receipt, claimed_at, claim_status, claim_originator, claim_result, claim_note, created_at, updated_at,
+       push_attempted_at, stk_sent_at, callback_received_at, verify_attempts, last_verify_at, last_verify_result,
+       next_verify_at, settled_at
 FROM payments.payments WHERE id = $1;
 
 -- name: ClaimReceipt :exec

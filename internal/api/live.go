@@ -61,7 +61,7 @@ func (h *handlers) paymentEvents(w http.ResponseWriter, r *http.Request) {
 	// payment sends a payment unless the client already has exactly this state of it.
 	payment := func(t payments.TopUp) bool {
 		j := toTopUpJSON(t)
-		if prev, ok := sent[j.ID]; ok && prev.Status == j.Status && equalAmount(prev.AmountConfirmedKES, j.AmountConfirmedKES) {
+		if prev, ok := sent[j.ID]; ok && prev.Status == j.Status && prev.Stage == j.Stage && equalAmount(prev.AmountConfirmedKES, j.AmountConfirmedKES) {
 			return true
 		}
 		sent[j.ID] = j

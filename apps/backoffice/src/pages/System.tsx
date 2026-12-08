@@ -60,6 +60,7 @@ export function SystemPage() {
                   { label: 'Top-ups in progress', value: s.top_ups_pending, tone: '', to: '/topups' },
                   { label: 'Unconfirmed top-ups', value: s.top_ups_unconfirmed, tone: s.top_ups_unconfirmed > 0 ? 'text-warning' : '', to: '/topups?status=unconfirmed' },
                   { label: 'Receipts from players to check', value: s.receipt_claims, tone: s.receipt_claims > 0 ? 'text-warning' : '', to: '/topups?claimed=true' },
+                  ...(s.top_ups_overdue ? [{ label: 'Top-ups not being checked', value: s.top_ups_overdue, tone: 'text-destructive', to: '/topups?status=pending' }] : []),
                   { label: 'Tickets sold today', value: s.tickets_today, tone: '', to: '/tickets' },
                   { label: 'Players', value: s.players, tone: '', to: '/players' },
                 ].map((t) => (
@@ -96,7 +97,19 @@ export function SystemPage() {
                       <Row label="M-Pesa (Daraja)">
                         {st.daraja === '' ? <Pill tone="error">Top-ups off</Pill> : st.daraja === 'production' ? <Pill tone="success">Production</Pill> : <Pill tone="warning">{st.daraja === 'sandbox' ? 'Sandbox' : st.daraja}</Pill>}
                       </Row>
-                      <Row label="Sandbox settlement" help={st.sandbox_settlement ? 'settled from Safaricom’s callback; only real payments credit' : undefined}><On on={st.sandbox_settlement} /></Row>
+                      <Row label="Sandbox settlement" help={st.sandbox_settlement ? 'settled from Safaricom’s callback; the status query is never asked; only real payments credit' : undefined}><On on={st.sandbox_settlement} /></Row>
+                      {s.daraja_guard ? (
+                        <Row label="Daraja limiter" help="shared by every instance: rate limits, a hold after throttling, circuits that open after repeated outages">
+                          {!s.daraja_guard.available ? <Pill tone="error">Unreachable: nothing goes to M-Pesa</Pill> : (
+                            <span className="flex flex-wrap gap-1">
+                              {s.daraja_guard.open_circuits.length === 0 && s.daraja_guard.cooldown_s === 0 ? <Pill tone="success">Clear</Pill> : null}
+                              {s.daraja_guard.cooldown_s > 0 ? <Pill tone="warning">Holding back {Math.ceil(s.daraja_guard.cooldown_s)} s after a 429</Pill> : null}
+                              {s.daraja_guard.open_circuits.map((op) => <Pill key={op} tone="warning">{op.replaceAll('_', ' ')}: circuit open</Pill>)}
+                              <span className="text-muted-foreground">{s.daraja_guard.in_flight} in flight</span>
+                            </span>
+                          )}
+                        </Row>
+                      ) : null}
                       <Row label="Smallest top-up">{st.top_up_min_kes > 0 ? kes(st.top_up_min_kes) : 'default'}</Row>
                       <Row label="Top-up cooldown">{minutes(st.top_up_cooldown_s)}</Row>
                       <Row label="Prompt pays">{st.buy_goods ? 'a till (Buy Goods)' : 'the paybill'}</Row>

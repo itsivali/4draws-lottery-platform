@@ -36,6 +36,7 @@ final topUpFlowProvider = Provider<MoneyFlow<TopUp>>((ref) {
             fetch: repo.topUp,
             idOf: (t) => t.id,
             settled: (t) => t.status.settled,
+            nextPoll: (t) => t.nextCheckIn, // the server sets the pace
           )
           ..onSettled = (t) {
             if (t.status == TopUpStatus.credited) ref.read(hapticsProvider).play(HapticEvent.confirmed);

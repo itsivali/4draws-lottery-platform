@@ -109,9 +109,16 @@ services:
       # apps were first tested). The apps read it from GET /v1/wallet, so changing it needs no store release.
       - key: TOP_UP_MIN_KES
         value: '50'
-      # Sandbox settlement (owner, 2026-10-30): the sandbox throttles the status query, so top-ups are settled from
-      # Safaricom's callback; only real payments (paid, with Safaricom's receipt) are credited. The API refuses to start
-      # with this set and production Daraja: delete it when switching (docs/runbooks/payments-operations.md).
+      # Sandbox settlement (owner, 2026-10-30; ADR 0054): the sandbox throttles the status query and answers it
+      # 500.002.1001, so STK top-ups are settled from Safaricom's callback alone and the status query is never asked;
+      # without a callback a top-up is unconfirmed at its 15-minute deadline. Only real payments (paid, with Safaricom's
+      # receipt) are credited. The API refuses to start with this set and production Daraja: delete it when switching
+      # (docs/runbooks/payments-operations.md). The start-up log says `stk_settlement=callback`.
+      #
+      # Optional, unset here so the defaults apply (docs/runbooks/payments-operations.md, "Payment settings"):
+      # STK_QUERY_BACKOFF (30s/4m), STK_QUERY_MAX (8), DARAJA_LIMITS (per-operation rate/burst), DARAJA_MAX_IN_FLIGHT (8),
+      # DARAJA_THROTTLE_COOLDOWN (5s), DARAJA_BREAKER (5/1m/30s). Requests to Daraja are coordinated through Valkey
+      # (VALKEY_ADDR); without it none goes out.
       - key: DARAJA_SANDBOX_SETTLE
         value: 'true'
       - key: DARAJA_CALLBACK_TOKEN

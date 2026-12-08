@@ -150,6 +150,23 @@ func TestAPI_TopUpHistoryListsOnlyTheOwnersTopUpsNewestFirst(t *testing.T) {
 	if r := e.do(t, http.MethodGet, "/v1/payments", other.access, nil); len(r.Body["payments"].([]any)) != 0 {
 		t.Fatalf("another player's top-ups: %s", r.Raw)
 	}
+	// pages: the cursor is the last top-up of a page; another player's cursor finds nothing of theirs
+	first := e.do(t, http.MethodGet, "/v1/payments?limit=1", s.access, nil)
+	next, _ := first.Body["next_before"].(string)
+	if next == "" {
+		t.Fatalf("no cursor: %s", first.Raw)
+	}
+	second := e.do(t, http.MethodGet, "/v1/payments?limit=1&before="+next, s.access, nil)
+	page, _ := second.Body["payments"].([]any)
+	if second.Code != http.StatusOK || len(page) != 1 || page[0].(map[string]any)["amount_requested_kes"] != float64(50) {
+		t.Fatalf("second page: %d %s", second.Code, second.Raw)
+	}
+	if r := e.do(t, http.MethodGet, "/v1/payments?before="+next, other.access, nil); len(r.Body["payments"].([]any)) != 0 {
+		t.Fatalf("another player's cursor: %s", r.Raw)
+	}
+	if r := e.do(t, http.MethodGet, "/v1/payments?before=not-a-uuid", s.access, nil); r.Code != http.StatusOK || len(r.Body["payments"].([]any)) != 0 {
+		t.Fatalf("malformed cursor: %d %s", r.Code, r.Raw)
+	}
 }
 
 func TestAPI_ATopUpWithinTheCooldownIsRefusedWithHowLongToWait(t *testing.T) {

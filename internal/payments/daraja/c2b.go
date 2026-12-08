@@ -73,14 +73,14 @@ func (c *Client) RegisterC2BURLs(ctx context.Context, validationURL, confirmatio
 		return ErrInvalidRequest
 	}
 	const path = "/mpesa/c2b/v1/registerurl"
-	status, raw, err := c.call(ctx, path, map[string]any{
+	r, err := c.call(ctx, path, map[string]any{
 		"ShortCode": c.c2b.ShortCode, "ResponseType": responseType,
 		"ConfirmationURL": confirmationURL, "ValidationURL": validationURL,
 	})
 	if err != nil {
 		return err
 	}
-	return c.accepted(path, status, raw)
+	return c.accepted(path, r)
 }
 
 // SimulateC2B makes the sandbox pay amount into the paybill from msisdn with the given account number, as a customer
@@ -93,14 +93,14 @@ func (c *Client) SimulateC2B(ctx context.Context, amount int64, msisdn, billRef 
 		return fmt.Errorf("%w: simulation exists only in the sandbox", ErrInvalidRequest)
 	}
 	const path = "/mpesa/c2b/v1/simulate"
-	status, raw, err := c.call(ctx, path, map[string]any{
+	r, err := c.call(ctx, path, map[string]any{
 		"ShortCode": c.c2b.ShortCode, "CommandID": "CustomerPayBillOnline", "Amount": amount,
 		"Msisdn": msisdn, "BillRefNumber": billRef,
 	})
 	if err != nil {
 		return err
 	}
-	return c.accepted(path, status, raw)
+	return c.accepted(path, r)
 }
 
 func (c *Client) production() bool {
@@ -109,14 +109,14 @@ func (c *Client) production() bool {
 }
 
 // accepted checks the synchronous answer of an asynchronous Daraja request.
-func (c *Client) accepted(path string, status int, raw []byte) error {
-	if status != http.StatusOK {
-		return c.classify(path, status, raw)
+func (c *Client) accepted(path string, r reply) error {
+	if r.status != http.StatusOK {
+		return c.classify(path, r)
 	}
 	var out struct {
 		ResponseCode string `json:"ResponseCode"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil || out.ResponseCode == "" {
+	if err := json.Unmarshal(r.raw, &out); err != nil || out.ResponseCode == "" {
 		return fmt.Errorf("%w: unreadable %s answer", ErrUnavailable, path)
 	}
 	// "0" means accepted; the sandbox's URL registration answers "00000000" (seen live 2026-10-24)
@@ -140,7 +140,7 @@ func (c *Client) TransactionStatus(ctx context.Context, receipt string) (StatusR
 		return StatusRequest{}, ErrInvalidRequest
 	}
 	const path = "/mpesa/transactionstatus/v1/query"
-	status, raw, err := c.call(ctx, path, map[string]any{
+	r, err := c.call(ctx, path, map[string]any{
 		"Initiator": c.c2b.Initiator, "SecurityCredential": c.c2b.SecurityCredential,
 		"CommandID": "TransactionStatusQuery", "TransactionID": receipt, "OriginalConversationID": "",
 		"PartyA": c.c2b.ShortCode, "IdentifierType": "4", "ResultURL": c.c2b.ResultURL,
@@ -151,14 +151,14 @@ func (c *Client) TransactionStatus(ctx context.Context, receipt string) (StatusR
 	if err != nil {
 		return StatusRequest{}, err
 	}
-	if err := c.accepted(path, status, raw); err != nil {
+	if err := c.accepted(path, r); err != nil {
 		return StatusRequest{}, err
 	}
 	var out struct {
 		OriginatorConversationID string `json:"OriginatorConversationID"`
 		ConversationID           string `json:"ConversationID"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil || out.OriginatorConversationID == "" {
+	if err := json.Unmarshal(r.raw, &out); err != nil || out.OriginatorConversationID == "" {
 		return StatusRequest{}, fmt.Errorf("%w: status answer without a conversation id", ErrUnavailable)
 	}
 	return StatusRequest{OriginatorConversationID: out.OriginatorConversationID, ConversationID: out.ConversationID}, nil

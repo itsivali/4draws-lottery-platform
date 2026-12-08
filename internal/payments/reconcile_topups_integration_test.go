@@ -27,12 +27,21 @@ func paidWithoutCallback(t *testing.T, e *env, user string, amount int64) (payme
 	e.mock.SetNextFault(darajamock.Fault{DropCallback: true})
 	tu := e.topUp(t, user, amount)
 	e.pushAndComplete(t)
-	e.clk.Advance(payments.DefaultExpiry + time.Second)
+	// before the deadline the status query says paid; no callback brings the receipt
+	e.clk.Advance(payments.DefaultVerifyAfter)
 	if _, err := e.svc.Verify(context.Background(), tu.ID); err != nil {
 		t.Fatal(err)
 	}
-	if st, reason := e.status(t, tu.ID); st != "unconfirmed" || reason == nil || *reason != "paid_without_callback" {
-		t.Fatalf("status = %s/%v, want unconfirmed/paid_without_callback", st, reason)
+	e.clk.Advance(payments.DefaultExpiry)
+	if _, err := e.svc.Verify(context.Background(), tu.ID); err != nil {
+		t.Fatal(err)
+	}
+	want := "paid_without_callback"
+	if e.sandbox {
+		want = "no_callback" // the sandbox never asks the status query
+	}
+	if st, reason := e.status(t, tu.ID); st != "unconfirmed" || reason == nil || *reason != want {
+		t.Fatalf("status = %s/%v, want unconfirmed/%s", st, reason, want)
 	}
 	pushes := e.mock.Pushes()
 	return tu, pushes[len(pushes)-1].CheckoutRequestID
@@ -305,7 +314,11 @@ func TestReconcile_RecheckVerifiesAnOrphanAndRecordsWhatMpesaSays(t *testing.T) 
 	// 3. a prompt nobody answered: expiry leaves it unconfirmed; a recheck finds M-Pesa's failure and records it
 	tu3 := e.topUp(t, user, 70)
 	e.run(t)
-	e.clk.Advance(payments.DefaultExpiry + time.Second)
+	e.clk.Advance(payments.DefaultVerifyAfter) // M-Pesa says still pending before the deadline
+	if _, err := e.svc.Verify(context.Background(), tu3.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Advance(payments.DefaultExpiry)
 	if _, err := e.svc.Verify(context.Background(), tu3.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -904,7 +917,7 @@ func TestReconcile_RecheckReportsWhatMpesaCannotSay(t *testing.T) {
 	e.run(t)
 	// before expiry a refused query is asked again later, the top-up left pending
 	e.clk.Advance(payments.DefaultVerifyAfter + time.Second)
-	if d, err := e.svc.Verify(ctx, refused.ID); err != nil || d != payments.DefaultVerifyAfter {
+	if d, err := e.svc.Verify(ctx, refused.ID); err != nil || d != payments.DefaultQueryRetryBase {
 		t.Fatalf("verify before expiry: %v %v", d, err)
 	}
 	if st, _ := e.status(t, refused.ID); st != "stk_sent" {

@@ -54,5 +54,18 @@ String? topUpReasonText(String? reason) => switch (reason) {
     'M-Pesa never told us what happened to the prompt. If no prompt came and no money left your M-Pesa, '
         'nothing was paid.',
   'not_allowed' => 'Your account could not top up when the prompt was due. Open Account for details.',
+  'mpesa_unavailable' =>
+    'M-Pesa was unavailable, so we could not ask it whether this payment went through. It has not failed: we are '
+        'checking it.',
+  _ => null,
+};
+
+/// What a pending top-up is waiting for, from the stage the server reports; null for a stage it does not know.
+String? topUpPendingText(String? stage) => switch (stage) {
+  'requested' => 'Sending the M-Pesa prompt to your phone…',
+  'prompt_sent' =>
+    'Approve the M-Pesa prompt on your phone with your PIN. M-Pesa then confirms it, usually within a minute.',
+  'confirming' =>
+    'M-Pesa has answered. We are confirming the payment before crediting it; this can take a few minutes.',
   _ => null,
 };

@@ -15,6 +15,7 @@ class SettlementStatusView<T> extends StatefulWidget {
     required this.pendingText,
     required this.onDone,
     this.below,
+    this.pendingTextOf,
   });
 
   final SettlementFlow<T> flow;
@@ -24,6 +25,9 @@ class SettlementStatusView<T> extends StatefulWidget {
 
   /// What we are waiting for (e.g. "Approve the M-Pesa prompt on your phone").
   final String pendingText;
+
+  /// What we are waiting for, from the server's latest answer about the item (null: [pendingText]).
+  final String? Function(T item)? pendingTextOf;
   final VoidCallback onDone;
 
   /// Shown under a settled item's text, before the way out: what the player can still do about it.
@@ -36,6 +40,11 @@ class SettlementStatusView<T> extends StatefulWidget {
 class _SettlementStatusViewState<T> extends State<SettlementStatusView<T>> {
   SettlementStage? _announced;
 
+  String _pending(SettlementState<T> s) => switch (s.item) {
+    final T item => widget.pendingTextOf?.call(item) ?? widget.pendingText,
+    null => widget.pendingText,
+  };
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -45,7 +54,7 @@ class _SettlementStatusViewState<T> extends State<SettlementStatusView<T>> {
         if (_announced != s.stage) {
           _announced = s.stage;
           final msg = switch (s.stage) {
-            SettlementStage.waiting => widget.pendingText,
+            SettlementStage.waiting => _pending(s),
             SettlementStage.settled => widget.describe(s.item as T).$2,
             SettlementStage.refused => describeFailure(s.failure!).title,
             _ => null,
@@ -97,7 +106,7 @@ class _SettlementStatusViewState<T> extends State<SettlementStatusView<T>> {
             busy: s.checking || s.stage == SettlementStage.waiting,
             label: 'Pending',
             children: [
-              Text(widget.pendingText, style: t.bodyLarge),
+              Text(_pending(s), style: t.bodyLarge),
               const SizedBox(height: Space.xs),
               Text(
                 s.stage == SettlementStage.stillWaiting

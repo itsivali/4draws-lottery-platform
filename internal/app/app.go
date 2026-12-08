@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/valkey-io/valkey-go"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/itsivali/4draws-lottery-platform/internal/alerts"
 	"github.com/itsivali/4draws-lottery-platform/internal/aml"
@@ -41,6 +43,8 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/oversight"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/daraja"
+	"github.com/itsivali/4draws-lottery-platform/internal/payments/darajaguard"
+	"github.com/itsivali/4draws-lottery-platform/internal/payments/paymetrics"
 	"github.com/itsivali/4draws-lottery-platform/internal/payouts"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/challenge"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/clock"
@@ -86,11 +90,25 @@ type App struct {
 	live      *payments.Live
 	stopLive  context.CancelFunc
 	workers   *river.Client[pgx.Tx]
+	guard     *darajaguard.Guard // nil without Daraja configuration
+	metrics   *paymetrics.Recorder
 }
 
+// Option adjusts how New builds the application.
+type Option func(*options)
+
+type options struct{ meters metric.MeterProvider }
+
+// WithMeterProvider records the application's own metrics (payments, Daraja) in mp; without it they are discarded.
+func WithMeterProvider(mp metric.MeterProvider) Option { return func(o *options) { o.meters = mp } }
+
 // New builds the application. With the API unconfigured it returns an App that serves nothing beyond the probes.
-func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) (*App, error) {
-	a := &App{cfg: cfg, pool: pool}
+func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, opts ...Option) (*App, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	a := &App{cfg: cfg, pool: pool, metrics: paymetrics.New(o.meters)}
 	if !cfg.API.Enabled {
 		return a, nil
 	}
@@ -125,9 +143,15 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) (*App, erro
 	if err != nil {
 		return nil, err
 	}
-	sh := shared{cfg: cfg, clk: clk, hc: hc, keyring: keyring, aw: aw, provider: provider, insertOnly: insertOnly, attestor: attestor}
+	sh := shared{cfg: cfg, clk: clk, hc: hc, keyring: keyring, aw: aw, provider: provider, insertOnly: insertOnly, attestor: attestor, metrics: a.metrics}
 	if p := cfg.Payments; p.Enabled {
 		if sh.daraja, err = NewDaraja(p); err != nil {
+			return nil, err
+		}
+		// every instance's requests to Daraja share one set of limits, cooldowns and circuits in Valkey (ADR 0054)
+		a.guard = darajaguard.New(vk, guardConfig(p, a.metrics))
+		sh.daraja.WithGuard(a.guard).WithObserver(a.metrics)
+		if err := a.metrics.WatchPayments(pool); err != nil {
 			return nil, err
 		}
 	}
@@ -173,6 +197,16 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) (*App, erro
 		SignIn: api.SignInProviders{GoogleClientID: c.SignIn.GoogleClientID, GoogleIOSClientID: c.SignIn.GoogleIOSClientID,
 			AppleClientID: c.SignIn.AppleClientID, AppleBundleID: c.SignIn.AppleBundleID, AndroidPackage: c.SignIn.AndroidPackage},
 	})
+	if p := cfg.Payments; p.Enabled {
+		g := a.guard.Config()
+		// what an operator needs to know which Daraja this is and how top-ups settle; never a credential
+		slog.InfoContext(ctx, "payments configured", "daraja_environment", p.Environment(), "daraja_base_url", p.BaseURL,
+			"stk_settlement", p.STKSettlement(), "sandbox_settle", p.SandboxSettle, "production_allowed", p.AllowProduction,
+			"workers_in_process", cfg.WorkersInProcess, "daraja_guard", "valkey", "daraja_global_rate", g.Global.Rate,
+			"daraja_max_in_flight", g.MaxInFlight, "daraja_throttle_cooldown", g.ThrottleCooldown.String(),
+			"daraja_breaker", strconv.Itoa(g.BreakerFailures)+"/"+g.BreakerWindow.String()+"/"+g.BreakerOpen.String(),
+			"verify_after", payments.DefaultVerifyAfter.String(), "payment_expiry", payments.DefaultExpiry.String())
+	}
 	slog.InfoContext(ctx, "v1 API enabled", "trusted_proxy_header", c.TrustedProxyHeader, "trusted_proxy_hops", c.TrustedProxyHops,
 		"kyc_registry", c.KYCURL != "", "google", c.SignIn.Google(), "apple", c.SignIn.Apple(),
 		"operating_mode", cfg.Operating.Mode, "payments", cfg.Payments.Enabled, "buy_goods", cfg.Payments.TillNumber != "", "paybill", cfg.Payments.C2BEnabled(), "payouts", cfg.Payments.B2CEnabled(), "daraja", cfg.Payments.BaseURL, "sandbox_settle", cfg.Payments.SandboxSettle, "cors_origins", len(c.CORSOrigins), "staff", c.Staff.Enabled, "staff_pool", c.Staff.DatabaseURL != "",
@@ -191,6 +225,7 @@ type shared struct {
 	insertOnly *river.Client[pgx.Tx]
 	daraja     *daraja.Client // nil without Daraja configuration
 	attestor   identity.Attestor
+	metrics    *paymetrics.Recorder
 }
 
 type services struct {
@@ -241,7 +276,9 @@ func buildServices(pool *pgxpool.Pool, sh shared) services {
 	ls := ledger.NewStore()
 	s.payments = payments.NewService(pool, sh.clk, dc, payments.NewRiverEnqueuer(sh.insertOnly), s.identity, s.rg, wallet.NewService(ls), ls, sh.aw,
 		payments.Config{MinTopUpKES: cfg.Payments.MinTopUpKES, SandboxSettle: cfg.Payments.SandboxSettle,
-			TopUpCooldown: cfg.Payments.TopUpCooldown, ShortCode: cfg.Payments.ShortCode}).WithGate(s.gate).WithHolds(s.aml)
+			TopUpCooldown: cfg.Payments.TopUpCooldown, ShortCode: cfg.Payments.ShortCode,
+			QueryRetryBase: cfg.Payments.QueryRetryBase, QueryRetryMax: cfg.Payments.QueryRetryMax, MaxQueries: cfg.Payments.MaxQueries}).
+		WithGate(s.gate).WithHolds(s.aml).WithMetrics(sh.metrics)
 	if p := cfg.Payments; p.C2BEnabled() {
 		s.payments.WithC2B(sh.daraja, payments.C2BConfig{ShortCode: p.C2BShortCode})
 	}
@@ -302,7 +339,7 @@ func (a *App) staff(ctx context.Context, sh shared, base services) (staff.Authen
 	return members, api.StaffServices{
 		Identity: svc.identity, KYC: svc.kyc, Payments: svc.payments, Draws: svc.draws, Payouts: svc.payouts, Tickets: svc.tickets, Jackpots: svc.jackpots, Audit: sh.aw,
 		Alerts: a.alertsOn(pool, svc.draws), Members: members, Finance: finance.NewService(pool, sh.clk, sh.aw), Metrics: metrics.NewService(pool, sh.clk),
-		Oversight: oversight.NewService(pool, sh.clk, oversightSettings(sh.cfg)), Jobs: oversight.NewJobControl(pool, sh.insertOnly, sh.aw), RG: svc.rg, Gate: svc.gate, AML: svc.aml,
+		Oversight: a.withGuardView(oversight.NewService(pool, sh.clk, oversightSettings(sh.cfg))), Jobs: oversight.NewJobControl(pool, sh.insertOnly, sh.aw), RG: svc.rg, Gate: svc.gate, AML: svc.aml,
 		AuditChain: audit.NewChain(pool, sh.clk, audit.ChainKey(sh.cfg.API.AuthKey)),
 		Register:   compliance.NewRegister(pool, sh.clk, sh.aw),
 		Complaints: complaints.NewService(pool, sh.clk, sh.aw),
@@ -335,7 +372,7 @@ func oversightSettings(cfg config.Config) oversight.Settings {
 		workers = "in-process"
 	}
 	return oversight.Settings{
-		Daraja: daraja, SandboxSettlement: p.SandboxSettle, TopUpMinKES: p.MinTopUpKES, TopUpCooldownS: int64(p.TopUpCooldown.Seconds()),
+		Daraja: daraja, SandboxSettlement: p.SandboxSettle, STKSettlement: p.STKSettlement(), TopUpMinKES: p.MinTopUpKES, TopUpCooldownS: int64(p.TopUpCooldown.Seconds()),
 		BuyGoods: p.TillNumber != "", Paybill: p.C2BEnabled(), Payouts: p.B2CEnabled(), Email: cfg.Mail.Enabled(),
 		GoogleSignIn: c.SignIn.Google(), AppleSignIn: c.SignIn.Apple(), Attestation: c.Attestation.Mode, KYCRegistry: c.KYCURL != "",
 		AlertsDelivery: delivery, Heartbeat: cfg.Alerts.HeartbeatURL != "", Workers: workers,
@@ -389,7 +426,7 @@ func NewDaraja(p config.Payments) (*daraja.Client, error) {
 	client, err := daraja.New(daraja.Config{
 		BaseURL: p.BaseURL, ConsumerKey: p.ConsumerKey, ConsumerSecret: p.ConsumerSecret, ShortCode: p.ShortCode,
 		Passkey: p.Passkey, TillNumber: p.TillNumber, CallbackURL: p.CallbackURL(), AllowProduction: p.AllowProduction,
-	}, &http.Client{Timeout: 35 * time.Second}, clock.Wall{})
+	}, daraja.NewHTTPClient(), clock.Wall{})
 	if err != nil {
 		return nil, err
 	}
@@ -408,6 +445,45 @@ func NewDaraja(p config.Payments) (*daraja.Client, error) {
 	}
 	return client, nil
 }
+
+// guardConfig turns the configuration into the shared limiter's; zero values keep the guard's defaults.
+func guardConfig(p config.Payments, rec *paymetrics.Recorder) darajaguard.Config {
+	g := p.Guard
+	c := darajaguard.Config{Environment: p.Environment(), MaxInFlight: g.MaxInFlight, ThrottleCooldown: g.ThrottleCooldown,
+		BreakerFailures: g.BreakerFailures, BreakerWindow: g.BreakerWindow, BreakerOpen: g.BreakerOpen,
+		Ops: map[daraja.Op]darajaguard.Limit{}, OnBreaker: rec.Breaker}
+	for op, r := range g.Limits {
+		l := darajaguard.Limit{Rate: r.PerSecond, Burst: r.Burst}
+		if op == "global" {
+			c.Global = l
+		} else {
+			c.Ops[daraja.Op(op)] = l
+		}
+	}
+	return c
+}
+
+// withGuardView lets the System page show the shared Daraja limiter.
+func (a *App) withGuardView(o *oversight.Service) *oversight.Service {
+	if a.guard == nil {
+		return o
+	}
+	return o.WithGuard(func(ctx context.Context) (oversight.GuardView, error) {
+		st, err := a.guard.State(ctx)
+		if err != nil {
+			return oversight.GuardView{}, err
+		}
+		v := oversight.GuardView{Available: st.Available, CooldownS: st.Cooldown.Seconds(), InFlight: st.InFlight, OpenOps: []string{}}
+		for op := range st.OpenOps {
+			v.OpenOps = append(v.OpenOps, string(op))
+		}
+		slices.Sort(v.OpenOps)
+		return v, nil
+	})
+}
+
+// DarajaGuard is the shared limiter in front of Daraja (nil without Daraja configuration), for diagnostics.
+func (a *App) DarajaGuard() *darajaguard.Guard { return a.guard }
 
 // StartWorkers starts the background job workers (a no-op when the API is not configured).
 func (a *App) StartWorkers(ctx context.Context) error {
@@ -478,7 +554,22 @@ func (a *App) alertsOn(pool *pgxpool.Pool, ds *draws.Service) *alerts.Service {
 	if u := a.cfg.Alerts.HeartbeatURL; u != "" {
 		cfg.Heartbeat = alerts.Heartbeat(u, hc)
 	}
-	return alerts.NewService(pool, clk, AlertNotifier(a.cfg, hc), audit.NewWriter(), cfg, AlertChecks(pool, clk, ds, a.cfg)...)
+	checks := AlertChecks(pool, clk, ds, a.cfg)
+	if a.guard != nil {
+		checks = append(checks, alerts.DarajaGuardCheck(func(ctx context.Context) ([]string, error) {
+			st, err := a.guard.State(ctx)
+			if err != nil {
+				return nil, err
+			}
+			open := make([]string, 0, len(st.OpenOps))
+			for op := range st.OpenOps {
+				open = append(open, string(op))
+			}
+			slices.Sort(open)
+			return open, nil
+		}))
+	}
+	return alerts.NewService(pool, clk, AlertNotifier(a.cfg, hc), audit.NewWriter(), cfg, checks...)
 }
 
 // AlertNotifier is every configured alert channel: the webhook (ALERT_WEBHOOK_URL), email to ALERT_EMAILS through the

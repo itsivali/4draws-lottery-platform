@@ -313,8 +313,13 @@ func (h *handlers) listPayments(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	before := r.URL.Query().Get("before")
+	if len(before) > 64 {
+		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-cursor", "Invalid page cursor", "")
+		return
+	}
 	p, _ := principalFrom(r.Context())
-	list, err := h.Payments.List(r.Context(), p.UserID, limit)
+	list, err := h.Payments.List(r.Context(), p.UserID, limit, before)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -323,7 +328,11 @@ func (h *handlers) listPayments(w http.ResponseWriter, r *http.Request) {
 	for _, t := range list {
 		out = append(out, toTopUpJSON(t))
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"payments": out})
+	var next *string
+	if len(list) == limit && limit > 0 {
+		next = &list[len(list)-1].ID
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"payments": out, "next_before": next})
 }
 
 // nonEmpty is nil for "", so JSON says null rather than an empty string.

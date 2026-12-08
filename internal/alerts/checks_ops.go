@@ -15,8 +15,15 @@ import (
 const (
 	KindJobsFailing     = "jobs.failing"
 	KindDarajaThrottled = "daraja.throttled"
-	KindKYCQueueStale   = "kyc.queue_stale"
-	KindClosureWaiting  = "closure.waiting"
+	// KindDarajaUnavailable: Daraja answered recent status queries with outages (5xx such as 500.002.1001, timeouts):
+	// top-ups wait, then settle unconfirmed at their deadline instead of credited (ADR 0054)
+	KindDarajaUnavailable = "daraja.unavailable"
+	// KindDarajaCircuitOpen: the shared limiter holds an operation back after repeated outages (ADR 0054)
+	KindDarajaCircuitOpen = "daraja.circuit_open"
+	// KindDarajaLimiter: the shared limiter (Valkey) cannot be reached, so every request to Daraja is held back
+	KindDarajaLimiter  = "daraja.limiter_unavailable"
+	KindKYCQueueStale  = "kyc.queue_stale"
+	KindClosureWaiting = "closure.waiting"
 )
 
 // River's tables are made by rivermigrate, outside the sqlc schema, so the job checks read them directly.
@@ -27,15 +34,23 @@ const (
 FROM river.river_job
 WHERE (state = 'discarded' AND finalized_at >= $1) OR (state = 'retryable' AND attempt >= $2)
 GROUP BY kind, state ORDER BY kind, state`
-	throttledSQL = `SELECT count(*)::bigint FROM river.river_job j, unnest(j.errors) AS e
-WHERE j.kind IN ('payments.stk_verify', 'payments.stk_push') AND (e->>'at')::timestamptz >= $1 AND e->>'error' ILIKE '%throttl%'`
+	// throttling shows in job errors (payouts, paybill) and, since ADR 0054, in what top-up verification recorded:
+	// a throttled status query snoozes its job rather than failing it
+	throttledSQL = `SELECT
+  (SELECT count(*) FROM river.river_job j, unnest(j.errors) AS e
+    WHERE j.kind IN ('payments.stk_verify', 'payments.stk_push') AND (e->>'at')::timestamptz >= $1 AND e->>'error' ILIKE '%throttl%')
+  + (SELECT count(*) FROM payments.payments WHERE last_verify_result = 'throttled' AND last_verify_at >= $1)
+  + (SELECT count(*) FROM payments.payments WHERE failure_reason = 'push_throttled' AND settled_at >= $1)`
+	unavailableSQL = `SELECT
+  (SELECT count(*) FROM payments.payments WHERE last_verify_result IN ('unavailable', 'outcome_unknown') AND last_verify_at >= $1)::bigint,
+  (SELECT count(*) FROM payments.payments WHERE status = 'unconfirmed' AND failure_reason IN ('provider_unavailable', 'push_outcome_unknown') AND settled_at >= $1)::bigint`
 )
 
 // JobsCheck pages for every job kind with a job discarded in the last day (River gave up: the work did not happen) and
 // warns for one still retrying at the configured attempt or later; the alert clears when the jobs are retried, done
 // or cleaned up. It also warns when Daraja's throttling shows in the recent errors of the STK jobs.
 func JobsCheck(pool *pgxpool.Pool, clk clock.Clock, th Thresholds) Check {
-	return Check{Name: "jobs", Kinds: []string{KindJobsFailing, KindDarajaThrottled}, Run: func(ctx context.Context) ([]Alert, error) {
+	return Check{Name: "jobs", Kinds: []string{KindJobsFailing, KindDarajaThrottled, KindDarajaUnavailable}, Run: func(ctx context.Context) ([]Alert, error) {
 		now, err := clk.Now(ctx, pool)
 		if err != nil {
 			return nil, err
@@ -102,6 +117,44 @@ func JobsCheck(pool *pgxpool.Pool, clk clock.Clock, th Thresholds) Check {
 			out = append(out, Alert{Kind: KindDarajaThrottled, Subject: "stk", Severity: Warn,
 				Summary: "Daraja throttled " + strconv.FormatInt(throttled, 10) + " STK requests in the last " + ages(th.DarajaThrottleWindow) + ": top-ups are slow to confirm",
 				Details: map[string]any{"throttled_errors": throttled, "window": ages(th.DarajaThrottleWindow)}})
+		}
+		var failedQueries, leftUnconfirmed int64
+		if err := pool.QueryRow(ctx, unavailableSQL, now.Add(-th.DarajaThrottleWindow)).Scan(&failedQueries, &leftUnconfirmed); err != nil {
+			return nil, err
+		}
+		if th.DarajaThrottleCount > 0 && failedQueries+leftUnconfirmed >= int64(th.DarajaThrottleCount) {
+			sev := Warn
+			if leftUnconfirmed > 0 {
+				sev = Page // money is now waiting for a person
+			}
+			out = append(out, Alert{Kind: KindDarajaUnavailable, Subject: "stk", Severity: sev,
+				Summary: "Daraja failed " + strconv.FormatInt(failedQueries, 10) + " STK status queries in the last " + ages(th.DarajaThrottleWindow) +
+					" and " + strconv.FormatInt(leftUnconfirmed, 10) + " top-ups settled unconfirmed because M-Pesa could not be asked: check Safaricom's status, then " +
+					"resolve them from the statement (they did not fail; nothing was credited)",
+				Details: map[string]any{"failed_queries": failedQueries, "unconfirmed": leftUnconfirmed, "window": ages(th.DarajaThrottleWindow)}})
+		}
+		return out, nil
+	}}
+}
+
+// DarajaGuardCheck reports the shared limiter in front of Daraja (ADR 0054): an operation whose circuit is open (warn:
+// requests to it are held back until a probe succeeds) and the limiter itself unreachable (page: nothing goes to
+// Daraja at all). state returns the operations whose circuit is open, or an error when the limiter cannot be read.
+func DarajaGuardCheck(state func(context.Context) ([]string, error)) Check {
+	return Check{Name: "daraja.guard", Kinds: []string{KindDarajaCircuitOpen, KindDarajaLimiter}, Run: func(ctx context.Context) ([]Alert, error) {
+		open, err := state(ctx)
+		if err != nil {
+			return []Alert{{Kind: KindDarajaLimiter, Subject: "valkey", Severity: Page,
+				Summary: "The Daraja limiter (Valkey) cannot be reached: no request goes to M-Pesa, so prompts, status queries and payouts wait. " +
+					"Restore Valkey; nothing is lost meanwhile",
+				Details: map[string]any{"error": firstLine(err.Error())}}}, nil
+		}
+		out := make([]Alert, 0, len(open))
+		for _, op := range open {
+			out = append(out, Alert{Kind: KindDarajaCircuitOpen, Subject: op, Severity: Warn,
+				Summary: "Daraja's " + op + " failed repeatedly, so requests to it are held back and retried one at a time until it answers: " +
+					"top-ups and payouts that need it wait",
+				Details: map[string]any{"operation": op}})
 		}
 		return out, nil
 	}}

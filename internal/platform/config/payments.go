@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,6 +48,55 @@ type Payments struct {
 	// TopUpCooldown (TOP_UP_COOLDOWN, a Go duration, default 2m; 0 turns it off) is the least time between two M-Pesa
 	// prompts for one player.
 	TopUpCooldown time.Duration
+
+	// Coordination of the requests every instance sends to Daraja (ADR 0054); zero values take the guard's defaults.
+	// These are this platform's operating choices: Safaricom publishes no quotas.
+	Guard DarajaGuard
+
+	// Status query policy (STK_QUERY_BACKOFF "base/max", default 30s/4m; STK_QUERY_MAX, default 8); zero values take
+	// the payments defaults. The payment's deadline outranks both.
+	QueryRetryBase time.Duration
+	QueryRetryMax  time.Duration
+	MaxQueries     int
+}
+
+// DarajaGuard configures the shared limiter in front of Daraja.
+type DarajaGuard struct {
+	// Limits (DARAJA_LIMITS) are token buckets by operation, as "global=5/10,stk_query=1/3": requests a second, then
+	// the burst. Operations: global, oauth, stk_push, stk_query, c2b, transaction_status, b2c.
+	Limits           map[string]Rate
+	MaxInFlight      int           // DARAJA_MAX_IN_FLIGHT
+	ThrottleCooldown time.Duration // DARAJA_THROTTLE_COOLDOWN: every operation holds back this long after a 429
+	BreakerFailures  int           // DARAJA_BREAKER "failures/window/open", such as 5/1m/30s
+	BreakerWindow    time.Duration
+	BreakerOpen      time.Duration
+}
+
+// Rate is a token bucket: PerSecond on average, Burst at once.
+type Rate struct {
+	PerSecond float64
+	Burst     int
+}
+
+// DarajaOps are the operations DARAJA_LIMITS may name.
+var DarajaOps = []string{"global", "oauth", "stk_push", "stk_query", "c2b", "transaction_status", "b2c"}
+
+// Environment is "production" for Safaricom's production API and "sandbox" otherwise (the sandbox or a mock). It keeps
+// the two apart in the shared limiter and in logs.
+func (p Payments) Environment() string {
+	if u, err := url.Parse(p.BaseURL); err == nil && u.Hostname() == "api.safaricom.co.ke" {
+		return "production"
+	}
+	return "sandbox"
+}
+
+// STKSettlement says how STK top-ups settle: "callback" (DARAJA_SANDBOX_SETTLE: Safaricom's callback alone, never the
+// status query) or "status_query" (the callback confirmed by the status query).
+func (p Payments) STKSettlement() string {
+	if p.SandboxSettle {
+		return "callback"
+	}
+	return "status_query"
 }
 
 // DefaultTopUpCooldown spaces one player's prompts by the time Daraja takes to answer one (owner, 2026-10-30).
@@ -172,6 +222,9 @@ func loadPayments(api API) (Payments, error) {
 		}
 		p.TopUpCooldown = d
 	}
+	if err := loadGuard(&p); err != nil {
+		return Payments{}, err
+	}
 	if v := os.Getenv("TOP_UP_MIN_KES"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 1 || n > maxSTKKES {
@@ -180,4 +233,67 @@ func loadPayments(api API) (Payments, error) {
 		p.MinTopUpKES = n
 	}
 	return p, nil
+}
+
+func loadGuard(p *Payments) error {
+	g := &p.Guard
+	if v := strings.TrimSpace(os.Getenv("DARAJA_LIMITS")); v != "" {
+		g.Limits = map[string]Rate{}
+		for _, part := range strings.Split(v, ",") {
+			op, spec, ok := strings.Cut(strings.TrimSpace(part), "=")
+			rate, burst, ok2 := strings.Cut(spec, "/")
+			r, err1 := strconv.ParseFloat(rate, 64)
+			b, err2 := strconv.Atoi(burst)
+			if !ok || !ok2 || err1 != nil || err2 != nil || r <= 0 || r > 1000 || b < 1 || b > 1000 || !slices.Contains(DarajaOps, op) {
+				return fmt.Errorf("config: DARAJA_LIMITS must be operation=rate/burst pairs, such as global=5/10,stk_query=1/3 (operations: %s)", strings.Join(DarajaOps, ", "))
+			}
+			g.Limits[op] = Rate{PerSecond: r, Burst: b}
+		}
+	}
+	if v := os.Getenv("DARAJA_MAX_IN_FLIGHT"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 200 {
+			return errors.New("config: DARAJA_MAX_IN_FLIGHT must be a whole number from 1 to 200")
+		}
+		g.MaxInFlight = n
+	}
+	if v := os.Getenv("DARAJA_THROTTLE_COOLDOWN"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Second || d > 10*time.Minute {
+			return errors.New("config: DARAJA_THROTTLE_COOLDOWN must be a duration from 1s to 10m, such as 5s")
+		}
+		g.ThrottleCooldown = d
+	}
+	if v := os.Getenv("DARAJA_BREAKER"); v != "" {
+		parts := strings.Split(v, "/")
+		var n int
+		var window, open time.Duration
+		var errs [3]error
+		if len(parts) == 3 {
+			n, errs[0] = strconv.Atoi(parts[0])
+			window, errs[1] = time.ParseDuration(parts[1])
+			open, errs[2] = time.ParseDuration(parts[2])
+		}
+		if len(parts) != 3 || errors.Join(errs[:]...) != nil || n < 1 || n > 100 || window < time.Second || window > time.Hour || open < time.Second || open > 30*time.Minute {
+			return errors.New("config: DARAJA_BREAKER must be failures/window/open, such as 5/1m/30s")
+		}
+		g.BreakerFailures, g.BreakerWindow, g.BreakerOpen = n, window, open
+	}
+	if v := os.Getenv("STK_QUERY_BACKOFF"); v != "" {
+		base, maxS, ok := strings.Cut(v, "/")
+		b, err1 := time.ParseDuration(base)
+		m, err2 := time.ParseDuration(maxS)
+		if !ok || err1 != nil || err2 != nil || b < time.Second || m < b || m > 15*time.Minute {
+			return errors.New("config: STK_QUERY_BACKOFF must be base/max durations, such as 30s/4m (max at most 15m)")
+		}
+		p.QueryRetryBase, p.QueryRetryMax = b, m
+	}
+	if v := os.Getenv("STK_QUERY_MAX"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 30 {
+			return errors.New("config: STK_QUERY_MAX must be a whole number from 1 to 30")
+		}
+		p.MaxQueries = n
+	}
+	return nil
 }
