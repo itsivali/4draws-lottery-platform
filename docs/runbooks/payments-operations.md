@@ -19,8 +19,10 @@ logged: `ERROR payments reconciliation found mismatches` or `WARN ... items need
   `deposit_without_credit`, `deposit_amount_mismatch`, `reversal_mismatch`, `clearing_vs_credited` (now credited +
   open suspense), `liability_vs_wallets`, `suspense_vs_items`, `suspense_without_journal`). They should never happen: stop and investigate (a bug or tampering).
 - **Attention** lists work for an operator:
-  - `unconfirmed`: settlement gave up without M-Pesa's confirmation (`paid_without_callback`: the status query said
-    paid but no receipt arrived; `still_pending_at_expiry`; `query_rejected`; `amount_mismatch` or `receipt_invalid`:
+  - `unconfirmed`: settlement reached the top-up's deadline without M-Pesa's confirmation (`paid_without_callback`:
+    the status query said paid but no receipt arrived; `still_pending_at_expiry`; `query_rejected`; `no_callback`
+    (sandbox settlement); `provider_unavailable`, `push_outcome_unknown`, `callback_unverified`, `not_verified`:
+    **M-Pesa could not be asked, so the outcome is unknown, not failed**; `amount_mismatch` or `receipt_invalid`:
     the callback named another amount than the prompt, or no M-Pesa receipt, so it was not used (ADR 0028). Trust
     only the statement for these, and if the amount differs, suspect a leaked hook secret and rotate it). Open the top-up in the back office
     (Top-ups → the row): a late callback or the player's receipt may already have settled it. Otherwise import the
@@ -40,18 +42,39 @@ logged: `ERROR payments reconciliation found mismatches` or `WARN ... items need
 
 ### A top-up that stays "Waiting for M-Pesa"
 
-After the customer's PIN, Daraja confirms in one of two ways: its callback to `/hooks/mpesa/stk/…` (logged as
-`stk callback received` with the checkout id and result code since 2026-10-30; an orphan, one for a payment we do
-not know, is logged as a warning) or, failing that, the api's status query every `VerifyAfter` (2 minutes) until the
-payment expires (15 minutes), after which it is settled `unconfirmed`. The player app shows `pending` as "Waiting for
-M-Pesa" and `unconfirmed` as "Not confirmed yet" with what to expect (credited from the statement if M-Pesa took the
-money; nothing paid otherwise), so nobody is left waiting on a prompt that will not answer. A payment has one verify job at a time
-(before 2026-10-30 the push, the callback and the sweep each ran one, tripling the queries); a callback brings it
-forward. Daraja throttles status queries (HTTP 429, `daraja: unavailable: throttled`); a throttled query waits twice
-as long before asking again. A throttled push (`stk push throttled; asking again`) is refused before any prompt is
-sent, so it is asked again after 2, 4 and 8 seconds; after that the top-up fails as `push_throttled`. Production
-Daraja answers within seconds; the **sandbox** sends real prompts but often calls back a timeout (1037) for an
-answered prompt, or nothing, and throttles queries routinely.
+The lifecycle and its states are in [the state machine](../architecture/payments-state-machine.md); the rules are
+ADR 0054. In short: after the customer's PIN, Safaricom calls back `/hooks/mpesa/stk/…` (logged as `stk callback
+received` with the checkout id and result code; one for a payment we do not know is kept as an orphan and logged as a
+warning). The callback is stored and brings the payment's one verify job forward, in the same transaction.
+
+- **Production settlement** (`stk_settlement=status_query` in the start-up log): the verify job confirms the callback
+  with the status query. It does not ask before `VerifyAfter` (2 minutes) unless a callback came; then it backs off
+  30 s, 1, 2, 4, 4 … minutes (`STK_QUERY_BACKOFF`), spread by jitter, never sooner than Daraja's `Retry-After`, at
+  most 8 queries (`STK_QUERY_MAX`). `500.001.1001` ("being processed") and result code 4999 are *pending*;
+  `500.002.1001` ("temporarily unavailable"), 502, 503, 504 and timeouts are *outages*; 429 is *throttling*.
+- **The deadline outranks every retry.** 15 minutes after the top-up started no status query is made: the job settles
+  it from what it learnt (credited only with M-Pesa's confirmation and Safaricom's receipt; otherwise `unconfirmed`
+  with the reason) and completes. It never retries for hours, whatever Daraja is doing.
+- The player app shows `pending` as "Waiting for M-Pesa" with the stage (sending, approve on your phone, confirming),
+  asks the API again when the API says (`next_check_in_s`), and shows `unconfirmed` as "Not confirmed yet": credited
+  once checked if M-Pesa took the money; nothing paid otherwise; **do not pay again**. Reading a top-up never calls
+  Daraja.
+- **A push is sent once.** The push job claims the top-up's one attempt before calling Daraja. A push that never left
+  (held back by the limiter or an open circuit, no connection, credentials refused) or that Daraja throttled is asked
+  again after 2, 4 and 8 seconds while the customer waits, then fails as `push_not_sent` / `push_throttled` (nothing
+  was sent). A push with no readable answer (timeout, 5xx) is never sent again: it is `unconfirmed`
+  (`push_outcome_unknown`) because the prompt may have reached the phone.
+
+Production Daraja answers within seconds; the **sandbox** sends real prompts but often calls back a timeout (1037) for
+an answered prompt, or nothing, and throttles queries routinely.
+
+### Following one top-up
+
+Back office → Top-ups → the row → **Verification**: when the prompt was attempted and accepted, when Safaricom called
+back, how many status queries were made and what the last one found (throttled, unavailable, held back here,
+pending, paid…), the next check, the deadline and when it settled. A banner says when **M-Pesa could not be asked**:
+such a top-up did not fail; find it on the statement before crediting or dismissing it. *Background jobs* below it
+shows the push and verify jobs; a verify job snoozes between checks and completes at the deadline at the latest.
 
 ### Sandbox settlement (`DARAJA_SANDBOX_SETTLE=true`)
 
@@ -66,20 +89,28 @@ credited:
 | paid (0) | credited with the callback's amount and Safaricom's receipt; proves the number, as in production |
 | cancelled by the customer (1032) | cancelled |
 | any other code (1037 the phone did not answer, 2001 wrong PIN, 1 insufficient balance...) | failed, nothing credited |
-| none, or malformed | the status query decides, as without the setting (credited only with a callback's receipt) |
+| a paid callback naming another amount, or no valid receipt, or a receipt already used | `unconfirmed` (`amount_mismatch`, `receipt_invalid`, `receipt_reused`), nothing credited, audited |
+| none by the deadline | `unconfirmed` (`no_callback`): nothing credited; the record waits for a late callback, the player's receipt or an operator |
+
+**The status query is never asked** in sandbox settlement (ADR 0054): before 2026-12-08 a top-up without a callback
+fell through to it, and the sandbox's `500.002.1001` answers kept such top-ups retrying for hours. The setting
+concerns STK top-ups only: paybill confirmation, receipt claims (Transaction Status), payouts (B2C) and an operator's
+*Ask M-Pesa again* still call Daraja.
 
 Safaricom's later reversal of a sandbox payment is not reported to the platform: the wallet keeps the credit. Before
 2026-10-30 afternoon, sandbox settlement also credited timed-out prompts under a `SANDBOX-<payment id>` receipt; those
 rows stay, marked *Sandbox* on the back office's Top-ups page, and migration 00040 proved those accounts' numbers.
 
-It is set in render.yaml and docker-compose.sandbox.yml; the api logs `sandbox_settle=true` at start. **The api refuses
+It is set in render.yaml and docker-compose.sandbox.yml; the api logs `payments configured … stk_settlement=callback
+sandbox_settle=true daraja_environment=sandbox` at start. **The api refuses
 to start with it and production Daraja** (`DARAJA_ALLOW_PRODUCTION` or `api.safaricom.co.ke`), where the status query
 confirms every payment: delete the key from render.yaml and the dashboard when switching to production.
 
 **Prompts that never arrive (2026-12-07).** The sandbox can accept every push (no `stk push failed` in the logs;
 since then each accepted push logs `stk push sent` with its checkout id) and then neither send the prompt nor call
 back, even for its own test number 254708374149, while the status query answers 429 or 500. Those top-ups end
-`unconfirmed` (`still_pending_at_expiry`); the player is told M-Pesa never said what happened (reason `no_reply`), and
+`unconfirmed` (`no_callback` with sandbox settlement, else `still_pending_at_expiry` or `provider_unavailable`) at their
+15-minute deadline; the player is told M-Pesa never said what happened (reason `no_reply` or `mpesa_unavailable`), and
 three or more in an hour raise `topup.prompts_unanswered`. Nothing on the platform side can fix it: it ends when
 Safaricom's sandbox recovers, or for good with production Daraja and the operator's own paybill or till.
 
@@ -197,3 +228,66 @@ go run ./cmd/lotteryctl payments c2b-simulate -amount 10 -msisdn 254708374149 -a
 ```
 
 The sandbox only pays from its test number; the account number decides who is credited.
+
+## Requests to Daraja: the shared limiter (ADR 0054)
+
+Every request any instance sends to Daraja (OAuth, STK Push, STK query, C2B, Transaction Status, B2C) first asks the
+shared limiter in Valkey:
+
+- **Rate limits** per operation and for Daraja as a whole (token buckets). Defaults: global 5/s (burst 10), OAuth
+  0.5/s (2), STK Push 2/s (5), STK query 1/s (3), C2B 1/s (2), Transaction Status 1/s (3), B2C 1/s (3). These are this
+  platform's choices: Safaricom publishes no quotas. Change them with `DARAJA_LIMITS`, such as
+  `global=5/10,stk_query=1/3`.
+- **A hold after throttling**: when Daraja answers 429 every operation on every instance holds back for its
+  `Retry-After`, or `DARAJA_THROTTLE_COOLDOWN` [5s].
+- **At most `DARAJA_MAX_IN_FLIGHT` [8] requests in flight**, each under a 45-second lease (a crashed instance's slot
+  frees itself).
+- **A circuit breaker per operation**: `DARAJA_BREAKER` [5/1m/30s]: after 5 outages (5xx, timeouts, unreachable)
+  within a minute the operation is held back for 30 seconds, then one probe request at a time goes out until one
+  succeeds. A refusal or a "still processing" answer is not an outage.
+- **Valkey unreachable: nothing goes out.** Requests are refused as *not sent*; top-ups wait and settle at their
+  deadlines (unconfirmed, never paid or failed because of it); a payout whose request was held back is checked with
+  Transaction Status like any unknown outcome and may end in *manual*, never sent twice; `daraja.limiter_unavailable`
+  pages.
+
+The System page shows the limiter: *Clear*, *Holding back N s after a 429*, *circuit open* per operation, or
+*Unreachable*; and *Top-ups not being checked* when pending top-ups' checks are late (the worker is not running).
+Operator commands (`lotteryctl`) do not go through the limiter.
+
+### When Daraja is down (incident: `500.002.1001`, 429s)
+
+1. `daraja.unavailable` (warn; page once top-ups settle unconfirmed because of it), `daraja.throttled` or
+   `daraja.circuit_open` fire. Nothing needs restarting: verify jobs back off, stop at each top-up's deadline and
+   complete; the limiter holds requests back and probes until Daraja answers.
+2. Check Safaricom's status (the sandbox has long outages). Tell players top-ups are slow; they should not pay twice.
+3. Afterwards, resolve the `unconfirmed` top-ups (Top-ups → status *Unconfirmed*; the Verification banner marks those
+   left by the outage) from the M-Pesa statement, or wait for players' receipts and late callbacks.
+4. Do not raise CPU or memory for this: requests are limited on purpose.
+
+## Payment settings
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `DARAJA_CONSUMER_KEY`, `DARAJA_CONSUMER_SECRET`, `DARAJA_SHORTCODE`, `DARAJA_PASSKEY` | for top-ups | — | the Daraja app (secrets: Render dashboard only) |
+| `DARAJA_CALLBACK_TOKEN` | with the above | generated by Render | ≥ 24 random characters; its SHA-256 is the hooks' secret path segment |
+| `PUBLIC_BASE_URL` (or `RENDER_EXTERNAL_URL`) | with the above | — | the API's public https origin, for callbacks |
+| `DARAJA_BASE_URL` | no | the sandbox | `https://api.safaricom.co.ke` only with `DARAJA_ALLOW_PRODUCTION=true` |
+| `DARAJA_SANDBOX_SETTLE` | no | off | sandbox only: settle from callbacks, never the status query; refused with production |
+| `TOP_UP_MIN_KES`, `TOP_UP_COOLDOWN` | no | 10 (render: 50), 2m | smallest top-up; least time between one player's prompts |
+| `STK_QUERY_BACKOFF`, `STK_QUERY_MAX` | no | `30s/4m`, 8 | status query backoff (base/max) and the most per payment |
+| `DARAJA_LIMITS`, `DARAJA_MAX_IN_FLIGHT`, `DARAJA_THROTTLE_COOLDOWN`, `DARAJA_BREAKER` | no | see above | the shared limiter |
+| `VALKEY_ADDR` | yes (API) | — | rate limits, the Daraja limiter, challenges |
+
+A malformed value stops the API at start with the variable named. The start-up log line `payments configured` says
+which Daraja (`daraja_environment`), how top-ups settle (`stk_settlement`), whether workers run in this process and the
+limiter's settings; it never contains a credential.
+
+## Deploying and rolling back ADR 0054
+
+- Migration 00071 adds nullable columns (and `verify_attempts` default 0) and an index; it runs on start
+  (`MIGRATE_ON_START`) and rewrites no rows except setting `push_attempted_at` on existing STK top-ups. Safe while the
+  old version still serves.
+- After the deploy, the log shows `payments configured … stk_settlement=callback` (sandbox). Pending top-ups started
+  before the deploy settle by the new rules at their deadlines.
+- Rollback: redeploy the previous commit; the new columns are ignored by it. To also remove them, run the migration's
+  down step (`lotteryctl migrate down` once) only after the old version is serving; it deletes no payment.
