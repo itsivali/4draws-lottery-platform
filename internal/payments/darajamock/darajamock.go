@@ -34,6 +34,8 @@ type Fault struct {
 	PendingAs4999     bool  `json:"pending_as_4999"`    // answer queries before completion as the sandbox does: 200, ResultCode 4999
 	// ThrottlePushes answers this many push attempts with 429 (the sandbox's spike arrest) before accepting one
 	ThrottlePushes int `json:"throttle_pushes"`
+	// RetryAfterS sends a Retry-After header (seconds) with QueryStatus answers
+	RetryAfterS int `json:"retry_after_s"`
 }
 
 // Push is a push the mock accepted.
@@ -256,7 +258,19 @@ func (s *Server) query(w http.ResponseWriter, _ *http.Request, body map[string]a
 	case !ok:
 		writeErr(w, http.StatusBadRequest, "400.002.02", "Bad Request - Invalid CheckoutRequestID")
 	case f.QueryStatus != 0:
-		writeErr(w, f.QueryStatus, "503.001.01", "Service unavailable")
+		if f.RetryAfterS > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(f.RetryAfterS))
+		}
+		code, msg := "503.001.01", "Service unavailable"
+		switch f.QueryStatus {
+		case http.StatusInternalServerError: // the outage seen live on 2026-12-07
+			code, msg = "500.002.1001", "Service is temporarily unavailable. Please try again later"
+		case http.StatusTooManyRequests:
+			code, msg = "429.001.01", "Spike arrest violation"
+		case http.StatusBadRequest:
+			code, msg = "400.002.02", "Bad Request - Invalid CheckoutRequestID"
+		}
+		writeErr(w, f.QueryStatus, code, msg)
 	case !done && f.PendingAs4999:
 		writeJSON(w, http.StatusOK, map[string]string{
 			"ResponseCode": "0", "ResponseDescription": "The service request has been accepted successsfully",

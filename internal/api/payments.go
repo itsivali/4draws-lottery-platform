@@ -34,6 +34,16 @@ type topUpJSON struct {
 	ReceiptClaim *claimJSON `json:"receipt_claim,omitempty"`
 	// Reason is why a failed or unconfirmed top-up did not credit (payments.PublicReason); absent otherwise
 	Reason string `json:"reason,omitempty"`
+	// Stage is finer than status: requested, prompt_sent, confirming, credited, failed, cancelled, unconfirmed, reversed
+	Stage string `json:"stage"`
+	// Settled: the status is final; the app stops polling
+	Settled bool `json:"settled"`
+	// NeedsAttention: the outcome is unknown and being checked; the player may have paid, so no new top-up is invited
+	NeedsAttention bool `json:"needs_attention"`
+	// NextCheckInS, while pending, is when the app should ask again: the server sets the pace
+	NextCheckInS *int64 `json:"next_check_in_s,omitempty"`
+	// ExpiresAt, while pending, is when automatic settlement ends (the top-up is then credited, failed or unconfirmed)
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 type claimJSON struct {
@@ -44,7 +54,12 @@ type claimJSON struct {
 
 func toTopUpJSON(t payments.TopUp) topUpJSON {
 	out := topUpJSON{ID: t.ID, Status: t.Status, AmountRequestedKES: t.AmountRequestedKES, AmountConfirmedKES: t.AmountConfirmedKES, CreatedAt: t.CreatedAt,
-		Reason: t.Reason}
+		Reason: t.Reason, Stage: t.Stage, Settled: t.Settled(), NeedsAttention: t.NeedsAttention()}
+	if !t.Settled() {
+		secs := max(int64(t.NextCheckIn.Seconds()), 1)
+		exp := t.ExpiresAt
+		out.NextCheckInS, out.ExpiresAt = &secs, &exp
+	}
 	if t.Claim != nil {
 		out.ReceiptClaim = &claimJSON{Receipt: t.Claim.Receipt, Status: t.Claim.Status, Note: t.Claim.Note}
 	}
@@ -160,6 +175,8 @@ func paymentsUnavailable(w http.ResponseWriter) {
 	httpx.WriteProblemRetry(w, http.StatusServiceUnavailable, "payments-unavailable", "Top-ups are temporarily unavailable", "", 60)
 }
 
+// getPayment reads one of the player's top-ups from the database. It never calls Daraja nor starts a verification:
+// polling it cannot add to what Safaricom is asked.
 func (h *handlers) getPayment(w http.ResponseWriter, r *http.Request) {
 	if h.Payments == nil {
 		paymentsUnavailable(w)
@@ -169,6 +186,7 @@ func (h *handlers) getPayment(w http.ResponseWriter, r *http.Request) {
 	t, err := h.Payments.Get(r.Context(), p.UserID, chi.URLParam(r, "id"))
 	switch {
 	case err == nil:
+		w.Header().Set("Cache-Control", "no-store")
 		httpx.WriteJSON(w, http.StatusOK, toTopUpJSON(t))
 	case errors.Is(err, payments.ErrNotFound):
 		httpx.WriteProblem(w, http.StatusNotFound, "not-found", "Not found", "")

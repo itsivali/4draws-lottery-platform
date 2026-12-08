@@ -25,6 +25,9 @@ func fullPaymentsEnv(t *testing.T) {
 	t.Setenv("TOP_UP_MIN_KES", "")
 	t.Setenv("DARAJA_SANDBOX_SETTLE", "")
 	t.Setenv("TOP_UP_COOLDOWN", "")
+	for _, k := range guardVars {
+		t.Setenv(k, "")
+	}
 	for _, k := range allInitiatorVars {
 		t.Setenv(k, "")
 	}
@@ -264,5 +267,78 @@ func TestPayments_TopUpCooldownDefaultsToTwoMinutesAndCanBeChangedOrTurnedOff(t 
 		if _, err := config.Load(); err == nil {
 			t.Fatalf("%s: accepted", v)
 		}
+	}
+}
+
+var guardVars = []string{"DARAJA_LIMITS", "DARAJA_MAX_IN_FLIGHT", "DARAJA_THROTTLE_COOLDOWN", "DARAJA_BREAKER", "STK_QUERY_BACKOFF", "STK_QUERY_MAX"}
+
+func TestPayments_TheDarajaGuardAndQueryPolicyAreOptionalAndChecked(t *testing.T) {
+	fullPaymentsEnv(t)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := cfg.Payments.Guard; g.Limits != nil || g.MaxInFlight != 0 || cfg.Payments.MaxQueries != 0 {
+		t.Fatalf("defaults should be left to the guard: %+v", g)
+	}
+	if cfg.Payments.Environment() != "sandbox" || cfg.Payments.STKSettlement() != "status_query" {
+		t.Fatalf("environment %s settlement %s", cfg.Payments.Environment(), cfg.Payments.STKSettlement())
+	}
+
+	fullPaymentsEnv(t)
+	t.Setenv("DARAJA_LIMITS", "global=4/8, stk_query=0.5/2")
+	t.Setenv("DARAJA_MAX_IN_FLIGHT", "6")
+	t.Setenv("DARAJA_THROTTLE_COOLDOWN", "10s")
+	t.Setenv("DARAJA_BREAKER", "3/2m/1m")
+	t.Setenv("STK_QUERY_BACKOFF", "20s/3m")
+	t.Setenv("STK_QUERY_MAX", "6")
+	t.Setenv("DARAJA_SANDBOX_SETTLE", "true")
+	cfg, err = config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := cfg.Payments.Guard
+	if g.Limits["global"] != (config.Rate{PerSecond: 4, Burst: 8}) || g.Limits["stk_query"] != (config.Rate{PerSecond: 0.5, Burst: 2}) ||
+		g.MaxInFlight != 6 || g.ThrottleCooldown != 10*time.Second || g.BreakerFailures != 3 || g.BreakerWindow != 2*time.Minute ||
+		g.BreakerOpen != time.Minute || cfg.Payments.QueryRetryBase != 20*time.Second || cfg.Payments.QueryRetryMax != 3*time.Minute ||
+		cfg.Payments.MaxQueries != 6 || cfg.Payments.STKSettlement() != "callback" {
+		t.Fatalf("parsed %+v / %+v", g, cfg.Payments)
+	}
+
+	for name, kv := range map[string][2]string{
+		"unknown operation":   {"DARAJA_LIMITS", "stk=1/2"},
+		"zero rate":           {"DARAJA_LIMITS", "global=0/2"},
+		"no burst":            {"DARAJA_LIMITS", "global=1"},
+		"in flight zero":      {"DARAJA_MAX_IN_FLIGHT", "0"},
+		"cooldown too short":  {"DARAJA_THROTTLE_COOLDOWN", "10ms"},
+		"breaker malformed":   {"DARAJA_BREAKER", "5/1m"},
+		"backoff inverted":    {"STK_QUERY_BACKOFF", "4m/30s"},
+		"backoff past expiry": {"STK_QUERY_BACKOFF", "30s/1h"},
+		"query max too high":  {"STK_QUERY_MAX", "1000"},
+	} {
+		fullPaymentsEnv(t)
+		t.Setenv(kv[0], kv[1])
+		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), kv[0]) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+// Sandbox settlement and production Daraja cannot be mixed, whichever way the production switch is set.
+func TestPayments_SandboxSettlementIsRefusedWithProduction(t *testing.T) {
+	for _, allow := range []string{"", "true"} {
+		fullPaymentsEnv(t)
+		t.Setenv("DARAJA_SANDBOX_SETTLE", "true")
+		t.Setenv("DARAJA_BASE_URL", "https://api.safaricom.co.ke")
+		t.Setenv("DARAJA_ALLOW_PRODUCTION", allow)
+		if _, err := config.Load(); err == nil {
+			t.Errorf("allow=%q: sandbox settlement accepted with production Daraja", allow)
+		}
+	}
+	fullPaymentsEnv(t)
+	t.Setenv("DARAJA_SANDBOX_SETTLE", "true")
+	t.Setenv("DARAJA_ALLOW_PRODUCTION", "true") // the switch alone, on the sandbox URL
+	if _, err := config.Load(); err == nil {
+		t.Error("sandbox settlement accepted with the production switch on")
 	}
 }

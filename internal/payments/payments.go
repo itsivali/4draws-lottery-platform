@@ -2,7 +2,9 @@
 // request path only records the intent and enqueues a job; the job sends the prompt; Daraja's callback is stored and
 // triggers verification; verification confirms the outcome with Daraja's status query and only then credits the
 // confirmed amount in full (the operator pays the deposit excise), and records that the player proved the phone (ADR 0005). No network call
-// ever runs inside a database transaction, and nothing is credited on a callback alone.
+// ever runs inside a database transaction, and outside the sandbox nothing is credited on a callback alone.
+//
+// The lifecycle, its states and who may move a payment between them are in docs/architecture/payments-state-machine.md (ADR 0054).
 package payments
 
 import (
@@ -75,6 +77,61 @@ type TopUp struct {
 	Claim *Claim
 	// Reason says, for a top-up that failed or settled uncredited, why, in a word the apps explain (PublicReason).
 	Reason string
+	// Stage is where the top-up is, finer than Status: requested (the prompt is being sent), prompt_sent (waiting for
+	// the customer), confirming (M-Pesa answered; it is being confirmed), then credited, failed, cancelled,
+	// unconfirmed or reversed.
+	Stage string
+	// ExpiresAt is when a pending top-up stops being settled automatically (zero once settled).
+	ExpiresAt time.Time
+	// NextCheckIn is when the apps should ask about a pending top-up again (zero once settled): the server's pace,
+	// so polling never outruns what can change.
+	NextCheckIn time.Duration
+}
+
+// Settled reports whether the top-up has a final state (the apps stop polling).
+func (t TopUp) Settled() bool { return t.Status != StatusPending }
+
+// NeedsAttention reports whether the outcome is unknown and is being checked: the player may have paid, so the apps
+// do not invite another top-up until it is resolved.
+func (t TopUp) NeedsAttention() bool { return t.Status == StatusUnconfirmed }
+
+func stage(status string) string {
+	switch status {
+	case "initiated":
+		return "requested"
+	case "stk_sent":
+		return "prompt_sent"
+	case "callback_received", "verified":
+		return "confirming"
+	case "expired":
+		return "failed"
+	}
+	return status
+}
+
+// view is what the player sees of a payment row.
+func (s *Service) view(id, status string, requested int64, confirmed *int64, created time.Time, claim *Claim, failureReason *string, code *int32, now time.Time) TopUp {
+	t := TopUp{ID: id, Status: publicStatus(status), AmountRequestedKES: requested, AmountConfirmedKES: confirmed, CreatedAt: created,
+		Claim: claim, Reason: PublicReason(status, failureReason, code), Stage: stage(status)}
+	if t.Status == StatusPending {
+		t.ExpiresAt = created.Add(s.cfg.Expiry)
+		t.NextCheckIn = nextCheckIn(now.Sub(created), s.cfg.Expiry)
+	}
+	return t
+}
+
+// nextCheckIn paces the apps: often while the customer is answering the prompt, then less often while M-Pesa is
+// being asked, then once more around the deadline.
+func nextCheckIn(age, expiry time.Duration) time.Duration {
+	switch {
+	case age < 30*time.Second:
+		return 3 * time.Second
+	case age < 2*time.Minute:
+		return 5 * time.Second
+	case age < expiry:
+		return 15 * time.Second
+	}
+	return 10 * time.Second // past the deadline: it settles at the next check
 }
 
 // Reasons a top-up did not credit, as the player is told them. Nothing here names an internal check.
@@ -90,6 +147,7 @@ const (
 	ReasonNoReply           = "no_reply"           // the prompt went out but M-Pesa never said what happened
 	ReasonNotAllowed        = "not_allowed"        // the account could not top up when the prompt was due
 	ReasonUnconfirmed       = "unconfirmed"        // M-Pesa's answer could not be confirmed
+	ReasonMpesaUnavailable  = "mpesa_unavailable"  // M-Pesa could not be asked what happened (an outage): not a failure
 )
 
 // PublicReason is why a top-up did not credit, from its status, the reason the platform recorded and M-Pesa's result
@@ -123,12 +181,14 @@ func PublicReason(status string, failureReason *string, resultCode *int32) strin
 	switch reason {
 	case "push_rejected":
 		return ReasonMpesaRefused
-	case "push_throttled":
+	case "push_throttled", reasonPushNotSent:
 		return ReasonMpesaBusy
 	case "push_outcome_unknown":
 		return ReasonMpesaUnreachable
-	case "still_pending_at_expiry":
+	case "still_pending_at_expiry", reasonNoCallback:
 		return ReasonNoReply
+	case reasonProviderUnavailable:
+		return ReasonMpesaUnavailable
 	case "operations_stopped", "account_ineligible", "account_under_review", "player_restricted", "number_changed":
 		return ReasonNotAllowed
 	}
@@ -255,23 +315,31 @@ type Config struct {
 	// ShortCode is the business the prompts pay into; a receipt the player claims must have been paid to it (or to
 	// the paybill) before it credits a top-up.
 	ShortCode string
+	// QueryRetryBase and QueryRetryMax bound the backoff between status queries; MaxQueries is the most a payment gets
+	// (zero values: DefaultQueryRetryBase, DefaultQueryRetryMax, DefaultMaxQueries). The deadline outranks them all.
+	QueryRetryBase time.Duration
+	QueryRetryMax  time.Duration
+	MaxQueries     int
+	// Jitter spreads a backoff wait (nil: uniformly over its upper half). Tests make it the identity.
+	Jitter func(time.Duration) time.Duration
 }
 
 // Service runs top-ups.
 type Service struct {
-	pool   *pgxpool.Pool
-	clk    clock.Clock
-	daraja Daraja // nil: Daraja is not configured and top-ups are refused
-	enq    Enqueuer
-	ids    Identity
-	rg     RG
-	wallet Wallet
-	rules  Ledger
-	audit  *audit.Writer
-	cfg    Config
-	c2b    *c2bSetup        // nil: paybill payments are not configured
-	gate   *compliance.Gate // the operating mode (ADR 0027); nil allows everything (tests)
-	holds  Holds            // transaction monitoring's holds (ADR 0033); nil holds nothing
+	pool    *pgxpool.Pool
+	clk     clock.Clock
+	daraja  Daraja // nil: Daraja is not configured and top-ups are refused
+	enq     Enqueuer
+	ids     Identity
+	rg      RG
+	wallet  Wallet
+	rules   Ledger
+	audit   *audit.Writer
+	cfg     Config
+	c2b     *c2bSetup        // nil: paybill payments are not configured
+	gate    *compliance.Gate // the operating mode (ADR 0027); nil allows everything (tests)
+	holds   Holds            // transaction monitoring's holds (ADR 0033); nil holds nothing
+	metrics Metrics          // nil: nothing is measured
 }
 
 // Holds reports whether an open monitoring case holds a player's money (ADR 0033), in the caller's transaction.
@@ -312,6 +380,18 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock, d Daraja, enq Enqueuer, ids
 	}
 	if cfg.ThrottleWaits == nil {
 		cfg.ThrottleWaits = DefaultThrottleWaits
+	}
+	if cfg.QueryRetryBase <= 0 {
+		cfg.QueryRetryBase = DefaultQueryRetryBase
+	}
+	if cfg.QueryRetryMax < cfg.QueryRetryBase {
+		cfg.QueryRetryMax = max(DefaultQueryRetryMax, cfg.QueryRetryBase)
+	}
+	if cfg.MaxQueries <= 0 {
+		cfg.MaxQueries = DefaultMaxQueries
+	}
+	if cfg.Jitter == nil {
+		cfg.Jitter = fullJitter
 	}
 	return &Service{pool: pool, clk: clk, daraja: d, enq: enq, ids: ids, rg: r, wallet: w, rules: rules, audit: a, cfg: cfg}
 }
@@ -433,20 +513,40 @@ func (s *Service) Get(ctx context.Context, userID, id string) (TopUp, error) {
 	if err != nil {
 		return TopUp{}, err
 	}
-	return TopUp{ID: p.ID, Status: publicStatus(p.Status), AmountRequestedKES: p.AmountRequestedKes, AmountConfirmedKES: p.AmountConfirmedKes, CreatedAt: p.CreatedAt,
-		Claim: claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote), Reason: PublicReason(p.Status, p.FailureReason, p.ResultCode)}, nil
+	now, err := s.clk.Now(ctx, s.pool)
+	if err != nil {
+		return TopUp{}, err
+	}
+	return s.view(p.ID, p.Status, p.AmountRequestedKes, p.AmountConfirmedKes, p.CreatedAt, claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote), p.FailureReason, p.ResultCode, now), nil
 }
 
-// List returns the player's latest top-ups, newest first.
-func (s *Service) List(ctx context.Context, userID string, limit int) ([]TopUp, error) {
-	rows, err := store.New(s.pool).ListPayments(ctx, store.ListPaymentsParams{UserID: userID, Lim: int32(limit)}) //nolint:gosec // callers pass small limits
+// List returns the player's top-ups, newest first: the latest, or those before the top-up before (a page cursor from
+// an earlier page; one that is not the player's, or malformed, gives an empty page).
+func (s *Service) List(ctx context.Context, userID string, limit int, before string) ([]TopUp, error) {
+	now, err := s.clk.Now(ctx, s.pool)
+	if err != nil {
+		return nil, err
+	}
+	var rows []store.ListPaymentsRow
+	if before == "" {
+		rows, err = store.New(s.pool).ListPayments(ctx, store.ListPaymentsParams{UserID: userID, Lim: int32(limit)}) //nolint:gosec // callers pass small limits
+	} else {
+		var older []store.ListPaymentsBeforeRow
+		older, err = store.New(s.pool).ListPaymentsBefore(ctx, store.ListPaymentsBeforeParams{UserID: userID, Before: before, Lim: int32(limit)}) //nolint:gosec // as above
+		for _, p := range older {
+			rows = append(rows, store.ListPaymentsRow(p))
+		}
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "22P02" {
+			return []TopUp{}, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	out := make([]TopUp, 0, len(rows))
 	for _, p := range rows {
-		out = append(out, TopUp{ID: p.ID, Status: publicStatus(p.Status), AmountRequestedKES: p.AmountRequestedKes, AmountConfirmedKES: p.AmountConfirmedKes, CreatedAt: p.CreatedAt,
-			Claim: claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote), Reason: PublicReason(p.Status, p.FailureReason, p.ResultCode)})
+		out = append(out, s.view(p.ID, p.Status, p.AmountRequestedKes, p.AmountConfirmedKes, p.CreatedAt, claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote), p.FailureReason, p.ResultCode, now))
 	}
 	return out, nil
 }
@@ -467,17 +567,20 @@ func (s *Service) Recent(ctx context.Context, userID string) ([]TopUp, error) {
 	}
 	out := make([]TopUp, 0, len(rows))
 	for _, p := range rows {
-		out = append(out, TopUp{ID: p.ID, Status: publicStatus(p.Status), AmountRequestedKES: p.AmountRequestedKes, AmountConfirmedKES: p.AmountConfirmedKes, CreatedAt: p.CreatedAt,
-			Claim: claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote), Reason: PublicReason(p.Status, p.FailureReason, p.ResultCode)})
+		out = append(out, s.view(p.ID, p.Status, p.AmountRequestedKes, p.AmountConfirmedKes, p.CreatedAt, claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote), p.FailureReason, p.ResultCode, now))
 	}
 	return out, nil
 }
 
-// Push sends the STK prompt for a recorded top-up. A push whose outcome is unknown (a timeout, a 5xx) is never
-// retried: it may still have reached the customer, and a second prompt could take a second payment we would not know
-// about. Such a payment fails; any callback it later produces is kept as an orphan for reconciliation. A throttled
-// push (HTTP 429, Daraja's spike arrest, routine in the sandbox) is refused at Safaricom's gateway before any prompt
-// is sent, so it is asked again after each of ThrottleWaits while the customer waits.
+// Push sends the STK prompt for a recorded top-up, once. Before calling Daraja it claims the top-up's one push attempt
+// (push_attempted_at), so a retried job, a second worker or a restart never sends a second prompt.
+//
+// A push that never left (held back by the shared limiter or an open circuit, a connection that failed, credentials
+// refused) or that Daraja throttled (HTTP 429, its spike arrest, refused at the gateway before any prompt is sent) is
+// asked again after each of ThrottleWaits while the customer waits; then it fails, nothing having been sent. A push
+// Daraja refused fails. A push whose outcome is unknown (a timeout, a 5xx, an unreadable answer) is never retried: it
+// may have reached the customer, and a second prompt could take a second payment. It is unconfirmed, not failed: the
+// money may have been taken, and a late callback, the player's receipt or the statement resolves it.
 func (s *Service) Push(ctx context.Context, paymentID string) error {
 	if s.daraja == nil {
 		return ErrUnavailable
@@ -486,7 +589,7 @@ func (s *Service) Push(ctx context.Context, paymentID string) error {
 	if err != nil {
 		return err
 	}
-	if p.Status != "initiated" || p.Msisdn == nil {
+	if p.Status != "initiated" || p.Msisdn == nil || p.PushAttemptedAt != nil {
 		return nil
 	}
 	// operations stopped (ADR 0027) or the player may no longer top up (ADR 0030) since the top-up was recorded: no
@@ -494,48 +597,95 @@ func (s *Service) Push(ctx context.Context, paymentID string) error {
 	if stopped, err := s.refuseBeforePush(ctx, p.UserID, paymentID); err != nil || stopped {
 		return err
 	}
+	if claimed, err := s.claimPush(ctx, paymentID); err != nil || !claimed {
+		if err == nil {
+			s.count(MetricDuplicatePrevented, "kind", "push")
+		}
+		return err
+	}
 	// 4draws on the prompt (owner, 2026-10-29, #87). Tested 2026-10-30 (#107): sandbox prompts time out (1037) with
 	// the old TOPUP / Wallet top-up text too, so the text is not why they fail.
 	req := daraja.STKPushRequest{MSISDN: *p.Msisdn, AmountKES: p.AmountRequestedKes, AccountRef: "4draws", Description: "4draws"}
+	started := time.Now() //nolint:forbidigo // a latency measurement, not business time
 	res, pushErr := s.daraja.STKPush(ctx, req)
 	for _, wait := range s.cfg.ThrottleWaits {
-		if !errors.Is(pushErr, daraja.ErrThrottled) {
+		if !errors.Is(pushErr, daraja.ErrThrottled) && !errors.Is(pushErr, daraja.ErrNotSent) {
 			break
 		}
-		slog.WarnContext(ctx, "stk push throttled; asking again", "payment", paymentID, "in", wait)
+		wait = max(wait, min(daraja.RetryAfterOf(pushErr), maxPushWait))
+		slog.WarnContext(ctx, "stk push not sent; asking again", "operation", "stk_push", "payment_id", paymentID,
+			"error_category", daraja.CategoryOf(pushErr), "retry_delay", wait.String())
 		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return ctx.Err() // the job is retried only by hand; nothing was sent
+			// shutting down between attempts: the last one was not sent, and the claimed attempt is settled so,
+			// in a context that outlives the cancelled one
+			return s.settlePush(context.WithoutCancel(ctx), p.UserID, paymentID, res, pushErr, started)
 		case <-t.C:
 		}
 		res, pushErr = s.daraja.STKPush(ctx, req)
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.settlePush(ctx, p.UserID, paymentID, res, pushErr, started)
+}
+
+// maxPushWait bounds how long a Retry-After may hold a push while the customer waits with the phone in hand.
+const maxPushWait = 15 * time.Second
+
+func (s *Service) claimPush(ctx context.Context, paymentID string) (bool, error) {
+	var claimed bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		now, err := s.clk.Now(ctx, tx)
+		if err != nil {
+			return err
+		}
+		n, err := store.New(tx).ClaimPush(ctx, store.ClaimPushParams{At: now, ID: paymentID})
+		claimed = n == 1
+		return err
+	})
+	return claimed, err
+}
+
+// pushReason is what a failed push means for the top-up: the status it settles in and why.
+func pushReason(err error) (status, reason, outcome string) {
+	switch {
+	case errors.Is(err, daraja.ErrRejected) || errors.Is(err, daraja.ErrInvalidRequest):
+		return "failed", "push_rejected", "rejected"
+	case errors.Is(err, daraja.ErrThrottled): // refused before sending: no prompt went out
+		return "failed", "push_throttled", "throttled"
+	case errors.Is(err, daraja.ErrNotSent):
+		return "failed", reasonPushNotSent, "not_sent"
+	}
+	return "unconfirmed", "push_outcome_unknown", "outcome_unknown"
+}
+
+func (s *Service) settlePush(ctx context.Context, userID, paymentID string, res daraja.STKPushResult, pushErr error, started time.Time) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		now, err := s.clk.Now(ctx, tx)
 		if err != nil {
 			return err
 		}
 		q := store.New(tx)
 		if pushErr != nil {
-			reason := "push_outcome_unknown"
-			switch {
-			case errors.Is(pushErr, daraja.ErrRejected) || errors.Is(pushErr, daraja.ErrInvalidRequest):
-				reason = "push_rejected"
-			case errors.Is(pushErr, daraja.ErrThrottled): // refused before sending: no prompt went out
-				reason = "push_throttled"
-			}
-			slog.WarnContext(ctx, "stk push failed; the top-up fails", "payment", paymentID, "reason", reason, "err", pushErr)
-			return s.settle(ctx, tx, p.UserID, paymentID, "failed", reason, nil, now)
+			status, reason, _ := pushReason(pushErr)
+			slog.WarnContext(ctx, "stk push failed; the top-up settles", "operation", "stk_push", "payment_id", paymentID,
+				"payment_state", status, "reason", reason, "error_category", daraja.CategoryOf(pushErr), "err", pushErr)
+			return s.settle(ctx, tx, userID, paymentID, status, reason, nil, now)
 		}
 		if _, err := q.MarkSTKSent(ctx, store.MarkSTKSentParams{MerchantRequestID: &res.MerchantRequestID, CheckoutRequestID: &res.CheckoutRequestID, At: now, ID: paymentID}); err != nil {
 			return err
 		}
 		// the trace that Safaricom accepted the prompt: with no callback after it, the prompt never reached the phone
-		slog.InfoContext(ctx, "stk push sent", "payment", paymentID, "checkout", res.CheckoutRequestID)
+		slog.InfoContext(ctx, "stk push sent", "operation", "stk_push", "payment_id", paymentID, "checkout", res.CheckoutRequestID)
 		return s.enq.EnqueueVerify(ctx, tx, paymentID, AfterPush)
 	})
+	outcome := "accepted"
+	if pushErr != nil {
+		_, _, outcome = pushReason(pushErr)
+	}
+	s.count(MetricPush, "outcome", outcome)
+	s.observe(MetricPushDuration, time.Since(started), "outcome", outcome)
+	return err
 }
 
 // HandleCallback stores a Daraja STK callback and enqueues its verification. It moves no money. A callback for an
@@ -543,14 +693,18 @@ func (s *Service) Push(ctx context.Context, paymentID string) error {
 func (s *Service) HandleCallback(ctx context.Context, raw []byte) error {
 	cb, err := daraja.ParseSTKCallback(raw)
 	if err != nil {
+		s.count(MetricCallbackInvalid, "reason", "malformed")
 		return err
 	}
 	// the one trace that M-Pesa answered at all (the amount and receipt stay in the stored callback)
 	slog.InfoContext(ctx, "stk callback received", "checkout", cb.CheckoutRequestID, "result_code", cb.ResultCode)
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	result := callbackResult(cb)
+	match := "pending"
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		p, err := q.LockPaymentByCheckout(ctx, &cb.CheckoutRequestID)
 		if errors.Is(err, pgx.ErrNoRows) {
+			match = "orphan"
 			slog.WarnContext(ctx, "stk callback for no payment of ours; kept as an orphan", "checkout", cb.CheckoutRequestID)
 			return q.InsertOrphanCallback(ctx, store.InsertOrphanCallbackParams{CheckoutRequestID: cb.CheckoutRequestID, RawPayload: raw})
 		}
@@ -564,13 +718,21 @@ func (s *Service) HandleCallback(ctx context.Context, raw []byte) error {
 		if final(p.Status) {
 			// a paid callback for a top-up that settled uncredited (the sandbox calls back late, or never; a verify
 			// job gave up): M-Pesa is asked to confirm its receipt before anything is credited (ADR 0028)
-			_, err := s.lateCallback(ctx, tx, settledTopUp{ID: p.ID, UserID: p.UserID, Status: p.Status, Msisdn: p.Msisdn, AmountRequested: p.AmountRequestedKes}, cb, raw, now)
+			match = "settled"
+			late, err := s.lateCallback(ctx, tx, settledTopUp{ID: p.ID, UserID: p.UserID, Status: p.Status, Msisdn: p.Msisdn, AmountRequested: p.AmountRequestedKes}, cb, raw, now)
+			if late == "" {
+				late = "ignored"
+			}
+			s.count(MetricLateCallback, "outcome", late)
 			return err
 		}
 		if p.RawCallback != nil {
 			// Safaricom repeats callbacks; the first is kept and its verification is already scheduled (ADR 0028). One
 			// that says something else is not used, and is recorded for an operator.
+			match = "duplicate"
+			s.count(MetricDuplicatePrevented, "kind", "callback")
 			if first, err := daraja.ParseSTKCallback(p.RawCallback); err != nil || first != cb {
+				match = "conflicting"
 				slog.WarnContext(ctx, "a second, different stk callback; the first is kept", "payment", p.ID)
 				return s.audit.Record(ctx, tx, audit.Event{ActorType: audit.System, Action: "payment.topup.callback_ignored", EntityType: "payment",
 					EntityID: p.ID, Details: map[string]any{"result_code": cb.ResultCode, "amount_kes": cb.AmountKES, "receipt": cb.Receipt}})
@@ -580,134 +742,27 @@ func (s *Service) HandleCallback(ctx context.Context, raw []byte) error {
 		if err := q.RecordCallback(ctx, store.RecordCallbackParams{RawCallback: raw, At: now, ID: p.ID}); err != nil {
 			return err
 		}
+		if d, err := q.GetPaymentDetail(ctx, p.ID); err == nil && d.StkSentAt != nil {
+			s.observe(MetricCallbackLatency, now.Sub(*d.StkSentAt), "result", result)
+		}
+		// in the same transaction: a callback is never stored without the job that settles it
 		return s.enq.EnqueueVerify(ctx, tx, p.ID, AfterCallback)
 	})
+	if err == nil {
+		s.count(MetricCallback, "result", result, "match", match)
+	}
+	return err
 }
 
-// Verify settles a payment from Daraja's status query. It returns a positive duration when the outcome is not known
-// yet and the job should run again after it; an error is an outage to retry with backoff.
-//
-// Without a callback it does not ask before VerifyAfter has passed since the payment started: the customer cannot have
-// answered the prompt yet, and Daraja throttles early queries (HTTP 429, seen live 2026-10-24). A query that finds
-// Daraja throttling or unavailable is asked again after VerifyAfter until the payment expires; after that the outage
-// is returned so the job keeps retrying with backoff.
-//
-// With Config.SandboxSettle a callback settles the payment without asking (settleFromCallback).
-func (s *Service) Verify(ctx context.Context, paymentID string) (time.Duration, error) {
-	p, err := store.New(s.pool).GetPayment(ctx, paymentID)
-	if err != nil {
-		return 0, err
-	}
-	if final(p.Status) {
-		return 0, nil
-	}
-	now, err := s.clk.Now(ctx, s.pool)
-	if err != nil {
-		return 0, err
-	}
-	expired := now.Sub(p.CreatedAt) > s.cfg.Expiry
-	if s.daraja == nil { // configuration removed while payments were in flight: retry until it is back
-		return 0, ErrUnavailable
-	}
-	if age := now.Sub(p.CreatedAt); age < s.cfg.VerifyAfter {
-		heard, err := s.calledBack(ctx, p.RawCallback, p.CheckoutRequestID)
-		if err != nil {
-			return 0, err
-		}
-		if !heard {
-			return s.cfg.VerifyAfter - age, nil
-		}
-	}
-	if p.CheckoutRequestID == nil { // the push never recorded an acceptance
-		if !expired {
-			return s.cfg.VerifyAfter, nil
-		}
-		return 0, s.settleTx(ctx, paymentID, "failed", "push_outcome_unknown", nil)
-	}
-	if s.cfg.SandboxSettle {
-		if d, done, err := s.settleFromCallback(ctx, paymentID, p.RawCallback, *p.CheckoutRequestID, expired); done || err != nil {
-			return d, err
-		}
-	}
-	st, err := s.daraja.STKQuery(ctx, *p.CheckoutRequestID)
-	switch {
-	case errors.Is(err, daraja.ErrRejected):
-		if !expired {
-			return s.cfg.VerifyAfter, nil
-		}
-		return 0, s.settleTx(ctx, paymentID, "unconfirmed", "query_rejected", nil)
-	case err != nil && !expired:
-		// Daraja throttles status queries (429, routinely in the sandbox): asking again at once only prolongs it
-		wait := s.cfg.VerifyAfter
-		if errors.Is(err, daraja.ErrThrottled) {
-			wait *= 2
-		}
-		slog.WarnContext(ctx, "stk status query failed; asking again later", "payment", paymentID, "err", err, "in", wait)
-		return wait, nil
-	case err != nil:
-		return 0, err
-	}
-	code := st.ResultCode
-	switch st.State {
-	case daraja.Pending:
-		if !expired {
-			return s.cfg.VerifyAfter, nil
-		}
-		return 0, s.settleTx(ctx, paymentID, "unconfirmed", "still_pending_at_expiry", nil)
-	case daraja.Failed:
-		status := "failed"
-		if st.ResultCode == 1032 {
-			status = "cancelled"
-		}
-		return 0, s.settleTx(ctx, paymentID, status, "", &code)
-	}
-	return s.credit(ctx, paymentID, expired)
-}
-
-// settleFromCallback settles a pushed top-up from Safaricom's callback alone (Config.SandboxSettle): paid credits with
-// the callback's receipt, 1032 is cancelled, any other code fails. done is false when there is no usable callback
-// (none yet, or malformed): the status query then decides.
-func (s *Service) settleFromCallback(ctx context.Context, paymentID string, raw []byte, checkoutID string, expired bool) (time.Duration, bool, error) {
-	if raw == nil {
-		orphan, err := store.New(s.pool).OrphanCallback(ctx, checkoutID)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return 0, false, err
-		}
-		raw = orphan
-	}
-	if raw == nil {
-		return 0, false, nil
-	}
-	cb, err := daraja.ParseSTKCallback(raw)
-	if err != nil {
-		return 0, false, nil
-	}
-	code := cb.ResultCode
+// callbackResult is a callback's outcome in a word, for metrics.
+func callbackResult(cb daraja.STKCallback) string {
 	switch {
 	case cb.Paid():
-		d, err := s.credit(ctx, paymentID, expired)
-		return d, true, err
-	case code == 1032:
-		return 0, true, s.settleTx(ctx, paymentID, "cancelled", "", &code)
-	default:
-		return 0, true, s.settleTx(ctx, paymentID, "failed", "", &code)
+		return "paid"
+	case cb.ResultCode == 1032:
+		return "cancelled"
 	}
-}
-
-// calledBack reports whether Daraja has sent a callback for the payment, including one kept as an orphan because it
-// arrived before the push job recorded the checkout id.
-func (s *Service) calledBack(ctx context.Context, raw []byte, checkoutID *string) (bool, error) {
-	if raw != nil {
-		return true, nil
-	}
-	if checkoutID == nil {
-		return false, nil
-	}
-	_, err := store.New(s.pool).OrphanCallback(ctx, *checkoutID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
+	return "failed"
 }
 
 // callbackProblem says why a paid callback cannot be credited as it stands: a prompt asks for an exact amount, so a
@@ -760,7 +815,8 @@ func (s *Service) credit(ctx context.Context, paymentID string, expired bool) (t
 		}
 		if reason := callbackProblem(cb, p.AmountRequestedKes); reason != "" {
 			// M-Pesa says the prompt was paid, but the callback does not describe it: an operator looks (ADR 0028)
-			slog.WarnContext(ctx, "the stk callback does not match the top-up; left for an operator", "payment", paymentID, "reason", reason)
+			slog.WarnContext(ctx, "the stk callback does not match the top-up; left for an operator", "payment_id", paymentID, "reason", reason)
+			s.count(MetricCallbackInvalid, "reason", reason)
 			return s.settle(ctx, tx, p.UserID, paymentID, "unconfirmed", reason, nil, now)
 		}
 		used, err := q.ReceiptUsedElsewhere(ctx, store.ReceiptUsedElsewhereParams{MpesaReceipt: &cb.Receipt, ID: paymentID})
@@ -768,11 +824,15 @@ func (s *Service) credit(ctx context.Context, paymentID string, expired bool) (t
 			return err
 		}
 		if used {
+			s.count(MetricDuplicatePrevented, "kind", "receipt")
 			return s.settle(ctx, tx, p.UserID, paymentID, "unconfirmed", "receipt_reused", nil, now)
 		}
 		return s.creditPayment(ctx, tx, creditInput{paymentID: paymentID, user: p.UserID, target: *p.Msisdn, amount: cb.AmountKES,
 			receipt: cb.Receipt, payer: cb.MSISDN, now: now, actor: audit.Event{ActorType: audit.System}})
 	})
+	if err != nil {
+		s.count(MetricSettlementFailure, "stage", "credit")
+	}
 	return retry, err
 }
 
@@ -811,6 +871,14 @@ func (s *Service) creditPayment(ctx context.Context, tx pgx.Tx, in creditInput) 
 	}
 	if err := q.MarkCredited(ctx, store.MarkCreditedParams{AmountKes: &in.amount, Receipt: &in.receipt, At: in.now, ID: in.paymentID}); err != nil {
 		return err
+	}
+	source := in.source
+	if source == "" {
+		source = "verification"
+	}
+	s.count(MetricSettled, "status", "credited", "source", source)
+	if p, err := q.GetPayment(ctx, in.paymentID); err == nil {
+		s.observe(MetricSettleLatency, in.now.Sub(p.CreatedAt), "status", "credited")
 	}
 	ev := in.actor
 	ev.Action, ev.EntityType, ev.EntityID = "payment.topup.credited", "payment", in.paymentID
@@ -885,6 +953,7 @@ func (s *Service) settle(ctx context.Context, tx pgx.Tx, userID, paymentID, stat
 	if err := store.New(tx).SetPaymentOutcome(ctx, store.SetPaymentOutcomeParams{Status: status, FailureReason: r, ResultCode: code, At: now, ID: paymentID}); err != nil {
 		return err
 	}
+	s.count(MetricSettled, "status", status)
 	return s.audit.Record(ctx, tx, audit.Event{ActorType: audit.System, Action: "payment.topup." + status, EntityType: "payment", EntityID: paymentID,
 		Details: map[string]any{"user_id": userID, "reason": reason}})
 }

@@ -26,6 +26,7 @@ var ErrNotFound = errors.New("oversight: not found")
 type Settings struct {
 	Daraja            string `json:"daraja"`             // sandbox, production, or a mock's address; "" when top-ups are off
 	SandboxSettlement bool   `json:"sandbox_settlement"` // DARAJA_SANDBOX_SETTLE
+	STKSettlement     string `json:"stk_settlement"`     // callback (sandbox settlement: never the status query) or status_query
 	TopUpMinKES       int64  `json:"top_up_min_kes"`     // TOP_UP_MIN_KES (0: the default)
 	TopUpCooldownS    int64  `json:"top_up_cooldown_s"`  // TOP_UP_COOLDOWN
 	BuyGoods          bool   `json:"buy_goods"`          // prompts pay a till rather than a paybill
@@ -50,6 +51,7 @@ type Service struct {
 	pool     *pgxpool.Pool
 	clk      clock.Clock
 	settings Settings
+	guard    func(context.Context) (GuardView, error) // nil: top-ups are off
 }
 
 // NewService returns a Service that reports settings as the api's own.
@@ -224,6 +226,25 @@ type System struct {
 	// gave that await M-Pesa or an operator.
 	TopUpsUnconfirmed int64 `json:"top_ups_unconfirmed"`
 	ReceiptClaims     int64 `json:"receipt_claims"`
+	// TopUpsOverdue are pending top-ups whose next check is over five minutes late, or past their deadline: their
+	// verify job is not running (a stopped worker, a lost job).
+	TopUpsOverdue int64 `json:"top_ups_overdue"`
+	// DarajaGuard is the shared limiter in front of Daraja (ADR 0054); nil when top-ups are off.
+	DarajaGuard *GuardView `json:"daraja_guard"`
+}
+
+// GuardView is what the shared Daraja limiter holds now. It names no payment and no credential.
+type GuardView struct {
+	Available bool     `json:"available"`  // Valkey answered; without it nothing goes to Daraja
+	CooldownS float64  `json:"cooldown_s"` // left of the hold after Daraja throttled; 0 none
+	InFlight  int64    `json:"in_flight"`
+	OpenOps   []string `json:"open_circuits"` // operations held back after repeated outages
+}
+
+// WithGuard makes System report the shared Daraja limiter, read by state, and returns s.
+func (s *Service) WithGuard(state func(context.Context) (GuardView, error)) *Service {
+	s.guard = state
+	return s
 }
 
 const (
@@ -247,7 +268,9 @@ FROM river.river_job WHERE state IN ('discarded', 'retryable') ORDER BY id DESC 
   (SELECT count(*) FROM tickets.tickets WHERE purchase_date = (now() AT TIME ZONE 'Africa/Nairobi')::date AND status = 'paid'),
   (SELECT count(*) FROM payments.payments WHERE status IN ('initiated','stk_sent','callback_received')),
   (SELECT count(*) FROM payments.payments WHERE status = 'unconfirmed'),
-  (SELECT count(*) FROM payments.payments WHERE claim_status IN ('claimed','checking','unverified'))`
+  (SELECT count(*) FROM payments.payments WHERE claim_status IN ('claimed','checking','unverified')),
+  (SELECT count(*) FROM payments.payments WHERE status IN ('initiated','stk_sent','callback_received')
+     AND (next_verify_at < now() - interval '5 minutes' OR created_at < now() - interval '20 minutes'))`
 	ticketConfigSQL = `SELECT price_kes, version FROM tickets.ticket_configs WHERE effective_from <= now() ORDER BY effective_from DESC LIMIT 1`
 )
 
@@ -293,8 +316,15 @@ func (s *Service) System(ctx context.Context) (System, error) {
 		}
 		out.Reconciliations = append(out.Reconciliations, r)
 	}
-	if err := s.pool.QueryRow(ctx, countsSQL).Scan(&out.OpenAlerts, &out.Players, &out.TicketsToday, &out.TopUpsPending, &out.TopUpsUnconfirmed, &out.ReceiptClaims); err != nil {
+	if err := s.pool.QueryRow(ctx, countsSQL).Scan(&out.OpenAlerts, &out.Players, &out.TicketsToday, &out.TopUpsPending, &out.TopUpsUnconfirmed, &out.ReceiptClaims, &out.TopUpsOverdue); err != nil {
 		return System{}, err
+	}
+	if s.guard != nil {
+		g, err := s.guard(ctx)
+		if err != nil {
+			g = GuardView{Available: false, OpenOps: []string{}}
+		}
+		out.DarajaGuard = &g
 	}
 	var price int64
 	var version int32

@@ -46,7 +46,15 @@ func run(log *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	application, err := app.New(ctx, cfg, pool)
+	tel, err := telemetry.New(ctx, telemetry.Config{ServiceName: "lottery-api", OTLPEndpoint: cfg.OTLPEndpoint})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tel.Shutdown(context.Background()) }()
+	if cfg.MetricsAddr != "" {
+		go serveMetrics(log, cfg.MetricsAddr, tel)
+	}
+	application, err := app.New(ctx, cfg, pool, app.WithMeterProvider(tel.MeterProvider()))
 	if err != nil {
 		return err
 	}
@@ -58,15 +66,6 @@ func run(log *slog.Logger) error {
 		if err := application.StartWorkers(ctx); err != nil {
 			return err
 		}
-	}
-
-	tel, err := telemetry.New(ctx, telemetry.Config{ServiceName: "lottery-api", OTLPEndpoint: cfg.OTLPEndpoint})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tel.Shutdown(context.Background()) }()
-	if cfg.MetricsAddr != "" {
-		go serveMetrics(log, cfg.MetricsAddr, tel)
 	}
 
 	handler := httpx.NewRouterWith(pool, application.Mount)

@@ -2,6 +2,7 @@ package payments
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,9 +18,11 @@ type PushArgs struct {
 // Kind implements river.JobArgs.
 func (PushArgs) Kind() string { return "payments.stk_push" }
 
-// VerifyArgs settles a payment from the status query. A payment has one verify job at a time, whatever asked for it:
-// before 2026-10-30 the push, the callback and the sweep each ran their own, tripling the status queries Daraja
-// throttles.
+// VerifyArgs settles a payment. A payment has one verify job at a time, whatever asked for it (only PaymentID is
+// unique; River's default unique states include completed, so a settled payment's job is not run again): before
+// 2026-10-30 the push, the callback and the sweep each ran their own, tripling the status queries Daraja throttles.
+// The job snoozes between checks (a snooze does not use up an attempt) and ends at the payment's deadline at the
+// latest; its attempts are spent only by faults of this platform (ADR 0054).
 type VerifyArgs struct {
 	PaymentID string       `json:"payment_id" river:"unique"`
 	Source    VerifySource `json:"source"`
@@ -58,6 +61,20 @@ type SweepArgs struct{}
 func (SweepArgs) Kind() string { return "payments.sweep" }
 
 const verifyMaxAttempts = 20
+
+// jobFailed counts a job that failed (River retries it with backoff) and one that will not run again. It returns err.
+func (s *Service) jobFailed(j *rivertype.JobRow, err error) error {
+	s.count(MetricJobRetry, "kind", j.Kind)
+	if j.Attempt >= j.MaxAttempts {
+		s.count(MetricJobDead, "kind", j.Kind)
+		slog.Error("payment job failed for the last time; the sweep or an operator takes it from here", "job_kind", j.Kind, "job_id", j.ID, "attempt", j.Attempt, "err", err)
+	}
+	return err
+}
+
+func (s *Service) timeJob(kind string, started time.Time) {
+	s.observe(MetricJobDuration, time.Since(started), "kind", kind)
+}
 
 // RiverEnqueuer enqueues payment jobs inside the caller's transaction.
 type RiverEnqueuer struct{ client *river.Client[pgx.Tx] }
@@ -106,9 +123,10 @@ type claimWorker struct {
 }
 
 func (w *claimWorker) Work(ctx context.Context, j *river.Job[ClaimCheckArgs]) error {
+	defer w.svc.timeJob(j.Kind, time.Now()) //nolint:forbidigo // a latency measurement, not business time
 	d, err := w.svc.CheckClaim(ctx, j.Args.PaymentID)
 	if err != nil {
-		return err
+		return w.svc.jobFailed(j.JobRow, err)
 	}
 	if d > 0 {
 		return river.JobSnooze(d)
@@ -122,7 +140,11 @@ type pushWorker struct {
 }
 
 func (w *pushWorker) Work(ctx context.Context, j *river.Job[PushArgs]) error {
-	return w.svc.Push(ctx, j.Args.PaymentID)
+	defer w.svc.timeJob(j.Kind, time.Now()) //nolint:forbidigo // a latency measurement, not business time
+	if err := w.svc.Push(ctx, j.Args.PaymentID); err != nil {
+		return w.svc.jobFailed(j.JobRow, err)
+	}
+	return nil
 }
 
 type verifyWorker struct {
@@ -131,9 +153,10 @@ type verifyWorker struct {
 }
 
 func (w *verifyWorker) Work(ctx context.Context, j *river.Job[VerifyArgs]) error {
+	defer w.svc.timeJob(j.Kind, time.Now()) //nolint:forbidigo // a latency measurement, not business time
 	d, err := w.svc.Verify(ctx, j.Args.PaymentID)
 	if err != nil {
-		return err
+		return w.svc.jobFailed(j.JobRow, err)
 	}
 	if d > 0 {
 		return river.JobSnooze(d)
@@ -147,9 +170,10 @@ type c2bWorker struct {
 }
 
 func (w *c2bWorker) Work(ctx context.Context, j *river.Job[C2BVerifyArgs]) error {
+	defer w.svc.timeJob(j.Kind, time.Now()) //nolint:forbidigo // a latency measurement, not business time
 	d, err := w.svc.VerifyC2B(ctx, j.Args.ConfirmationID)
 	if err != nil {
-		return err
+		return w.svc.jobFailed(j.JobRow, err)
 	}
 	if d > 0 {
 		return river.JobSnooze(d)

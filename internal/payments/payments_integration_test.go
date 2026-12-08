@@ -77,6 +77,8 @@ type env struct {
 	// retries collects the snooze delays Verify asked for
 	retries []time.Duration
 	hooks   string // base URL of the stand-in API hooks
+	sandbox bool   // Config.SandboxSettle
+	client  *daraja.Client
 }
 
 var start = time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
@@ -141,6 +143,11 @@ func setupWith(t *testing.T, withDaraja bool, cfg ...payments.Config) *env {
 		if c0.ShortCode == "" {
 			c0.ShortCode = "174379" // the business the prompts pay into, as the app wires it
 		}
+		if c0.Jitter == nil {
+			c0.Jitter = func(d time.Duration) time.Duration { return d } // waits the tests can predict
+		}
+		e.sandbox = c0.SandboxSettle
+		e.client = c
 		svc = payments.NewService(pool, e.clk, c, e.q, e.ids, e.rg, wallet.NewService(ls), ls, aw, c0).
 			WithC2B(c, payments.C2BConfig{ShortCode: "600982", MaxStatusRequests: 3})
 		e.svc = svc
@@ -418,7 +425,7 @@ func TestTopUp_ACancelledPromptFailsAndCreditsNothing(t *testing.T) {
 		t.Fatalf("payment = %+v", got)
 	}
 	// the list and the recent top-ups say why too
-	if list, err := e.svc.List(context.Background(), user, 5); err != nil || len(list) != 1 || list[0].Reason != payments.ReasonCancelled {
+	if list, err := e.svc.List(context.Background(), user, 5, ""); err != nil || len(list) != 1 || list[0].Reason != payments.ReasonCancelled {
 		t.Fatalf("list %+v %v", list, err)
 	}
 	if recent, err := e.svc.Recent(context.Background(), user); err != nil || len(recent) != 1 || recent[0].Reason != payments.ReasonCancelled {
@@ -601,15 +608,20 @@ func TestTopUp_ANumberAnotherAccountAlreadyProvedIsCreditedButNotVerified(t *tes
 	}
 }
 
-func TestTopUp_APushWhoseOutcomeIsUnknownFailsAndIsNeverRetried(t *testing.T) {
+// A push Daraja answered with a 5xx may still have reached the phone: the money may have been taken, so the top-up is
+// unconfirmed (for a late callback, the player's receipt or the statement), never failed and never pushed again.
+func TestTopUp_APushWhoseOutcomeIsUnknownIsUnconfirmedAndNeverRetried(t *testing.T) {
 	e := setup(t)
 	user, _ := e.player(t)
 	e.mock.SetNextFault(darajamock.Fault{PushStatus: http.StatusInternalServerError})
 	tu := e.topUp(t, user, 100)
 	e.run(t)
 	st, reason := e.status(t, tu.ID)
-	if st != "failed" || reason == nil || *reason != "push_outcome_unknown" {
+	if st != "unconfirmed" || reason == nil || *reason != "push_outcome_unknown" {
 		t.Fatalf("status = %s %v", st, reason)
+	}
+	if got := e.get(t, user, tu.ID); got.Status != payments.StatusUnconfirmed || got.Reason != payments.ReasonMpesaUnreachable || e.balance(t, user) != 0 {
+		t.Fatalf("player sees %+v, balance %d", got, e.balance(t, user))
 	}
 	if err := e.svc.Push(context.Background(), tu.ID); err != nil {
 		t.Fatal(err)
@@ -761,44 +773,77 @@ func (e *env) startPushed(t *testing.T, f darajamock.Fault) (string, payments.To
 	return user, tu
 }
 
-func TestVerify_SettlesWhatItCannotConfirmOnceThePaymentExpires(t *testing.T) {
+// At its deadline a payment settles from what was learnt before it, without asking Daraja again: nothing is credited
+// on an unknown outcome and nothing is declared unpaid on an outage.
+func TestVerify_SettlesWhatItCannotConfirmAtTheDeadlineWithoutAskingAgain(t *testing.T) {
 	ctx := context.Background()
 	cases := map[string]struct {
 		fault      darajamock.Fault
 		push       bool
+		attempted  bool // the push job claimed its attempt but recorded no answer (it died mid-request)
 		wantStatus string
 		wantReason string
+		wantPublic string
 	}{
-		"push never recorded":   {push: false, wantStatus: "failed", wantReason: "push_outcome_unknown"},
-		"query keeps refusing":  {push: true, fault: darajamock.Fault{QueryStatus: http.StatusBadRequest}, wantStatus: "unconfirmed", wantReason: "query_rejected"},
-		"prompt never answered": {push: true, wantStatus: "unconfirmed", wantReason: "still_pending_at_expiry"},
+		"push never ran":          {wantStatus: "failed", wantReason: "push_not_sent", wantPublic: payments.ReasonMpesaBusy},
+		"push died mid-request":   {attempted: true, wantStatus: "unconfirmed", wantReason: "push_outcome_unknown", wantPublic: payments.ReasonMpesaUnreachable},
+		"query keeps refusing":    {push: true, fault: darajamock.Fault{QueryStatus: http.StatusBadRequest}, wantStatus: "unconfirmed", wantReason: "query_rejected", wantPublic: payments.ReasonUnconfirmed},
+		"prompt never answered":   {push: true, wantStatus: "unconfirmed", wantReason: "still_pending_at_expiry", wantPublic: payments.ReasonNoReply},
+		"daraja down throughout":  {push: true, fault: darajamock.Fault{QueryStatus: http.StatusServiceUnavailable}, wantStatus: "unconfirmed", wantReason: "provider_unavailable", wantPublic: payments.ReasonMpesaUnavailable},
+		"daraja throttles to end": {push: true, fault: darajamock.Fault{QueryStatus: http.StatusTooManyRequests}, wantStatus: "unconfirmed", wantReason: "provider_unavailable", wantPublic: payments.ReasonMpesaUnavailable},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t)
 			var tu payments.TopUp
+			var user string
 			if tc.push {
-				_, tu = e.startPushed(t, tc.fault)
+				user, tu = e.startPushed(t, tc.fault)
 			} else {
-				user, _ := e.player(t)
+				user, _ = e.player(t)
 				tu = e.topUp(t, user, 100)
 				e.q.take() // the push job never ran
+				if tc.attempted {
+					if _, err := e.pool.Exec(ctx, `UPDATE payments.payments SET push_attempted_at = created_at WHERE id = $1`, tu.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			if d, err := e.svc.Verify(ctx, tu.ID); err != nil || d != payments.DefaultVerifyAfter {
-				t.Fatalf("before expiry: retry %v err %v", d, err)
+				t.Fatalf("before the customer could answer: retry %v err %v", d, err)
 			}
+			if tc.push { // one query once the customer could have answered
+				e.clk.Advance(payments.DefaultVerifyAfter)
+				if d, err := e.svc.Verify(ctx, tu.ID); err != nil || d <= 0 {
+					t.Fatalf("first query: retry %v err %v", d, err)
+				}
+			}
+			queries := e.mock.Queries()
 			e.clk.Advance(payments.DefaultExpiry + time.Second)
 			if d, err := e.svc.Verify(ctx, tu.ID); err != nil || d != 0 {
 				t.Fatalf("after expiry: retry %v err %v", d, err)
 			}
 			if st, reason := e.status(t, tu.ID); st != tc.wantStatus || reason == nil || *reason != tc.wantReason {
-				t.Fatalf("status = %s %v", st, reason)
+				t.Fatalf("status = %s %v, want %s %s", st, deref(reason), tc.wantStatus, tc.wantReason)
+			}
+			if n := e.mock.Queries(); n != queries {
+				t.Fatalf("%d status queries after the deadline", n-queries)
+			}
+			if got := e.get(t, user, tu.ID); got.Reason != tc.wantPublic || e.balance(t, user) != 0 {
+				t.Fatalf("player sees %+v, balance %d", got, e.balance(t, user))
 			}
 			if d, err := e.svc.Verify(ctx, tu.ID); err != nil || d != 0 { // settled payments are left alone
 				t.Fatalf("again: %v %v", d, err)
 			}
 		})
 	}
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return *p
 }
 
 func TestVerify_DoesNotAskBeforeTheCustomerCouldHaveAnsweredUnlessACallbackCame(t *testing.T) {
@@ -808,26 +853,120 @@ func TestVerify_DoesNotAskBeforeTheCustomerCouldHaveAnsweredUnlessACallbackCame(
 	if d, err := e.svc.Verify(context.Background(), tu.ID); err != nil || d != payments.DefaultVerifyAfter-30*time.Second {
 		t.Fatalf("early verify: wait %v err %v", d, err)
 	}
-	// Daraja throttles the query (429): asking again at once only prolongs it, so the wait doubles (2026-10-30)
-	e.clk.Advance(payments.DefaultVerifyAfter)
-	if d, err := e.svc.Verify(context.Background(), tu.ID); err != nil || d != 2*payments.DefaultVerifyAfter {
-		t.Fatalf("throttled: wait %v err %v, want twice the usual interval", d, err)
+	if n := e.mock.Queries(); n != 0 {
+		t.Fatalf("%d queries before the customer could answer", n)
 	}
 }
 
-func TestVerify_AQueryOutageIsAskedAgainThenRetriedWithBackoffAfterExpiry(t *testing.T) {
+// Transient failures back off exponentially from QueryRetryBase to QueryRetryMax, never sooner than Daraja's
+// Retry-After, and never past the deadline; each wait is recorded as the payment's next check.
+func TestVerify_TransientFailuresBackOffUntilTheDeadline(t *testing.T) {
+	ctx := context.Background()
+	for name, status := range map[string]int{"429": http.StatusTooManyRequests, "500": http.StatusInternalServerError,
+		"502": http.StatusBadGateway, "503": http.StatusServiceUnavailable, "504": http.StatusGatewayTimeout} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			_, tu := e.startPushed(t, darajamock.Fault{QueryStatus: status})
+			e.clk.Advance(payments.DefaultVerifyAfter)
+			var waits []time.Duration
+			for range 20 {
+				d, err := e.svc.Verify(ctx, tu.ID)
+				if err != nil {
+					t.Fatalf("an upstream %d became a job error: %v", status, err)
+				}
+				if d == 0 {
+					break
+				}
+				waits = append(waits, d)
+				e.clk.Advance(d)
+			}
+			want := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 4 * time.Minute}
+			for i, w := range want {
+				if i >= len(waits) || waits[i] != w {
+					t.Fatalf("waits %v, want %v then capped at the deadline", waits, want)
+				}
+			}
+			if last := waits[len(waits)-1]; last > 4*time.Minute {
+				t.Fatalf("waits %v exceed the cap", waits)
+			}
+			if st, reason := e.status(t, tu.ID); st != "unconfirmed" || deref(reason) != "provider_unavailable" {
+				t.Fatalf("status = %s %s", st, deref(reason))
+			}
+			if n := e.mock.Queries(); n != len(waits) {
+				t.Fatalf("%d queries for %d checks", n, len(waits))
+			}
+		})
+	}
+}
+
+// Daraja's Retry-After is honoured when it asks for longer than the backoff.
+func TestVerify_HonoursRetryAfter(t *testing.T) {
 	e := setup(t)
+	_, tu := e.startPushed(t, darajamock.Fault{QueryStatus: http.StatusTooManyRequests, RetryAfterS: 200})
+	e.clk.Advance(payments.DefaultVerifyAfter)
+	if d, err := e.svc.Verify(context.Background(), tu.ID); err != nil || d != 200*time.Second {
+		t.Fatalf("wait %v err %v, want Daraja's 200s", d, err)
+	}
+}
+
+// A payment gets at most MaxQueries status queries; then it waits for its deadline without asking.
+func TestVerify_StopsQueryingWhenTheBudgetIsSpent(t *testing.T) {
+	e := setupWith(t, true, payments.Config{MaxQueries: 2, QueryRetryBase: time.Second, QueryRetryMax: time.Second})
 	_, tu := e.startPushed(t, darajamock.Fault{QueryStatus: http.StatusServiceUnavailable})
 	e.clk.Advance(payments.DefaultVerifyAfter)
-	if d, err := e.svc.Verify(context.Background(), tu.ID); err != nil || d != payments.DefaultVerifyAfter {
-		t.Fatalf("outage before expiry: wait %v err %v", d, err)
+	ctx := context.Background()
+	for range 2 {
+		d, err := e.svc.Verify(ctx, tu.ID)
+		if err != nil || d != time.Second {
+			t.Fatalf("wait %v err %v", d, err)
+		}
+		e.clk.Advance(d)
 	}
-	e.clk.Advance(payments.DefaultExpiry)
-	if _, err := e.svc.Verify(context.Background(), tu.ID); !errors.Is(err, daraja.ErrUnavailable) {
-		t.Fatalf("err = %v, want an outage for the job to retry", err)
+	d, err := e.svc.Verify(ctx, tu.ID)
+	if err != nil || d < 10*time.Minute {
+		t.Fatalf("after the budget: wait %v err %v, want until the deadline", d, err)
 	}
-	if st, _ := e.status(t, tu.ID); st != "stk_sent" {
-		t.Fatalf("status = %s", st)
+	if n := e.mock.Queries(); n != 2 {
+		t.Fatalf("%d queries, want 2", n)
+	}
+}
+
+// An extra verify job (a sweep after a lost job) does not ask early: the payment's next check is its own schedule.
+// A callback that came after the last query brings the check forward.
+func TestVerify_KeepsThePaymentsScheduleUnlessACallbackCame(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	_, tu := e.startPushed(t, darajamock.Fault{QueryStatus: http.StatusServiceUnavailable})
+	e.clk.Advance(payments.DefaultVerifyAfter)
+	if d, err := e.svc.Verify(ctx, tu.ID); err != nil || d != payments.DefaultQueryRetryBase {
+		t.Fatal(d, err)
+	}
+	e.clk.Advance(10 * time.Second)
+	if d, err := e.svc.Verify(ctx, tu.ID); err != nil || d != payments.DefaultQueryRetryBase-10*time.Second {
+		t.Fatalf("an early extra run: wait %v err %v", d, err)
+	}
+	if n := e.mock.Queries(); n != 1 {
+		t.Fatalf("%d queries, want 1", n)
+	}
+}
+
+// Two workers verifying one payment at once make one query between them (the payment's lease).
+func TestVerify_ConcurrentWorkersMakeOneQuery(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	_, tu := e.startPushed(t, darajamock.Fault{QueryStatus: http.StatusServiceUnavailable})
+	e.clk.Advance(payments.DefaultVerifyAfter)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := e.svc.Verify(ctx, tu.ID); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := e.mock.Queries(); n != 1 {
+		t.Fatalf("%d concurrent queries for one payment, want 1", n)
 	}
 }
 
@@ -836,8 +975,8 @@ func TestJobs_FailClosedWhenDarajaIsNotConfigured(t *testing.T) {
 	ctx := context.Background()
 	user, msisdn := e.player(t)
 	var id string
-	if err := e.pool.QueryRow(ctx, `INSERT INTO payments.payments (user_id, channel, amount_requested_kes, msisdn, idempotency_key)
-		VALUES ($1, 'stk', 100, $2, 'k') RETURNING id::text`, user, msisdn).Scan(&id); err != nil {
+	if err := e.pool.QueryRow(ctx, `INSERT INTO payments.payments (user_id, channel, amount_requested_kes, msisdn, idempotency_key, created_at)
+		VALUES ($1, 'stk', 100, $2, 'k', $3) RETURNING id::text`, user, msisdn, start).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.svc.Push(ctx, id); !errors.Is(err, payments.ErrUnavailable) {
@@ -845,6 +984,14 @@ func TestJobs_FailClosedWhenDarajaIsNotConfigured(t *testing.T) {
 	}
 	if _, err := e.svc.Verify(ctx, id); !errors.Is(err, payments.ErrUnavailable) {
 		t.Fatalf("verify: %v", err)
+	}
+	// but not for ever: at the deadline it settles without a provider (never sent, so failed)
+	e.clk.Advance(payments.DefaultExpiry + time.Second)
+	if d, err := e.svc.Verify(ctx, id); err != nil || d != 0 {
+		t.Fatalf("verify after the deadline: %v %v", d, err)
+	}
+	if st, reason := e.status(t, id); st != "failed" || deref(reason) != "push_not_sent" {
+		t.Fatalf("status = %s/%s", st, deref(reason))
 	}
 }
 
@@ -1150,28 +1297,116 @@ func TestSandboxSettle_CreditsOnlyRealPaymentsFromTheCallbackAndNeverAsksTheStat
 	}
 }
 
-func TestSandboxSettle_WithoutACallbackTheStatusQueryDecidesAndNothingIsCreditedWithoutAReceipt(t *testing.T) {
+// With sandbox settlement the status query is never asked (DARAJA_SANDBOX_SETTLE=true): the sandbox throttles it and
+// answers 500.002.1001. Without a callback the top-up waits, checking the database only, and at its deadline is
+// unconfirmed: nothing credited, the record kept for a late callback, the player's receipt or an operator.
+func TestSandboxSettle_WithoutACallbackNoQueryIsAskedAndTheTopUpIsUnconfirmedAtTheDeadline(t *testing.T) {
 	e := sandbox(t)
+	ctx := context.Background()
 	user, tu := e.startPushed(t, darajamock.Fault{DropCallback: true})
-	if d, err := e.svc.Verify(context.Background(), tu.ID); err != nil || d != payments.DefaultVerifyAfter {
-		t.Fatalf("before the wait: retry %v err %v", d, err)
-	}
-	e.clk.Advance(payments.DefaultVerifyAfter)
-	if _, err := e.svc.Verify(context.Background(), tu.ID); err != nil {
+	if err := e.mock.Complete(ctx, e.mock.Pushes()[0].CheckoutRequestID); err != nil { // paid, but no callback comes
 		t.Fatal(err)
 	}
-	if n := e.mock.Queries(); n == 0 {
-		t.Fatal("without a callback the status query was not asked")
+	var waited time.Duration
+	for range 50 {
+		d, err := e.svc.Verify(ctx, tu.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d == 0 {
+			break
+		}
+		if d > payments.DefaultVerifyAfter {
+			t.Fatalf("waited %v between checks", d)
+		}
+		if st, _ := e.status(t, tu.ID); waited <= payments.DefaultExpiry && st != "stk_sent" {
+			t.Fatalf("settled %s before the deadline", st)
+		}
+		waited += d
+		e.clk.Advance(d)
 	}
-	if b := e.balance(t, user); b != 0 {
-		t.Fatalf("credited %d without Safaricom's receipt", b)
+	if n := e.mock.Queries(); n != 0 {
+		t.Fatalf("%d status queries in sandbox settlement", n)
 	}
-	e.clk.Advance(payments.DefaultExpiry)
-	if _, err := e.svc.Verify(context.Background(), tu.ID); err != nil {
-		t.Fatal(err)
+	if st, reason := e.status(t, tu.ID); st != "unconfirmed" || deref(reason) != "no_callback" || e.balance(t, user) != 0 {
+		t.Fatalf("status = %s/%s, balance %d: want unconfirmed/no_callback and nothing credited", st, deref(reason), e.balance(t, user))
+	}
+	if waited < payments.DefaultExpiry {
+		t.Fatalf("settled after %v, before the deadline", waited)
+	}
+	// running the expiry again changes nothing
+	for range 3 {
+		if d, err := e.svc.Verify(ctx, tu.ID); err != nil || d != 0 {
+			t.Fatal(d, err)
+		}
 	}
 	if st, _ := e.status(t, tu.ID); st != "unconfirmed" || e.balance(t, user) != 0 {
-		t.Fatalf("status = %s, balance %d: want unconfirmed and nothing credited (resolved from the statement, as in production)", st, e.balance(t, user))
+		t.Fatal("a repeated expiry changed the outcome")
+	}
+	// Safaricom's late callback still settles it, with its own receipt
+	cp := e.mock.Pushes()[0]
+	if err := e.svc.HandleCallback(ctx, stkCallback(cp.CheckoutRequestID, 100, e.mock.ReceiptOf(cp.CheckoutRequestID), cp.MSISDN)); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := e.status(t, tu.ID); st != "credited" || e.balance(t, user) != 100 {
+		t.Fatalf("late callback: status %s balance %d", st, e.balance(t, user))
+	}
+	if n := e.mock.Queries(); n != 0 {
+		t.Fatalf("%d status queries", n)
+	}
+}
+
+// Sandbox settlement validates the callback against the top-up: a different amount, an invalid receipt or a receipt
+// already used credits nothing; a duplicate callback credits once.
+func TestSandboxSettle_OnlyACallbackThatDescribesTheTopUpCredits(t *testing.T) {
+	ctx := context.Background()
+	e := sandbox(t)
+	user, tu := e.startPushed(t, darajamock.Fault{DropCallback: true})
+	checkout := e.mock.Pushes()[0].CheckoutRequestID
+	msisdn := e.mock.Pushes()[0].MSISDN
+	for name, body := range map[string][]byte{
+		"amount mismatch": stkCallback(checkout, 99, "QJ7XK2M9PL", msisdn),
+	} {
+		if err := e.svc.HandleCallback(ctx, body); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	e.run(t)
+	if st, reason := e.status(t, tu.ID); st != "unconfirmed" || deref(reason) != "amount_mismatch" || e.balance(t, user) != 0 {
+		t.Fatalf("status = %s/%s balance %d", st, deref(reason), e.balance(t, user))
+	}
+
+	e2 := sandbox(t)
+	user2, tu2 := e2.startPushed(t, darajamock.Fault{DropCallback: true})
+	c2 := e2.mock.Pushes()[0]
+	if err := e2.svc.HandleCallback(ctx, stkCallback(c2.CheckoutRequestID, 100, "not-a-receipt", c2.MSISDN)); err != nil {
+		t.Fatal(err)
+	}
+	e2.run(t)
+	if st, reason := e2.status(t, tu2.ID); st != "unconfirmed" || deref(reason) != "receipt_invalid" || e2.balance(t, user2) != 0 {
+		t.Fatalf("invalid receipt: status = %s/%s balance %d", st, deref(reason), e2.balance(t, user2))
+	}
+
+	e3 := sandbox(t)
+	user3, _ := e3.player(t)
+	e3.mock.SetNextFault(darajamock.Fault{DuplicateCallback: true})
+	tu3 := e3.topUp(t, user3, 100)
+	e3.pushAndComplete(t)
+	for range 3 { // Safaricom repeats itself, and jobs run again
+		cp := e3.mock.Pushes()[0]
+		if err := e3.svc.HandleCallback(ctx, stkCallback(cp.CheckoutRequestID, 100, e3.mock.ReceiptOf(cp.CheckoutRequestID), cp.MSISDN)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e3.svc.Verify(ctx, tu3.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e3.run(t)
+	if st, _ := e3.status(t, tu3.ID); st != "credited" || e3.balance(t, user3) != 100 {
+		t.Fatalf("duplicates: status %s balance %d, want credited once", st, e3.balance(t, user3))
+	}
+	if n := e3.mock.Queries(); n != 0 {
+		t.Fatalf("%d queries", n)
 	}
 }
 
@@ -1277,5 +1512,94 @@ func TestPayments_TheDatabaseRefusesIllegalTransitionsAndRewritesOfWhatMpesaSaid
 	refused(`UPDATE payments.payments SET status = 'reversed', reversed_at = now(), reversal_reason = 'x' WHERE id = $1`, tu2.ID)
 	if _, err := e.pool.Exec(ctx, `UPDATE payments.payments SET status = 'unconfirmed' WHERE id = $1`, tu2.ID); err != nil {
 		t.Fatalf("an uncredited top-up may be corrected: %v", err)
+	}
+}
+
+// pushGuard holds STK pushes back the first refuse times (as the shared limiter or an open circuit does).
+type pushGuard struct{ refuse atomic.Int32 }
+
+func (g *pushGuard) Acquire(_ context.Context, op daraja.Op) (func(daraja.Outcome), error) {
+	if op == daraja.OpSTKPush && g.refuse.Add(-1) >= 0 {
+		return nil, daraja.Refused(op, daraja.CatNotSent, time.Millisecond, "circuit open")
+	}
+	return func(daraja.Outcome) {}, nil
+}
+
+// A push the limiter holds back never left: it is asked again while the customer waits, and if it still cannot go it
+// fails as never sent (nothing could have been taken). One let out in time goes out once.
+func TestPush_APushHeldBackHereIsAskedAgainThenFailsAsNeverSent(t *testing.T) {
+	e := sandbox(t)
+	g := &pushGuard{}
+	g.refuse.Store(100)
+	e.client.WithGuard(g)
+	user, _ := e.player(t)
+	tu := e.topUp(t, user, 100)
+	e.run(t)
+	if st, reason := e.status(t, tu.ID); st != "failed" || deref(reason) != "push_not_sent" || len(e.mock.Pushes()) != 0 {
+		t.Fatalf("status = %s/%s, %d prompts", st, deref(reason), len(e.mock.Pushes()))
+	}
+	if got := e.get(t, user, tu.ID); got.Reason != payments.ReasonMpesaBusy {
+		t.Fatalf("player sees %q", got.Reason)
+	}
+
+	g.refuse.Store(2) // held back twice, then let out
+	e.clk.Advance(time.Hour)
+	tu2 := e.topUp(t, user, 100)
+	e.run(t)
+	if st, _ := e.status(t, tu2.ID); st != "stk_sent" || len(e.mock.Pushes()) != 1 {
+		t.Fatalf("status = %s, %d prompts, want stk_sent and 1", st, len(e.mock.Pushes()))
+	}
+}
+
+// However many push jobs run for one top-up, and however often, one prompt reaches the phone.
+func TestPush_ConcurrentAndRepeatedPushJobsSendOnePrompt(t *testing.T) {
+	e := setup(t)
+	user, _ := e.player(t)
+	tu := e.topUp(t, user, 100)
+	e.q.take()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if err := e.svc.Push(context.Background(), tu.ID); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if err := e.svc.Push(context.Background(), tu.ID); err != nil { // a job retried by hand afterwards
+		t.Fatal(err)
+	}
+	if n := len(e.mock.Pushes()); n != 1 {
+		t.Fatalf("%d prompts, want 1", n)
+	}
+}
+
+// Identical requests racing with one idempotency key make one payment and one push job.
+func TestTopUp_ConcurrentRequestsWithOneKeyMakeOnePayment(t *testing.T) {
+	e := setup(t)
+	user, _ := e.player(t)
+	ids := make(chan string, 8)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			tu, err := e.svc.StartTopUp(context.Background(), user, 100, "race")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			ids <- tu.ID
+		})
+	}
+	wg.Wait()
+	close(ids)
+	seen := map[string]bool{}
+	for id := range ids {
+		seen[id] = true
+	}
+	if len(seen) != 1 {
+		t.Fatalf("%d payments for one key", len(seen))
+	}
+	if n := len(e.q.take()); n != 1 {
+		t.Fatalf("%d push jobs, want 1", n)
 	}
 }

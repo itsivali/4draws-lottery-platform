@@ -23,6 +23,26 @@ func (q *Queries) AccountBalance(ctx context.Context, code string) (int64, error
 	return column_1, err
 }
 
+const claimPush = `-- name: ClaimPush :execrows
+UPDATE payments.payments SET push_attempted_at = $1::timestamptz, updated_at = $1
+ WHERE id = $2 AND status = 'initiated' AND push_attempted_at IS NULL
+`
+
+type ClaimPushParams struct {
+	At time.Time
+	ID string
+}
+
+// The push job claims the one attempt a top-up gets before it calls Daraja (ADR 0054): a second worker, a retried job
+// or a restart finds the marker and never sends a second prompt.
+func (q *Queries) ClaimPush(ctx context.Context, arg ClaimPushParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimPush, arg.At, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimReceipt = `-- name: ClaimReceipt :exec
 UPDATE payments.payments
    SET claimed_receipt = $1, claimed_at = $2, claim_status = 'claimed', claim_originator = NULL,
@@ -309,7 +329,8 @@ func (q *Queries) GetC2B(ctx context.Context, id string) (PaymentsC2bConfirmatio
 
 const getPayment = `-- name: GetPayment :one
 SELECT id, user_id, status, amount_requested_kes, amount_confirmed_kes, msisdn, checkout_request_id, mpesa_receipt,
-       raw_callback, failure_reason, result_code, created_at, updated_at
+       raw_callback, failure_reason, result_code, created_at, updated_at, push_attempted_at, callback_received_at,
+       verify_attempts, last_verify_at, last_verify_result, next_verify_at
 FROM payments.payments WHERE id = $1
 `
 
@@ -327,6 +348,12 @@ type GetPaymentRow struct {
 	ResultCode         *int32
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	PushAttemptedAt    *time.Time
+	CallbackReceivedAt *time.Time
+	VerifyAttempts     int32
+	LastVerifyAt       *time.Time
+	LastVerifyResult   *string
+	NextVerifyAt       *time.Time
 }
 
 func (q *Queries) GetPayment(ctx context.Context, id string) (GetPaymentRow, error) {
@@ -346,6 +373,12 @@ func (q *Queries) GetPayment(ctx context.Context, id string) (GetPaymentRow, err
 		&i.ResultCode,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PushAttemptedAt,
+		&i.CallbackReceivedAt,
+		&i.VerifyAttempts,
+		&i.LastVerifyAt,
+		&i.LastVerifyResult,
+		&i.NextVerifyAt,
 	)
 	return i, err
 }
@@ -370,7 +403,9 @@ const getPaymentDetail = `-- name: GetPaymentDetail :one
 
 SELECT id, user_id, channel, status, amount_requested_kes, amount_confirmed_kes, msisdn, merchant_request_id,
        checkout_request_id, mpesa_receipt, raw_callback, failure_reason, result_code, reversed_at, reversal_reason,
-       claimed_receipt, claimed_at, claim_status, claim_originator, claim_result, claim_note, created_at, updated_at
+       claimed_receipt, claimed_at, claim_status, claim_originator, claim_result, claim_note, created_at, updated_at,
+       push_attempted_at, stk_sent_at, callback_received_at, verify_attempts, last_verify_at, last_verify_result,
+       next_verify_at, settled_at
 FROM payments.payments WHERE id = $1
 `
 
@@ -398,6 +433,14 @@ type GetPaymentDetailRow struct {
 	ClaimNote          *string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	PushAttemptedAt    *time.Time
+	StkSentAt          *time.Time
+	CallbackReceivedAt *time.Time
+	VerifyAttempts     int32
+	LastVerifyAt       *time.Time
+	LastVerifyResult   *string
+	NextVerifyAt       *time.Time
+	SettledAt          *time.Time
 }
 
 // Top-up reconciliation (owner, 2026-10-31): the receipt a player claims, what M-Pesa said about it, statements.
@@ -428,6 +471,14 @@ func (q *Queries) GetPaymentDetail(ctx context.Context, id string) (GetPaymentDe
 		&i.ClaimNote,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PushAttemptedAt,
+		&i.StkSentAt,
+		&i.CallbackReceivedAt,
+		&i.VerifyAttempts,
+		&i.LastVerifyAt,
+		&i.LastVerifyResult,
+		&i.NextVerifyAt,
+		&i.SettledAt,
 	)
 	return i, err
 }
@@ -684,6 +735,66 @@ func (q *Queries) ListPayments(ctx context.Context, arg ListPaymentsParams) ([]L
 	return items, nil
 }
 
+const listPaymentsBefore = `-- name: ListPaymentsBefore :many
+SELECT p.id, p.status, p.amount_requested_kes, p.amount_confirmed_kes, p.created_at, p.claimed_receipt, p.claim_status, p.claim_note,
+       p.failure_reason, p.result_code
+FROM payments.payments p, payments.payments b
+WHERE b.id = $1::uuid AND b.user_id = $2 AND p.user_id = $2
+  AND (p.created_at, p.id) < (b.created_at, b.id)
+ORDER BY p.created_at DESC, p.id DESC LIMIT $3
+`
+
+type ListPaymentsBeforeParams struct {
+	Before string
+	UserID string
+	Lim    int32
+}
+
+type ListPaymentsBeforeRow struct {
+	ID                 string
+	Status             string
+	AmountRequestedKes int64
+	AmountConfirmedKes *int64
+	CreatedAt          time.Time
+	ClaimedReceipt     *string
+	ClaimStatus        *string
+	ClaimNote          *string
+	FailureReason      *string
+	ResultCode         *int32
+}
+
+// The page after the top-up before (the player's own; another's gives nothing).
+func (q *Queries) ListPaymentsBefore(ctx context.Context, arg ListPaymentsBeforeParams) ([]ListPaymentsBeforeRow, error) {
+	rows, err := q.db.Query(ctx, listPaymentsBefore, arg.Before, arg.UserID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPaymentsBeforeRow
+	for rows.Next() {
+		var i ListPaymentsBeforeRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.AmountRequestedKes,
+			&i.AmountConfirmedKes,
+			&i.CreatedAt,
+			&i.ClaimedReceipt,
+			&i.ClaimStatus,
+			&i.ClaimNote,
+			&i.FailureReason,
+			&i.ResultCode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStatementImports = `-- name: ListStatementImports :many
 SELECT id, imported_by, imported_at, filename, sha256, rows_total, matched, credited, credited_kes, report
 FROM payments.statement_imports ORDER BY imported_at DESC LIMIT $1
@@ -805,7 +916,8 @@ func (q *Queries) LockC2BForResult(ctx context.Context, arg LockC2BForResultPara
 
 const lockPayment = `-- name: LockPayment :one
 SELECT id, user_id, status, amount_requested_kes, amount_confirmed_kes, msisdn, checkout_request_id, mpesa_receipt,
-       raw_callback, failure_reason, result_code, created_at, updated_at
+       raw_callback, failure_reason, result_code, created_at, updated_at, push_attempted_at, callback_received_at,
+       verify_attempts, last_verify_at, last_verify_result, next_verify_at
 FROM payments.payments WHERE id = $1 FOR UPDATE
 `
 
@@ -823,6 +935,12 @@ type LockPaymentRow struct {
 	ResultCode         *int32
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	PushAttemptedAt    *time.Time
+	CallbackReceivedAt *time.Time
+	VerifyAttempts     int32
+	LastVerifyAt       *time.Time
+	LastVerifyResult   *string
+	NextVerifyAt       *time.Time
 }
 
 func (q *Queries) LockPayment(ctx context.Context, id string) (LockPaymentRow, error) {
@@ -842,6 +960,12 @@ func (q *Queries) LockPayment(ctx context.Context, id string) (LockPaymentRow, e
 		&i.ResultCode,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PushAttemptedAt,
+		&i.CallbackReceivedAt,
+		&i.VerifyAttempts,
+		&i.LastVerifyAt,
+		&i.LastVerifyResult,
+		&i.NextVerifyAt,
 	)
 	return i, err
 }
@@ -998,7 +1122,7 @@ func (q *Queries) MarkClaimChecking(ctx context.Context, arg MarkClaimCheckingPa
 const markCredited = `-- name: MarkCredited :exec
 UPDATE payments.payments
    SET status = 'credited', amount_confirmed_kes = $1, mpesa_receipt = $2,
-       result_code = 0, updated_at = $3
+       result_code = 0, settled_at = $3::timestamptz, next_verify_at = NULL, verify_lease_until = NULL, updated_at = $3
  WHERE id = $4
 `
 
@@ -1039,7 +1163,7 @@ func (q *Queries) MarkReversed(ctx context.Context, arg MarkReversedParams) erro
 const markSTKSent = `-- name: MarkSTKSent :execrows
 UPDATE payments.payments
    SET status = 'stk_sent', merchant_request_id = $1,
-       checkout_request_id = $2, updated_at = $3
+       checkout_request_id = $2, stk_sent_at = $3::timestamptz, updated_at = $3
  WHERE id = $4 AND status = 'initiated'
 `
 
@@ -1061,6 +1185,37 @@ func (q *Queries) MarkSTKSent(ctx context.Context, arg MarkSTKSentParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const noteVerify = `-- name: NoteVerify :exec
+UPDATE payments.payments
+   SET verify_attempts = verify_attempts + $1::integer,
+       last_verify_at = CASE WHEN $1::integer > 0 THEN $2::timestamptz ELSE last_verify_at END,
+       last_verify_result = coalesce($3, last_verify_result),
+       next_verify_at = CASE WHEN status IN ('initiated','stk_sent','callback_received') THEN $4::timestamptz END,
+       verify_lease_until = NULL
+ WHERE id = $5
+`
+
+type NoteVerifyParams struct {
+	Queries int32
+	At      time.Time
+	Result  *string
+	Next    *time.Time
+	ID      string
+}
+
+// Records a verification step: queries counts the status queries made (0 or 1), result what was learnt, next when
+// the payment is next due to be checked. It releases the lease.
+func (q *Queries) NoteVerify(ctx context.Context, arg NoteVerifyParams) error {
+	_, err := q.db.Exec(ctx, noteVerify,
+		arg.Queries,
+		arg.At,
+		arg.Result,
+		arg.Next,
+		arg.ID,
+	)
+	return err
 }
 
 const openSuspense = `-- name: OpenSuspense :many
@@ -1432,7 +1587,8 @@ func (q *Queries) RecordC2BStatusResult(ctx context.Context, arg RecordC2BStatus
 const recordCallback = `-- name: RecordCallback :exec
 UPDATE payments.payments
    SET status = CASE WHEN status IN ('initiated','stk_sent') THEN 'callback_received' ELSE status END,
-       raw_callback = coalesce(raw_callback, $1), updated_at = $2
+       raw_callback = coalesce(raw_callback, $1),
+       callback_received_at = coalesce(callback_received_at, $2::timestamptz), updated_at = $2
  WHERE id = $3
 `
 
@@ -1580,7 +1736,7 @@ func (q *Queries) SetClaimStatus(ctx context.Context, arg SetClaimStatusParams) 
 const setPaymentOutcome = `-- name: SetPaymentOutcome :exec
 UPDATE payments.payments
    SET status = $1, failure_reason = $2, result_code = $3,
-       updated_at = $4
+       settled_at = $4::timestamptz, next_verify_at = NULL, verify_lease_until = NULL, updated_at = $4
  WHERE id = $5
 `
 
@@ -1751,6 +1907,28 @@ func (q *Queries) SuspenseWithoutJournal(ctx context.Context) ([]string, error) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const takeVerifyLease = `-- name: TakeVerifyLease :execrows
+UPDATE payments.payments SET verify_lease_until = $1::timestamptz
+ WHERE id = $2 AND status IN ('initiated','stk_sent','callback_received')
+   AND (verify_lease_until IS NULL OR verify_lease_until <= $3::timestamptz)
+`
+
+type TakeVerifyLeaseParams struct {
+	Until time.Time
+	ID    string
+	Now   time.Time
+}
+
+// One status query per payment at a time (ADR 0054): the verify job and an operator's recheck take this lease before
+// asking Daraja. It is held only by a pending payment, and lapses on its own if its holder dies.
+func (q *Queries) TakeVerifyLease(ctx context.Context, arg TakeVerifyLeaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeVerifyLease, arg.Until, arg.ID, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const unconfirmedPayments = `-- name: UnconfirmedPayments :many

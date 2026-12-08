@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
@@ -308,5 +309,130 @@ func TestJobs_AClaimedReceiptIsCheckedByTheQueue(t *testing.T) {
 	}
 	if got, _ := svc.Get(ctx, user, tu2.ID); got.Status == payments.StatusCredited || got.Claim == nil || got.Claim.Status != payments.ClaimClaimed || balance() != 100 {
 		t.Fatalf("second top-up %+v claim %+v balance %d", got, got.Claim, balance())
+	}
+}
+
+// queueEnv runs top-ups through real River workers against the mock, on the wall clock, with short deadlines.
+func queueEnv(t *testing.T, cfg payments.Config) (*payments.Service, *darajamock.Server, *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	pool := testpg.Pool(t, "app_worker")
+	clk := clock.Postgres{}
+	aw := audit.NewWriter()
+	var svc *payments.Service
+	cb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if err := svc.HandleCallback(r.Context(), raw); err != nil {
+			t.Errorf("callback: %v", err)
+		}
+	}))
+	t.Cleanup(cb.Close)
+	mock := darajamock.New(darajamock.Options{ConsumerKey: "ck", ConsumerSecret: "cs", ShortCode: "174379", Passkey: "pk", HTTPClient: cb.Client()})
+	ms := httptest.NewServer(mock)
+	t.Cleanup(ms.Close)
+	dc, err := daraja.New(daraja.Config{BaseURL: ms.URL, ConsumerKey: "ck", ConsumerSecret: "cs", ShortCode: "174379", Passkey: "pk", CallbackURL: cb.URL},
+		ms.Client(), clock.Wall{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertOnly, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: db.RiverSchema})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls := ledger.NewStore()
+	ids := identity.NewService(pool, clk, nil, aw, identity.Config{AuthKey: []byte("0123456789abcdef0123456789abcdef")})
+	svc = payments.NewService(pool, clk, dc, payments.NewRiverEnqueuer(insertOnly), ids,
+		rg.NewService(pool, clk, aw, rg.Config{CoolingOff: 24 * time.Hour}), wallet.NewService(ls), ls, aw, cfg)
+	workers := river.NewWorkers()
+	payments.AddWorkers(workers, svc)
+	wc, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
+		Schema: db.RiverSchema, Workers: workers, TestOnly: true, FetchPollInterval: 100 * time.Millisecond,
+		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = wc.Stop(context.Background()) })
+	return svc, mock, pool
+}
+
+func queuePlayer(t *testing.T, pool *pgxpool.Pool, msisdn string) string {
+	t.Helper()
+	var user string
+	if err := pool.QueryRow(context.Background(), `INSERT INTO identity.users (msisdn, kyc_status, national_id_hash, password_hash)
+		VALUES ($1, 'verified', $2, 'x') RETURNING id::text`, msisdn, []byte("q-"+msisdn)).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	return user
+}
+
+// verifyJob is the payment's verify job: its state and the errors River recorded on it.
+func verifyJob(t *testing.T, pool *pgxpool.Pool, paymentID string) (state string, errs int) {
+	t.Helper()
+	if err := pool.QueryRow(context.Background(), `SELECT state::text, coalesce(array_length(errors, 1), 0) FROM river.river_job
+		WHERE kind = 'payments.stk_verify' AND args->>'payment_id' = $1`, paymentID).Scan(&state, &errs); err != nil {
+		t.Fatal(err)
+	}
+	return state, errs
+}
+
+// The incident of 2026-12-07: Daraja answers every status query with 500.002.1001. The verify job backs off, stops
+// asking at the payment's deadline, settles it unconfirmed and completes: it does not retry for hours, and no query
+// follows the deadline.
+func TestJobs_AVerifyJobEndsAtTheDeadlineWhileDarajaIsDown(t *testing.T) {
+	svc, mock, pool := queueEnv(t, payments.Config{VerifyAfter: 300 * time.Millisecond, Expiry: 3 * time.Second,
+		QueryRetryBase: 200 * time.Millisecond, QueryRetryMax: 400 * time.Millisecond, MaxQueries: 100})
+	ctx := context.Background()
+	user := queuePlayer(t, pool, "254700000771")
+	mock.SetNextFault(darajamock.Fault{QueryStatus: http.StatusInternalServerError})
+	tu, err := svc.StartTopUp(ctx, user, 100, "outage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the top-up to settle at its deadline", func() bool {
+		got, err := svc.Get(ctx, user, tu.ID)
+		return err == nil && got.Status != payments.StatusPending
+	})
+	got, _ := svc.Get(ctx, user, tu.ID)
+	if got.Status != payments.StatusUnconfirmed || got.Reason != payments.ReasonMpesaUnavailable || got.AmountConfirmedKES != nil {
+		t.Fatalf("payment = %+v, want unconfirmed (M-Pesa unavailable) and nothing credited", got)
+	}
+	waitFor(t, "the verify job to complete", func() bool { st, _ := verifyJob(t, pool, tu.ID); return st == "completed" })
+	if _, errs := verifyJob(t, pool, tu.ID); errs != 0 {
+		t.Fatalf("the verify job failed %d times: an outage is a snooze, not a job error", errs)
+	}
+	queries := mock.Queries()
+	if queries == 0 {
+		t.Fatal("no status query was asked before the deadline")
+	}
+	time.Sleep(time.Second)
+	if n := mock.Queries(); n != queries {
+		t.Fatalf("%d status queries after the payment settled", n-queries)
+	}
+}
+
+// Sandbox settlement through the queue: no callback, no status query, unconfirmed at the deadline, the job completed.
+func TestJobs_SandboxSettlementNeverQueriesAndEndsAtTheDeadline(t *testing.T) {
+	svc, mock, pool := queueEnv(t, payments.Config{SandboxSettle: true, VerifyAfter: 300 * time.Millisecond, Expiry: 2 * time.Second})
+	ctx := context.Background()
+	user := queuePlayer(t, pool, "254700000772")
+	mock.SetNextFault(darajamock.Fault{DropCallback: true})
+	tu, err := svc.StartTopUp(ctx, user, 100, "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the top-up to settle at its deadline", func() bool {
+		got, err := svc.Get(ctx, user, tu.ID)
+		return err == nil && got.Status != payments.StatusPending
+	})
+	if got, _ := svc.Get(ctx, user, tu.ID); got.Status != payments.StatusUnconfirmed || got.Reason != payments.ReasonNoReply {
+		t.Fatalf("payment = %+v", got)
+	}
+	waitFor(t, "the verify job to complete", func() bool { st, _ := verifyJob(t, pool, tu.ID); return st == "completed" })
+	if n := mock.Queries(); n != 0 {
+		t.Fatalf("%d status queries in sandbox settlement", n)
 	}
 }

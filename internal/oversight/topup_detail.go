@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/daraja"
 )
 
@@ -28,7 +29,29 @@ type TopUpDetail struct {
 	Jobs              []JobView       `json:"jobs"`
 	Events            []Event         `json:"events"`
 	Player            PlayerStanding  `json:"player"`
+	Verification      Verification    `json:"verification"`
 }
+
+// Verification is how the platform followed an STK top-up (ADR 0054): when the prompt was attempted and accepted,
+// when Safaricom called back, the status queries made and what the last found, when it is next due, when it expires.
+// It lets an operator tell a payment that failed from one left unresolved because M-Pesa could not be asked.
+type Verification struct {
+	PushAttemptedAt    *time.Time `json:"push_attempted_at"`
+	PromptSentAt       *time.Time `json:"prompt_sent_at"`
+	CallbackReceivedAt *time.Time `json:"callback_received_at"`
+	Queries            int32      `json:"queries"`
+	LastQueryAt        *time.Time `json:"last_query_at"`
+	LastResult         *string    `json:"last_result"` // pending, paid, failed, waiting_callback, query_budget_spent, or a failure: throttled, unavailable, not_sent, outcome_unknown, auth, rejected
+	NextCheckAt        *time.Time `json:"next_check_at"`
+	ExpiresAt          time.Time  `json:"expires_at"`
+	SettledAt          *time.Time `json:"settled_at"`
+	// ProviderOutage: the last thing learnt was that M-Pesa could not answer (throttled, unavailable, unreachable),
+	// or the top-up settled unconfirmed for that reason. Its outcome is unknown, not failed.
+	ProviderOutage bool `json:"provider_outage"`
+}
+
+// outageResults are verification results that say M-Pesa could not be asked, not what happened to the money.
+var outageResults = map[string]bool{"throttled": true, "unavailable": true, "not_sent": true, "outcome_unknown": true, "auth": true}
 
 // CallbackView is Safaricom's STK result, as parsed.
 type CallbackView struct {
@@ -79,6 +102,8 @@ SELECT p.id::text, p.user_id::text, u.msisdn, p.channel, p.amount_requested_kes,
        p.failure_reason, p.result_code, p.mpesa_receipt, p.claimed_receipt, p.claim_status, p.created_at, p.updated_at,
        p.merchant_request_id, p.checkout_request_id, p.reversed_at, p.reversal_reason, p.raw_callback,
        p.claimed_at, p.claim_note, p.claim_originator, p.claim_result,
+       p.push_attempted_at, p.stk_sent_at, p.callback_received_at, p.verify_attempts, p.last_verify_at, p.last_verify_result,
+       p.next_verify_at, p.settled_at,
        u.status, u.kyc_status, u.msisdn_verified_at IS NOT NULL, u.email,
        coalesce((SELECT balance_kes FROM wallet.wallets w WHERE w.user_id = p.user_id), 0),
        (SELECT count(*) FROM payments.payments x WHERE x.user_id = p.user_id),
@@ -101,10 +126,12 @@ func (s *Service) TopUp(ctx context.Context, id string) (TopUpDetail, error) {
 	var raw, claimResult []byte
 	var claimedAt *time.Time
 	var claimNote, claimOriginator *string
+	v := &d.Verification
 	err := s.pool.QueryRow(ctx, topUpDetailSQL, id).Scan(&d.ID, &d.UserID, &d.MSISDN, &d.Channel, &d.AmountRequestedKES, &d.AmountConfirmedKES, &d.Status,
 		&d.FailureReason, &d.ResultCode, &d.Receipt, &d.ClaimedReceipt, &d.ClaimStatus, &d.CreatedAt, &d.UpdatedAt,
 		&d.MerchantRequestID, &d.CheckoutRequestID, &d.ReversedAt, &d.ReversalReason, &raw,
 		&claimedAt, &claimNote, &claimOriginator, &claimResult,
+		&v.PushAttemptedAt, &v.PromptSentAt, &v.CallbackReceivedAt, &v.Queries, &v.LastQueryAt, &v.LastResult, &v.NextCheckAt, &v.SettledAt,
 		&d.Player.Status, &d.Player.KYCStatus, &d.Player.PhoneVerified, &d.Player.Email, &d.Player.BalanceKES, &d.Player.TopUps, &d.Player.CreditedKES, &d.Player.UnconfirmedN)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, ErrNotFound
@@ -112,6 +139,10 @@ func (s *Service) TopUp(ctx context.Context, id string) (TopUpDetail, error) {
 	if err != nil {
 		return d, err
 	}
+	v.ExpiresAt = d.CreatedAt.Add(payments.DefaultExpiry)
+	unresolved := d.Status == "unconfirmed" || d.Status == "initiated" || d.Status == "stk_sent" || d.Status == "callback_received"
+	v.ProviderOutage = unresolved && ((v.LastResult != nil && outageResults[*v.LastResult]) ||
+		(d.FailureReason != nil && (*d.FailureReason == "provider_unavailable" || *d.FailureReason == "push_outcome_unknown")))
 	d.Sandbox = d.Receipt != nil && len(*d.Receipt) > 8 && (*d.Receipt)[:8] == "SANDBOX-"
 	if raw != nil {
 		cb := parseCallback(raw, nil)

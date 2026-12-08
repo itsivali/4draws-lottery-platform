@@ -374,7 +374,8 @@ type Recheck struct {
 func (s *Service) Recheck(ctx context.Context, paymentID, operator string) (Recheck, error) {
 	var out Recheck
 	var checkout *string
-	var claimOpen bool
+	var claimOpen, pending bool
+	var nextVerify *time.Time
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		p, err := q.LockPayment(ctx, paymentID)
@@ -392,6 +393,7 @@ func (s *Service) Recheck(ctx context.Context, paymentID, operator string) (Rech
 			return err
 		}
 		checkout = p.CheckoutRequestID
+		pending, nextVerify = !final(p.Status), p.NextVerifyAt
 		d, err := q.GetPaymentDetail(ctx, paymentID)
 		if err != nil {
 			return err
@@ -439,6 +441,27 @@ func (s *Service) Recheck(ctx context.Context, paymentID, operator string) (Rech
 	}
 	if s.daraja == nil {
 		return out, ErrDarajaUnavailable
+	}
+	if pending {
+		// the verify job may be asking about it right now: one query per payment at a time (ADR 0054)
+		now, err := s.clk.Now(ctx, s.pool)
+		if err != nil {
+			return out, err
+		}
+		took, err := store.New(s.pool).TakeVerifyLease(ctx, store.TakeVerifyLeaseParams{Until: now.Add(verifyLease), ID: paymentID, Now: now})
+		if err != nil {
+			return out, err
+		}
+		if took == 0 {
+			s.count(MetricDuplicatePrevented, "kind", "concurrent_query")
+			return s.rechecked(ctx, paymentID, operator, Recheck{Outcome: "pending", ResultDesc: "M-Pesa is being asked about this top-up already; check again in a minute"})
+		}
+		defer func() {
+			// release the lease, keeping the payment's own schedule
+			if err := store.New(s.pool).NoteVerify(context.WithoutCancel(ctx), store.NoteVerifyParams{Queries: 1, At: now, Next: nextVerify, ID: paymentID}); err != nil {
+				slog.WarnContext(ctx, "recheck: could not release the verify lease; it lapses on its own", "payment_id", paymentID, "err", err)
+			}
+		}()
 	}
 	st, err := s.daraja.STKQuery(ctx, *checkout)
 	switch {

@@ -758,9 +758,13 @@ paths:
       operationId: listPayments
       tags: [payments]
       summary: The signed-in player's top-ups, newest first
-      description: Every top-up and its state, including ones still `pending`; credits appear in `GET /v1/wallet` once confirmed.
+      description: |
+        Every top-up and its state, including ones still `pending`; credits appear in `GET /v1/wallet` once confirmed.
+        Pages are newest first: pass the previous page's `next_before` as `before` for the next (a cursor that is not
+        the player's, or malformed, gives an empty page).
       parameters:
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: before, in: query, required: false, schema: { type: string, maxLength: 64 }, description: "The id of the last top-up of the previous page" }
       responses:
         "200":
           description: Top-ups
@@ -771,6 +775,7 @@ paths:
                 required: [payments]
                 properties:
                   payments: { type: array, items: { $ref: "#/components/schemas/TopUp" } }
+                  next_before: { type: [string, "null"], description: "The cursor for the next page; null on the last" }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
@@ -843,6 +848,10 @@ paths:
       operationId: getPayment
       tags: [payments]
       summary: One of the signed-in player's top-ups
+      description: |
+        Read-only: the top-up as the database holds it. It never calls M-Pesa nor starts a verification, so polling it
+        adds nothing to what Safaricom is asked. While `pending`, ask again after `next_check_in_s`; stop once
+        `settled`. Prefer `GET /v1/payments/events` where the client can hold a stream. Another player's top-up is 404.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -5672,12 +5681,32 @@ components:
           description: On a new top-up only, seconds until another prompt may be asked for (the top-up cooldown).
         reason:
           type: string
-          enum: [cancelled, no_answer, wrong_pin, insufficient_funds, declined, mpesa_refused, mpesa_busy, mpesa_unreachable, no_reply, not_allowed, unconfirmed]
+          enum: [cancelled, no_answer, wrong_pin, insufficient_funds, declined, mpesa_refused, mpesa_busy, mpesa_unreachable, no_reply, not_allowed, unconfirmed, mpesa_unavailable]
           description: |
             Why a failed or unconfirmed top-up did not credit; absent otherwise. From M-Pesa's result code where it
             gave one (1032 cancelled, 1037 no_answer, 2001 wrong_pin, 1 insufficient_funds), else from what the
             platform saw: mpesa_refused, mpesa_busy and mpesa_unreachable when the prompt could not be sent, no_reply
-            when it was sent but M-Pesa never said what happened.
+            when it was sent but M-Pesa never said what happened, mpesa_unavailable when M-Pesa could not be asked
+            (an outage: the outcome is unknown, not failed).
+        stage:
+          type: string
+          enum: [requested, prompt_sent, confirming, credited, failed, cancelled, unconfirmed, reversed]
+          description: |
+            Finer than `status`: `requested` (the prompt is being sent), `prompt_sent` (waiting for the player's PIN),
+            `confirming` (M-Pesa answered; it is being confirmed), then the outcome. A client that does not know a
+            value treats it by `status`.
+        settled: { type: boolean, description: "The status is final; stop polling." }
+        needs_attention:
+          type: boolean
+          description: The outcome is unknown and is being checked (`unconfirmed`); the player may have paid, so do not invite another top-up.
+        next_check_in_s:
+          type: integer
+          minimum: 1
+          description: While pending, when to ask again (the server's pace); absent once settled.
+        expires_at:
+          type: string
+          format: date-time
+          description: While pending, when automatic settlement ends; by then it is credited, failed or unconfirmed.
         receipt_claim:
           type: object
           description: |

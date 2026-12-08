@@ -598,6 +598,15 @@ type PaymentsPayment struct {
 	ClaimOriginator    *string
 	ClaimResult        []byte
 	ClaimNote          *string
+	PushAttemptedAt    pgtype.Timestamptz
+	StkSentAt          pgtype.Timestamptz
+	CallbackReceivedAt pgtype.Timestamptz
+	VerifyAttempts     int32
+	LastVerifyAt       pgtype.Timestamptz
+	LastVerifyResult   *string
+	NextVerifyAt       pgtype.Timestamptz
+	VerifyLeaseUntil   pgtype.Timestamptz
+	SettledAt          pgtype.Timestamptz
 }
 
 type PaymentsReconciliationRun struct {

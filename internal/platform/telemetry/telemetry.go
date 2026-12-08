@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
+	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -76,6 +77,9 @@ func New(ctx context.Context, cfg Config) (*Telemetry, error) {
 		reg: reg,
 	}, nil
 }
+
+// MeterProvider is where the application records its own metrics; they are exposed with the HTTP metrics.
+func (t *Telemetry) MeterProvider() metric.MeterProvider { return t.mp }
 
 // Shutdown flushes and stops the providers.
 func (t *Telemetry) Shutdown(ctx context.Context) error {

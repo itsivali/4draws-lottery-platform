@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -621,5 +622,83 @@ func TestComplaintsCheck_UnacknowledgedWarnsLatePagesAnsweredIsQuiet(t *testing.
 	}
 	if len(late) != 1 || late[0].Alert.Severity != alerts.Page || !strings.Contains(late[0].Alert.Summary, "C-2") {
 		t.Fatalf("late %+v", late)
+	}
+}
+
+// Since ADR 0054 an outage at Daraja snoozes the verify job instead of failing it: the alerts read what verification
+// recorded. Failed queries warn; top-ups settled unconfirmed because M-Pesa could not be asked page.
+func TestJobsCheck_DarajaOutagesAreSeenInWhatVerificationRecorded(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	th := alerts.DefaultThresholds()
+	svc := e.service(alerts.JobsCheck(e.pool, e.clk, th))
+	at := now(t, e)
+	user := seed(t, e, "254705000077")
+	for i := range 5 {
+		exec(t, e, `INSERT INTO payments.payments (user_id, channel, amount_requested_kes, msisdn, idempotency_key, status, last_verify_result, last_verify_at)
+			VALUES ($1, 'stk', 100, '254705000077', $2, 'stk_sent', 'unavailable', $3)`, user, fmt.Sprint("u", i), at.Add(-time.Minute))
+	}
+	for i := range 5 {
+		exec(t, e, `INSERT INTO payments.payments (user_id, channel, amount_requested_kes, msisdn, idempotency_key, status, last_verify_result, last_verify_at)
+			VALUES ($1, 'stk', 100, '254705000077', $2, 'stk_sent', 'throttled', $3)`, user, fmt.Sprint("t", i), at.Add(-time.Minute))
+	}
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := kindsOf(e.inbox.got)
+	e.inbox.take()
+	if a := got["raised "+alerts.KindDarajaUnavailable]; a.Alert.Severity != alerts.Warn || !strings.Contains(a.Alert.Summary, "failed 5 STK status queries") {
+		t.Fatalf("unavailable %+v (all %v)", a.Alert, got)
+	}
+	if a := got["raised "+alerts.KindDarajaThrottled]; a.Alert.Severity != alerts.Warn || !strings.Contains(a.Alert.Summary, "throttled 5 STK requests") {
+		t.Fatalf("throttled %+v", a.Alert)
+	}
+	exec(t, e, `UPDATE payments.payments SET status = 'unconfirmed', failure_reason = 'provider_unavailable', settled_at = $1 WHERE idempotency_key = 'u0'`, at)
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got = kindsOf(e.inbox.got)
+	e.inbox.take()
+	if got["escalated "+alerts.KindDarajaUnavailable].Alert.Severity != alerts.Page {
+		t.Fatalf("an unconfirmed top-up did not page: %v", got)
+	}
+	e.clk.Advance(time.Hour) // the outage is over
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.inbox.take(); !slices.Contains(got, "resolved "+alerts.KindDarajaUnavailable) || !slices.Contains(got, "resolved "+alerts.KindDarajaThrottled) {
+		t.Fatalf("an hour on: %v", got)
+	}
+}
+
+func TestDarajaGuardCheck_OpenCircuitsWarnAndALostLimiterPages(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	var open []string
+	var fail error
+	svc := e.service(alerts.DarajaGuardCheck(func(context.Context) ([]string, error) { return open, fail }))
+	open = []string{"stk_query"}
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := kindsOf(e.inbox.got)
+	e.inbox.take()
+	if a := got["raised "+alerts.KindDarajaCircuitOpen]; a.Alert.Severity != alerts.Warn || a.Alert.Subject != "stk_query" {
+		t.Fatalf("circuit %v", got)
+	}
+	if err := svc.Watch(ctx); err != nil { // still open: no second message
+		t.Fatal(err)
+	}
+	if got := e.inbox.take(); len(got) != 0 {
+		t.Fatalf("repeated %v", got)
+	}
+	open, fail = nil, errors.New("dial tcp: connection refused")
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got = kindsOf(e.inbox.got)
+	e.inbox.take()
+	if a := got["raised "+alerts.KindDarajaLimiter]; a.Alert.Severity != alerts.Page {
+		t.Fatalf("limiter %v", got)
 	}
 }
