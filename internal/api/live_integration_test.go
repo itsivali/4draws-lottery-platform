@@ -133,9 +133,11 @@ func TestAPI_PaymentStreamStartsFromTheSnapshotAndSendsEachVisibleChange(t *test
 	// another player's change never reaches this stream
 	other := e.topUp(t, b, 200)
 	e.exec(t, `UPDATE payments.payments SET status = 'failed' WHERE id = $1`, other)
-	// an internal step the player cannot see (still pending) sends nothing
-	e.exec(t, `UPDATE payments.payments SET status = 'stk_sent', checkout_request_id = 'ws_CO_1' WHERE id = $1`, before)
-	e.exec(t, `UPDATE payments.payments SET status = 'credited', amount_confirmed_kes = 140, mpesa_receipt = 'TJK1ABCDEF' WHERE id = $1`, before)
+	// an internal step the player cannot see (a status query recorded; status and stage unchanged) sends nothing. Since
+	// ADR 0054 the prompt being sent is visible (its stage), so it is not used here: the stream may catch it.
+	e.exec(t, `UPDATE payments.payments SET verify_attempts = verify_attempts + 1 WHERE id = $1`, before)
+	e.exec(t, `UPDATE payments.payments SET status = 'credited', checkout_request_id = 'ws_CO_1', amount_confirmed_kes = 140,
+		mpesa_receipt = 'TJK1ABCDEF' WHERE id = $1`, before)
 	ev := s.expect(t, "payment")
 	if ev.data["id"] != before || ev.data["status"] != "credited" || ev.data["amount_confirmed_kes"] != float64(140) {
 		t.Fatalf("credit event = %v", ev.data)
