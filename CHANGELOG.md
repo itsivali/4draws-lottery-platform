@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.1.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.0.0...v1.1.0) (2026-12-11)
+
+
+### Features
+
+* a tamper-evident audit log (ADR 0048) ([#13](https://github.com/itsivali/4draws-lottery-platform/issues/13)) ([e944084](https://github.com/itsivali/4draws-lottery-platform/commit/e9440842017bbe847dfa665998e6e2d360e7bbf9))
+* **alerts:** Telegram alerts, chat-aware webhooks with retries and signatures, a test button; a calmer Alerts counter (ADR 0056) ([#24](https://github.com/itsivali/4draws-lottery-platform/issues/24)) ([290964c](https://github.com/itsivali/4draws-lottery-platform/commit/290964c6dfd8faf7a0985b128fa37cadac3c33c6))
+* complaints and disputes (ADR 0050) ([#16](https://github.com/itsivali/4draws-lottery-platform/issues/16)) ([09ced83](https://github.com/itsivali/4draws-lottery-platform/commit/09ced833b1ff63c9db38b25e9d98ce03b03c79aa))
+* **deploy:** redirect tajirika.co.ke to the same path on 4draws.co.ke ([#26](https://github.com/itsivali/4draws-lottery-platform/issues/26)) ([74c1b36](https://github.com/itsivali/4draws-lottery-platform/commit/74c1b3633f3932fd396e7a6ae033b21d475ee63b))
+* loss limits and reality-check reminders (ADR 0046) ([#11](https://github.com/itsivali/4draws-lottery-platform/issues/11)) ([6a5e8f1](https://github.com/itsivali/4draws-lottery-platform/commit/6a5e8f16c7ffba025b06ea291b9e7a8ef9b464e1))
+* numbered raffle tickets and four progressive jackpots replace the wheel (ADR 0043, 0044) ([#7](https://github.com/itsivali/4draws-lottery-platform/issues/7)) ([f630292](https://github.com/itsivali/4draws-lottery-platform/commit/f630292f06dca39d32fd05e30dee3f045e2d55ed))
+* **payments:** re-register the paybill addresses from the back office ([#25](https://github.com/itsivali/4draws-lottery-platform/issues/25)) ([559f8e0](https://github.com/itsivali/4draws-lottery-platform/commit/559f8e09b0562f750a31e373089e463c5d5e8432))
+* spending limits on tickets beside deposit limits (ADR 0045) ([#10](https://github.com/itsivali/4draws-lottery-platform/issues/10)) ([8e84e3c](https://github.com/itsivali/4draws-lottery-platform/commit/8e84e3ca1a7663b1e5a4f06ec53548534c89e448))
+* the compliance register (ADR 0049) ([#15](https://github.com/itsivali/4draws-lottery-platform/issues/15)) ([1f2dc7c](https://github.com/itsivali/4draws-lottery-platform/commit/1f2dc7c25c30ee00d6924cb076a177dbe1af2c01))
+* the regulator boundary (ADR 0051) ([#17](https://github.com/itsivali/4draws-lottery-platform/issues/17)) ([977e0a7](https://github.com/itsivali/4draws-lottery-platform/commit/977e0a74d3be1f0bfae4a4ac98cc4f860215b204))
+* two-step sign-in for staff (ADR 0047) ([#12](https://github.com/itsivali/4draws-lottery-platform/issues/12)) ([3f082f5](https://github.com/itsivali/4draws-lottery-platform/commit/3f082f5212f8114a6b331bfa8c82857ccc144b85))
+
+
+### Bug Fixes
+
+* **backoffice:** admins can grant the jackpot manager role (ADR 0044) ([#9](https://github.com/itsivali/4draws-lottery-platform/issues/9)) ([3fa5ba9](https://github.com/itsivali/4draws-lottery-platform/commit/3fa5ba9acadf0e210849f6984ec754a1a9c3cad3))
+* **payments:** KES 50 minimum; the app says why a top-up failed; page when M-Pesa answers no prompts ([#14](https://github.com/itsivali/4draws-lottery-platform/issues/14)) ([b7383db](https://github.com/itsivali/4draws-lottery-platform/commit/b7383db8984a3012ab93488e7459593b8badcaff))
+
 ## 1.0.0 (2026-11-27)
 
 
