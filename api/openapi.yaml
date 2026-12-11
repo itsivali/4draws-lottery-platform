@@ -3354,6 +3354,30 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/ticket-numbers/{number}:
+    get:
+      operationId: staffCheckTicketNumber
+      tags: [back-office]
+      summary: What a ticket number says (ADR 0059), whether or not such a ticket exists
+      description: |
+        Reads the hour a number says it was issued, Nairobi time. `valid` is false for a number with a wrong check
+        character (a typo), one from before ADR 0059, or one 4draws never issued.
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: number, in: path, required: true, schema: { type: string }, description: "As typed: case, hyphens and spaces do not matter." }]
+      responses:
+        "200":
+          description: What the number says
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [number, valid]
+                properties:
+                  number: { type: string, description: "The number as stored (XXXX-XXXX-XXXX), or empty when it cannot be one." }
+                  valid: { type: boolean }
+                  issued_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
   /v1/staff/tickets/{ticket}/refund:
     post:
       operationId: staffRefundTicket
@@ -5475,7 +5499,19 @@ components:
     StaffTicket:
       allOf:
         - { $ref: "#/components/schemas/Ticket" }
-        - { type: object, required: [player_id], properties: { player_id: { type: string } } }
+        - type: object
+          required: [player_id]
+          properties:
+            player_id: { type: string }
+            number_says:
+              type: object
+              description: |
+                When the ticket's number says it was issued (ADR 0059): the start of the hour, Nairobi time, and whether
+                the purchase was made in that hour. Absent for numbers issued before ADR 0059.
+              required: [issued_at, matches]
+              properties:
+                issued_at: { type: string, format: date-time }
+                matches: { type: boolean }
     TicketPurchase:
       type: object
       required: [id, quantity, unit_price_kes, total_kes, purchased_at, tickets, balance_kes, replayed]

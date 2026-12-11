@@ -1,0 +1,59 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../support/app_harness.dart';
+import '../support/fake_backend.dart';
+import '../support/fixtures.dart';
+import '../support/fonts.dart';
+
+Future<void> openMyTickets(WidgetTester t) async {
+  await pumpApp(t, FakeBackend()..tickets.addAll(sampleTickets()), size: const Size(390, 2400));
+  await t.tap(find.text('Tickets').last);
+  await t.pumpAndSettle();
+  await t.tap(find.widgetWithText(TextButton, 'My tickets'));
+  await t.pumpAndSettle();
+}
+
+void main() {
+  setUpAll(loadAppFonts);
+
+  testWidgets('My tickets sums up what is in play and won, and every ticket shows its four draws', (t) async {
+    await openMyTickets(t);
+    expect(find.text('3'), findsOneWidget, reason: 'three tickets');
+    expect(find.text('2'), findsOneWidget, reason: 'two still in a draw');
+    expect(find.text('KES 188'), findsOneWidget, reason: 'won so far');
+    for (final draw in ['Daily', 'Weekly', 'Monthly', 'Quarterly']) {
+      expect(find.text(draw), findsNWidgets(3), reason: 'each ticket names its $draw draw');
+    }
+    expect(find.text('Q4 · Oct – Dec'), findsNWidgets(2));
+    expect(find.text('Won KES 188'), findsNWidgets(2), reason: 'on the band and on the daily draw');
+    expect(find.text('Fri 11 Dec · 1 ticket'), findsOneWidget, reason: 'grouped by the day they were bought');
+  });
+
+  testWidgets('the filters show the tickets in play, those that won, and those all drawn', (t) async {
+    await openMyTickets(t);
+    await t.tap(find.widgetWithText(ChoiceChip, 'Won'));
+    await t.pumpAndSettle();
+    expect(find.text('R0W9-DM57-Q066'), findsOneWidget);
+    expect(find.text('K7QM-W2ZD-9XHT'), findsNothing);
+    await t.tap(find.widgetWithText(ChoiceChip, 'In play'));
+    await t.pumpAndSettle();
+    expect(find.text('K7QM-W2ZD-9XHT'), findsOneWidget);
+    expect(find.text('R0W9-DM57-Q066'), findsOneWidget, reason: 'it won one draw and is still in three');
+    expect(find.text('3HZE-1T8V-PMA4'), findsNothing);
+    await t.tap(find.widgetWithText(ChoiceChip, 'All drawn'));
+    await t.pumpAndSettle();
+    expect(find.text('3HZE-1T8V-PMA4'), findsOneWidget);
+    expect(find.text('Not a winner'), findsNWidgets(4));
+  });
+
+  testWidgets('a ticket lists its four draws with their periods and when each is drawn', (t) async {
+    await openMyTickets(t);
+    await t.tap(find.text('R0W9-DM57-Q066'));
+    await t.pumpAndSettle();
+    expect(find.text('The four draws this ticket is in'), findsOneWidget);
+    expect(find.text('Won prize 1 · KES 188'), findsOneWidget);
+    expect(find.textContaining('drawn on Mon 14 Dec, 9:00'), findsOneWidget, reason: 'the weekly draw, after Sunday');
+    expect(find.text('1 Oct – 31 Dec 2026'), findsOneWidget);
+  });
+}

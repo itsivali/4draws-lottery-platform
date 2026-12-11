@@ -48,9 +48,9 @@ func numbersSetup(t *testing.T) (*Service, string) {
 }
 
 // scripted serves the given numbers in turn, then fails.
-func scripted(numbers ...string) func() (string, error) {
+func scripted(numbers ...string) func(time.Time) (string, error) {
 	i := 0
-	return func() (string, error) {
+	return func(time.Time) (string, error) {
 		if i == len(numbers) {
 			return "", errors.New("no more scripted numbers")
 		}
@@ -78,7 +78,7 @@ func TestIssue_ACollidingNumberIsDrawnAgainAndNeverReused(t *testing.T) {
 		t.Fatalf("all %d draws taken: %v", MaxNumberAttempts, err)
 	}
 	// the secure generator itself failing stops the purchase too
-	svc.numbers = func() (string, error) { return "", fmt.Errorf("entropy: %w", context.DeadlineExceeded) }
+	svc.numbers = func(time.Time) (string, error) { return "", fmt.Errorf("entropy: %w", context.DeadlineExceeded) }
 	if _, err := svc.Buy(ctx, user, 1, "no-entropy"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a failing generator: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestIssue_ACollidingNumberIsDrawnAgainAndNeverReused(t *testing.T) {
 	}
 
 	// the daily reconciliation job runs the reconciliation
-	svc.numbers = NewNumber
+	svc.numbers = NewNumberAt
 	if err := (&reconcileWorker{svc: svc}).Work(ctx, nil); err != nil {
 		t.Fatal(err)
 	}

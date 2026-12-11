@@ -4,17 +4,19 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/theme/tokens.dart';
 import '../../../core/formatting/dates.dart';
+import '../../../core/formatting/money.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/async_view.dart';
 import '../../../core/widgets/content_frame.dart';
-import '../../../core/widgets/list_row.dart';
 import '../../../core/widgets/status_pill.dart';
 import '../../draws/presentation/draw_copy.dart';
 import '../application/tickets_providers.dart';
+import '../domain/ticket_models.dart';
 import 'ticket_copy.dart';
 import 'widgets/ticket_stub.dart';
 
-/// One ticket: its number, when it was bought, and where it stands in each of its four draws.
+/// One ticket: its number and when it was bought, then each of its four draws in turn: the period it covers, when its
+/// entries close and it is drawn, and where the ticket stands in it.
 class TicketDetailScreen extends ConsumerWidget {
   const TicketDetailScreen({super.key, required this.id});
 
@@ -41,20 +43,14 @@ class TicketDetailScreen extends ConsumerWidget {
                     TicketStub(ticket: t),
                     const SizedBox(height: Space.lg),
                     AppCard(
-                      title: 'Its draws',
+                      title: 'The four draws this ticket is in',
                       icon: Icons.emoji_events_outlined,
-                      padding: const EdgeInsets.only(top: Space.lg),
+                      padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, Space.sm),
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          for (final p in t.draws)
-                            ListRow(
-                              icon: p.won ? Icons.emoji_events_rounded : Icons.event_rounded,
-                              iconColor: p.won ? context.colors.goldText : context.colors.inkMuted,
-                              title: '${drawTypeLabel(p.type)} · ${formatPeriod(p.periodStart, p.periodEnd)}',
-                              subtitle: participationStatus(p).$2,
-                              chevron: p.drawId != null,
-                              onTap: p.drawId == null ? null : () => context.go('/draws/${p.drawId}'),
-                            ),
+                          for (final (i, p) in t.draws.indexed)
+                            _DrawRow(p: p, refunded: t.refunded, last: i == t.draws.length - 1),
                         ],
                       ),
                     ),
@@ -71,6 +67,85 @@ class TicketDetailScreen extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// One draw on a timeline: a dot (gold when the ticket won), the draw and its period, when it closes and is drawn,
+/// and the outcome; a drawn draw opens on tap.
+class _DrawRow extends StatelessWidget {
+  const _DrawRow({required this.p, required this.refunded, required this.last});
+
+  final Participation p;
+  final bool refunded;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = Theme.of(context).textTheme;
+    final (tone, icon, text) = refunded
+        ? (StatusTone.neutral, Icons.undo_rounded, 'Left the draw when refunded')
+        : participationTile(p);
+    final (color, _) = tone.resolve(c);
+    final won = p.won && !refunded;
+    final open = const {'scheduled', 'open'}.contains(p.drawStatus);
+    final when = open
+        ? 'Entries close at midnight after ${formatDay(p.periodEnd)}; drawn on ${drawDayText(p)}'
+        : 'Drawn on ${drawDayText(p)}';
+    final row = Padding(
+      padding: const EdgeInsets.only(bottom: Space.md),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: 28,
+              child: Column(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: won ? c.gold : color.withValues(alpha: 0.14),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: ExcludeSemantics(child: Icon(icon, size: 16, color: won ? c.ink : color)),
+                  ),
+                  if (!last) Expanded(child: Container(width: 2, color: c.border)),
+                ],
+              ),
+            ),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(drawTypeLabel(p.type), style: t.titleSmall),
+                  Text(formatPeriod(p.periodStart, p.periodEnd), style: t.bodySmall?.copyWith(color: c.inkMuted)),
+                  if (!refunded) Text(when, style: t.bodySmall?.copyWith(color: c.inkMuted)),
+                  const SizedBox(height: Space.xs),
+                  Text(
+                    won ? 'Won prize ${p.prizeRank} · ${formatKes(p.prizeKes ?? 0)}' : text,
+                    style: t.labelLarge?.copyWith(color: won ? c.goldText : color, fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
+            if (p.drawId != null && !open)
+              ExcludeSemantics(child: Icon(Icons.chevron_right_rounded, color: c.inkMuted)),
+          ],
+        ),
+      ),
+    );
+    if (p.drawId == null || open) return MergeSemantics(child: row);
+    return MergeSemantics(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(Radii.sm),
+        onTap: () => context.go('/draws/${p.drawId}'),
+        child: row,
       ),
     );
   }

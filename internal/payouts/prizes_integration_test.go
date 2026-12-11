@@ -53,7 +53,7 @@ func (e *env) approvedDraw(t *testing.T, winners ...winner) (string, []string) {
 	var results []string
 	for i, w := range winners {
 		var purchase, ticket, entry, result string
-		number, err := tickets.NewNumber()
+		number, err := tickets.NewNumberAt(time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}

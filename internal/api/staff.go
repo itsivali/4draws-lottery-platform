@@ -233,6 +233,7 @@ func (h *handlers) mountStaff(r chi.Router) {
 	jackpotManager := requireRole(staff.JackpotManager)
 	r.With(anyStaff).Get("/tickets", h.needs(hasTickets, "Tickets", h.staffTickets))
 	r.With(anyStaff).Get("/tickets/{ticket}", h.needs(hasTickets, "Tickets", h.staffTicket))
+	r.With(anyStaff).Get("/ticket-numbers/{number}", h.staffDecodeTicketNumber)
 	r.With(admin).Post("/tickets/{ticket}/refund", h.needs(hasTickets, "Tickets", h.staffRefundTicket))
 	r.With(anyStaff).Get("/config/tickets", h.needs(hasTickets, "Ticket configuration", h.staffTicketConfigs))
 	r.With(admin).Post("/config/tickets", h.needs(hasTickets, "Ticket configuration", h.staffNewTicketConfig))

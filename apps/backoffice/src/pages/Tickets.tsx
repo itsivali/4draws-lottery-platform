@@ -1,5 +1,5 @@
 import type { ColumnDef } from '@tanstack/react-table'
-import { Search, Ticket as TicketIcon, Trophy } from 'lucide-react'
+import { BadgeCheck, Search, ShieldAlert, Ticket as TicketIcon, Trophy } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Actions, DataTable, Stack } from '../components/DataTable'
@@ -7,9 +7,9 @@ import { useConfirmedAction } from '../components/useConfirmedAction'
 import { Empty, Loaded, Mono, PageHeader, Pill, type Tone } from '../components/ui'
 import { useSession } from '../context'
 import { eat, kes } from '../format'
-import { usePages } from '../hooks'
+import { useLoad, usePages } from '../hooks'
 import { can } from '../roles'
-import type { Participation, Ticket } from '../types'
+import type { NumberCheck, Participation, Ticket } from '../types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -37,6 +37,36 @@ export function TicketDraws({ draws }: { draws: Participation[] }) {
   )
 }
 
+/** The hour a number says it was issued, Nairobi time: "11 Dec 2026, 14:00–15:00". */
+function hourOf(iso: string): string {
+  const start = new Date(iso)
+  const end = new Date(start.getTime() + 3_600_000)
+  const day = start.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Nairobi' })
+  const hm = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Africa/Nairobi' })
+  return `${day}, ${hm(start)}–${hm(end)} EAT`
+}
+
+/** What the number a member of staff searched for says, whether or not such a ticket exists (ADR 0059). */
+function NumberCheckPanel({ number }: { number: string }) {
+  const { api } = useSession()
+  const check = useLoad((signal) => api.get<NumberCheck>(`/v1/staff/ticket-numbers/${encodeURIComponent(number)}`, undefined, { signal }), [number])
+  return (
+    <Loaded load={check} what="the number check">
+      {(c) => (
+        <div role="status" className={`mb-4 flex items-start gap-3 rounded-xl border p-3 text-sm ${c.valid ? 'border-emerald-300 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/40' : 'border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40'}`}>
+          {c.valid ? <BadgeCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" /> : <ShieldAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
+          <p className="m-0">
+            <span className="font-mono font-semibold">{c.number || number}</span>
+            {c.valid && c.issued_at
+              ? <> is a 4draws ticket number issued <strong>{hourOf(c.issued_at)}</strong>.</>
+              : <> is not a number 4draws issued since ticket numbers began carrying their time: a mistyped character, a ticket from before 11 December 2026, or not one of ours.</>}
+          </p>
+        </div>
+      )}
+    </Loaded>
+  )
+}
+
 /** Every ticket, newest first, by number, player or status (ADR 0043). Admins may refund one while its draws are open. */
 export function TicketsPage() {
   const { api, me } = useSession()
@@ -55,7 +85,18 @@ export function TicketsPage() {
   const columns = useMemo<ColumnDef<Ticket>[]>(() => [
     {
       id: 'number', header: 'Ticket', accessorFn: (t) => t.ticket_number,
-      cell: ({ row }) => <Stack primary={<span className="font-mono font-semibold tracking-wider">{row.original.ticket_number}</span>} secondary={`bought ${eat(row.original.purchased_at)}`} />,
+      cell: ({ row }) => {
+        const says = row.original.number_says
+        return (
+          <Stack primary={<span className="font-mono font-semibold tracking-wider">{row.original.ticket_number}</span>}
+            secondary={
+              <span className="flex flex-wrap items-center gap-1">
+                bought {eat(row.original.purchased_at)}
+                {says ? <Pill tone={says.matches ? 'success' : 'error'}>{says.matches ? 'Number checks out' : `Number says ${hourOf(says.issued_at)}`}</Pill> : null}
+              </span>
+            } />
+        )
+      },
     },
     {
       id: 'player', header: 'Player', accessorFn: (t) => t.player_id,
@@ -106,7 +147,8 @@ export function TicketsPage() {
     <section>
       <PageHeader title="Tickets">
         Every ticket, newest first. Each ticket is one entry in the draw of the day, week, month and quarter it was bought
-        in; its number is drawn at random by the server and never changes.
+        in; its number is drawn at random by the server and never changes. Numbers issued since 11 December 2026 also carry,
+        hidden, the hour they were issued: search a full number to read it, even for a ticket that does not exist.
       </PageHeader>
       {view}
       <form className="mb-4 flex flex-wrap items-center gap-3" onSubmit={(e) => { e.preventDefault(); set('ticket', typed.trim().toUpperCase()) }}>
@@ -122,6 +164,7 @@ export function TicketsPage() {
         <Button type="submit" variant="outline">Search</Button>
         {number || player || status ? <Button type="button" variant="ghost" onClick={() => { setTyped(''); setParams(new URLSearchParams(), { replace: true }) }}>Clear</Button> : null}
       </form>
+      {number.replace(/[^0-9A-Z]/g, '').length === 12 ? <NumberCheckPanel number={number} /> : null}
       <Loaded load={load} what="tickets">
         {(list) =>
           list.length === 0 ? <Empty icon={TicketIcon}>{number || player || status ? 'No ticket matches.' : 'No tickets yet.'}</Empty> : (

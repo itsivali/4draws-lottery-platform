@@ -121,4 +121,26 @@ describe('tickets', () => {
     await waitFor(() => { expect(posts.at(-1)?.url.pathname).toBe('/v1/staff/tickets/t1/refund') })
     expect(posts.at(-1)?.body).toEqual({ reason: 'paid twice' })
   })
+
+  it('reads the hour a number says it was issued, on each ticket and for any number searched (ADR 0059)', async () => {
+    const user = userEvent.setup()
+    const stamped: Ticket = { ...ticket, ticket_number: 'K7QM-W2ZD-9XHT', number_says: { issued_at: '2026-12-04T12:00:00+03:00', matches: true } }
+    const route = (_m: string, url: URL) => {
+      if (url.pathname === '/v1/staff/ticket-numbers/K7QM-W2ZD-9XHT') return { status: 200, body: { number: 'K7QM-W2ZD-9XHT', valid: true, issued_at: '2026-12-04T12:00:00+03:00' } }
+      if (url.pathname.startsWith('/v1/staff/ticket-numbers/')) return { status: 200, body: { number: 'K7QM-W2ZD-9XH0', valid: false } }
+      return { status: 200, body: { tickets: url.searchParams.get('number') === 'K7QM-W2ZD-9XH0' ? [] : [stamped], next_before: null } }
+    }
+    renderSignedIn(<TicketsPage />, { roles: ['staff'], route })
+    const table = await screen.findByRole('table', { name: /Tickets, newest first/ })
+    expect(within(table).getByText('Number checks out')).toBeInTheDocument()
+
+    await user.type(screen.getByRole('textbox', { name: /Ticket number/ }), 'k7qm-w2zd-9xht')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    expect(await screen.findByText(/is a 4draws ticket number issued/)).toHaveTextContent('4 Dec 2026, 12:00–13:00 EAT')
+
+    await user.clear(screen.getByRole('textbox', { name: /Ticket number/ }))
+    await user.type(screen.getByRole('textbox', { name: /Ticket number/ }), 'K7QM-W2ZD-9XH0')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    expect(await screen.findByText(/is not a number 4draws issued/)).toBeInTheDocument()
+  })
 })
