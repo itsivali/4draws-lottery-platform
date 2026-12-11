@@ -247,7 +247,7 @@ func TestPoolRules_NewVersionsStartFromNowAndAreAudited(t *testing.T) {
 	rule := draws.PoolRule{DrawType: "weekly", PayoutBps: 7000, CompanyBps: 2000, Weights: []int{60, 30, 10},
 		EffectiveFrom: time.Date(2030, 12, 7, 0, 0, 0, 0, time.UTC)}
 	got, err := svc.NewPoolRule(ctx, rule, "staff:admin", "a bigger carry for the weekly jackpot", audit.NewWriter())
-	if err != nil || got.Version != 2 || got.CarryBps != 1000 {
+	if err != nil || got.Version != 3 || got.CarryBps != 1000 {
 		t.Fatalf("%+v %v", got, err)
 	}
 	for _, bad := range []draws.PoolRule{
@@ -261,7 +261,8 @@ func TestPoolRules_NewVersionsStartFromNowAndAreAudited(t *testing.T) {
 		}
 	}
 	rules, err := svc.PoolRules(ctx)
-	if err != nil || len(rules) != 5 {
+	// four from 00062, four from 00073 (the charity split), and the one this test added
+	if err != nil || len(rules) != 9 {
 		t.Fatalf("%d rules %v", len(rules), err)
 	}
 }

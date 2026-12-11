@@ -9,7 +9,7 @@ import type { PoolRule, TicketConfig } from './types'
 const each = <T,>(v: T) => ({ daily: v, weekly: v, monthly: v, quarterly: v })
 
 const middle: SplitInputs = {
-  price: 50, shares: { daily: 14, weekly: 11, monthly: 8, quarterly: 7 }, maxPerPurchase: 10, maxPerDay: 50,
+  price: 50, shares: { daily: 14, weekly: 11, monthly: 8, quarterly: 7 }, charity: 0, maxPerPurchase: 10, maxPerDay: 50,
   payoutBps: each(8000), companyBps: each(2000), weights: each([75, 50, 25]), ticketsPerDay: 1000, costPerTicket: 5, taxPercent: 20,
 }
 
@@ -33,6 +33,17 @@ describe('the split model', () => {
     expect(daily?.prizes.map((p) => [p.gross, p.net])).toEqual([[5600, 4480], [3733, 2986], [1867, 1494]])
   })
 
+  it('adds up the charity split (owner 2026-12-11): company 53.5%, charity 30%, players 16.5%', () => {
+    const f = figures({ ...middle, shares: { daily: 5, weekly: 3, monthly: 2, quarterly: 1 }, charity: 15, payoutBps: each(7500), companyBps: each(2500) })
+    expect(f.operator).toBe(24)
+    expect(f.takePercent).toBeCloseTo(53.5)
+    expect(f.charityPercent).toBeCloseTo(30)
+    expect(f.returnPercent).toBeCloseTo(16.5)
+    expect(f.draws[0]).toMatchObject({ jackpot: 5_000, toWinners: 3_750, toCompany: 1_250 })
+    expect(problems({ ...middle, charity: 15 }).join(' ')).toMatch(/jackpots and charity take KES 55 of a KES 50 ticket/)
+    expect(problems({ ...middle, charity: -1 }).join(' ')).toMatch(/charity share must be a whole number/)
+  })
+
   it('counts what a draw leaves in the jackpot as paid later at the same ratio', () => {
     const f = figures({ ...middle, payoutBps: each(6000), companyBps: each(1500) })
     expect(f.returnPercent).toBeCloseTo(64) // 40/50 x 60/75
@@ -41,7 +52,7 @@ describe('the split model', () => {
 
   it('names everything the server would refuse', () => {
     expect(problems(middle)).toEqual([])
-    expect(problems({ ...middle, shares: { ...middle.shares, daily: 30 } }).join(' ')).toMatch(/jackpots take KES 56 of a KES 50 ticket/)
+    expect(problems({ ...middle, shares: { ...middle.shares, daily: 30 } }).join(' ')).toMatch(/jackpots and charity take KES 56 of a KES 50 ticket/)
     expect(problems({ ...middle, payoutBps: { ...middle.payoutBps, weekly: 9000 } }).join(' ')).toMatch(/Weekly draw: winners and company together take 110%/)
     expect(problems({ ...middle, maxPerDay: 5 }).join(' ')).toMatch(/Tickets a day/)
     expect(parseWeights('75, 50, 25')).toEqual([75, 50, 25])
@@ -50,7 +61,7 @@ describe('the split model', () => {
 })
 
 const config: TicketConfig = {
-  id: 'c1', version: 1, price_kes: 50, daily_kes: 10, weekly_kes: 8, monthly_kes: 6, quarterly_kes: 6, operator_kes: 20, max_per_purchase: 10, max_per_day: 50,
+  id: 'c1', version: 1, price_kes: 50, daily_kes: 10, weekly_kes: 8, monthly_kes: 6, quarterly_kes: 6, operator_kes: 20, charity_kes: 0, max_per_purchase: 10, max_per_day: 50,
   effective_from: '2026-01-01T00:00:00+03:00', reason: 'placeholder', created_by: 'migration', created_at: '2026-01-01T00:00:00+03:00',
 }
 const rule = (t: PoolRule['draw_type']): PoolRule => ({
@@ -74,7 +85,7 @@ describe('the split calculator', () => {
     expect(await screen.findByText('48%')).toBeInTheDocument() // the old placeholder returns 48%
     expect(screen.getByRole('button', { name: /Save and apply/ })).toBeDisabled() // nothing changed yet
 
-    await user.click(screen.getByRole('button', { name: 'Middle ground' }))
+    await user.click(screen.getByRole('button', { name: 'Middle ground (no charity)' }))
     expect(await screen.findByText('64%')).toBeInTheDocument()
     expect(screen.getAllByText('KES 11,200')).toHaveLength(2) // the daily prize money at 1,000 tickets a day, in the bars and the table
 
@@ -95,13 +106,31 @@ describe('the split calculator', () => {
     expect((posts[0]?.body as { config: Record<string, unknown> }).config).not.toHaveProperty('effective_from') // applies now
   })
 
+  it('the charity preset sets KES 15 to charity and sends it with the split', async () => {
+    const user = userEvent.setup()
+    const posts: { url: URL; body: unknown }[] = []
+    renderSignedIn(<SplitCalculator />, { roles: ['admin'], route: server(posts) })
+    expect(await screen.findByText('Below the 30% for a public lottery')).toBeInTheDocument() // version 1 gives charity nothing
+    await user.click(screen.getByRole('button', { name: 'Company-heavy, 30% charity' }))
+    expect(screen.getByRole('textbox', { name: 'Charity' })).toHaveValue('15')
+    expect(await screen.findByText('30%')).toBeInTheDocument()
+    expect(screen.queryByText('Below the 30% for a public lottery')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Save and apply/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Save this split and apply it?' })
+    expect(within(dialog).getByText(/to charity/)).toBeInTheDocument()
+    await user.type(within(dialog).getByRole('textbox', { name: /Reason/ }), 'charity share')
+    await user.click(within(dialog).getByRole('button', { name: 'Save and apply' }))
+    await waitFor(() => { expect(posts).toHaveLength(1) })
+    expect(posts[0]?.body).toMatchObject({ config: { daily_kes: 5, weekly_kes: 3, monthly_kes: 2, quarterly_kes: 1, operator_kes: 24, charity_kes: 15 } })
+  })
+
   it('a split the server would refuse says why and cannot be saved', async () => {
     const user = userEvent.setup()
     renderSignedIn(<SplitCalculator />, { roles: ['admin'], route: server([]) })
     const daily = await screen.findByRole('textbox', { name: 'Daily jackpot' })
     await user.clear(daily)
     await user.type(daily, '40')
-    expect(await screen.findByText(/jackpots take KES 60 of a KES 50 ticket/)).toBeInTheDocument()
+    expect(await screen.findByText(/jackpots and charity take KES 60 of a KES 50 ticket/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Save and apply/ })).toBeDisabled()
   })
 

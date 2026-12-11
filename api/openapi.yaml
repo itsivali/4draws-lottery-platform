@@ -5500,6 +5500,9 @@ components:
         monthly_kes: { type: integer }
         quarterly_kes: { type: integer }
         operator_kes: { type: integer }
+        charity_kes:
+          type: integer
+          description: Set aside for charity from every ticket and owed until paid over (ADR 0058; LN 112 reg 27). 0 when absent.
         max_per_purchase: { type: integer }
         max_per_day: { type: integer }
         effective_from: { type: string, format: date-time }

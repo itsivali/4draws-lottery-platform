@@ -265,6 +265,7 @@ function FinanceData({ from, to, group }: { from: string; to: string; group: Fin
                 <Stat label="Deposits" value={s.totals.deposits_kes} note={s.totals.reversals_kes ? `${kes(s.totals.reversals_kes)} reversed` : undefined} />
                 <Stat label="Ticket sales" value={s.totals.ticket_sales_kes} note={`${count(s.activity.tickets)} tickets by ${count(s.activity.players)} players`} />
                 <Stat label="To the jackpots" value={s.totals.jackpot_contributions_kes} note={`and ${kes(s.totals.ticket_revenue_kes)} to the operator`} />
+                <Stat label="To charity" value={s.totals.charity_kes} note="set aside from ticket sales, owed to charity" />
                 <Stat label="Jackpot funding" value={s.totals.jackpot_funding_kes} note="manually recorded, not verified" />
                 <Stat label="Prizes awarded" value={s.totals.prizes_awarded_kes} note={`${kes(s.totals.prizes_paid_kes)} paid out`} />
                 <Stat label="Company share of jackpots" value={s.totals.jackpot_company_share_kes} note="at each draw's approval" />

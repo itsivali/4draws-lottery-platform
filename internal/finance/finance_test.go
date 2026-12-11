@@ -183,7 +183,7 @@ func TestWriteSummaryCSV_PeriodsThenTotalsThenTheTrialBalance(t *testing.T) {
 		t.Fatalf("want periods, totals, trial balance and its check, separated by blank lines:\n%s", text)
 	}
 	periods, err := csv.NewReader(strings.NewReader(sections[0])).ReadAll()
-	if err != nil || len(periods) != 4 || periods[0][0] != "period_start" || periods[0][18] != "signups" || periods[1][2] != "1000" || periods[1][16] != "2" {
+	if err != nil || len(periods) != 4 || periods[0][0] != "period_start" || periods[0][19] != "signups" || periods[1][2] != "1000" || periods[1][17] != "2" {
 		t.Fatalf("periods section %v %v", periods, err)
 	}
 	if !strings.HasPrefix(sections[1], "total_from,total_to,deposits_kes") || !strings.Contains(sections[1], "\n2026-11-01,2026-11-03,1000,250,") {

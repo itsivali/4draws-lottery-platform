@@ -106,7 +106,7 @@ func TestBuy_IssuesNumberedTicketsAndAReplayChargesNothing(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, tk := range p.Tickets {
-		if tickets.NormalizeNumber(tk.Number) != tk.Number || seen[tk.Number] || tk.Number == tk.ID || tk.Status != "paid" || tk.ConfigVersion != 1 ||
+		if tickets.NormalizeNumber(tk.Number) != tk.Number || seen[tk.Number] || tk.Number == tk.ID || tk.Status != "paid" || tk.ConfigVersion != 2 ||
 			tk.PriceKES != 50 || len(tk.Draws) != 4 {
 			t.Fatalf("ticket %+v", tk)
 		}
@@ -232,7 +232,7 @@ func TestBuy_TheDailyCapAndTheConfigurationVersionInForce(t *testing.T) {
 		t.Fatalf("over the purchase cap: %v", err)
 	}
 	p, err := e.svc.Buy(ctx, u, 2, "a")
-	if err != nil || p.UnitPrice != 100 || p.Tickets[0].ConfigVersion != 2 || e.balance(t, u) != 1_800 {
+	if err != nil || p.UnitPrice != 100 || p.Tickets[0].ConfigVersion != 3 || e.balance(t, u) != 1_800 {
 		t.Fatalf("new price: %+v %v", p, err)
 	}
 	if _, err := e.svc.Buy(ctx, u, 1, "b"); err != nil {
@@ -242,11 +242,11 @@ func TestBuy_TheDailyCapAndTheConfigurationVersionInForce(t *testing.T) {
 		t.Fatalf("over the daily cap: %v", err)
 	}
 	cfg, left, err := e.svc.Current(ctx, u)
-	if err != nil || cfg.Version != 2 || left != 0 {
+	if err != nil || cfg.Version != 3 || left != 0 {
 		t.Fatalf("current %+v %d %v", cfg, left, err)
 	}
 	// a ticket sold under version 1 keeps its price
-	if got, err := e.svc.Get(ctx, old, first.Tickets[0].ID); err != nil || got.PriceKES != 50 || got.ConfigVersion != 1 {
+	if got, err := e.svc.Get(ctx, old, first.Tickets[0].ID); err != nil || got.PriceKES != 50 || got.ConfigVersion != 2 {
 		t.Fatalf("old ticket %+v %v", got, err)
 	}
 	// the next Nairobi day the cap starts again
@@ -313,17 +313,17 @@ func TestSavePlan_TheSplitAndEveryPoolRuleTakeEffectTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Version != 2 || !cfg.EffectiveFrom.Equal(now) || cfg.DailyKES != 14 || cfg.OperatorKES != 10 || len(saved) != 4 {
+	if cfg.Version != 3 || !cfg.EffectiveFrom.Equal(now) || cfg.DailyKES != 14 || cfg.OperatorKES != 10 || len(saved) != 4 {
 		t.Fatalf("saved %+v %+v", cfg, saved)
 	}
 	for i, r := range saved {
-		if r.DrawType != draws.Types[i] || r.Version != 2 || !r.EffectiveFrom.Equal(now) || r.PayoutBps != 8000 {
+		if r.DrawType != draws.Types[i] || r.Version != 3 || !r.EffectiveFrom.Equal(now) || r.PayoutBps != 8000 {
 			t.Fatalf("rule %+v", r)
 		}
 	}
 	u := e.player(t, 500)
 	p, err := e.svc.Buy(ctx, u, 1, "after-the-plan")
-	if err != nil || p.Tickets[0].ConfigVersion != 2 {
+	if err != nil || p.Tickets[0].ConfigVersion != 3 {
 		t.Fatalf("a ticket bought after the plan: %+v %v", p, err)
 	}
 
@@ -436,11 +436,12 @@ func TestReads_ConfigsCurrentAndRefusedLookups(t *testing.T) {
 	ctx := context.Background()
 	e := setup(t)
 	cs, err := e.svc.Configs(ctx)
-	if err != nil || len(cs) != 1 || cs[0].Version != 1 || cs[0].DailyKES != 14 || cs[0].OperatorKES != 10 {
+	// migration 00073 put version 2 in force (ADR 0058): the charity split
+	if err != nil || len(cs) != 2 || cs[0].Version != 2 || cs[0].DailyKES != 5 || cs[0].OperatorKES != 24 || cs[0].CharityKES != 15 || cs[1].CharityKES != 0 {
 		t.Fatalf("configs %+v %v", cs, err)
 	}
 	// without a player: the whole day's allowance
-	if cfg, left, err := e.svc.Current(ctx, ""); err != nil || cfg.Version != 1 || left != cfg.MaxPerDay {
+	if cfg, left, err := e.svc.Current(ctx, ""); err != nil || cfg.Version != 2 || left != cfg.MaxPerDay {
 		t.Fatalf("current %+v %d %v", cfg, left, err)
 	}
 	u := e.player(t, 500)
@@ -554,5 +555,45 @@ func TestBuy_DebtAndTwoSplitsForOneInstantAreRefused(t *testing.T) {
 	}
 	if e.count(t, `SELECT count(*) FROM draws.pool_rules`) != rules {
 		t.Fatal("the refused split left pool rules behind")
+	}
+}
+
+// Under the charity split (migration 00073, ADR 0058) each ticket owes KES 15 to charity, credits the company 24 and the
+// jackpots 5/3/2/1; a refund takes the charity share back too, and the reconciliation checks it.
+func TestBuy_TheCharitySplitOwesFifteenShillingsATicketToCharity(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	u := e.player(t, 500)
+	owed := func() int {
+		return e.count(t, `SELECT coalesce(sum(CASE e.direction WHEN 'C' THEN e.amount_kes ELSE -e.amount_kes END), 0)::int
+			FROM ledger.ledger_entries e JOIN ledger.ledger_accounts a ON a.id = e.account_id WHERE a.code = $1`, "CHARITY_PAYABLE")
+	}
+	credited := func(code string) int {
+		return e.count(t, `SELECT coalesce(sum(e.amount_kes), 0)::int FROM ledger.ledger_entries e JOIN ledger.ledger_accounts a ON a.id = e.account_id
+			JOIN ledger.ledger_journals j ON j.id = e.journal_id WHERE a.code = $1 AND e.direction = 'C' AND j.kind = 'ticket_allocation'`, code)
+	}
+	p, err := e.svc.Buy(ctx, u, 2, "charity")
+	if err != nil || p.Tickets[0].ConfigVersion != 2 {
+		t.Fatalf("buy %+v %v", p, err)
+	}
+	if got := owed(); got != 30 {
+		t.Fatalf("owed to charity %d, want 30", got)
+	}
+	for code, want := range map[string]int{"TICKET_REVENUE": 48, "PRIZE_POOL_DAILY": 10, "PRIZE_POOL_WEEKLY": 6, "PRIZE_POOL_MONTHLY": 4, "PRIZE_POOL_QUARTERLY": 2} {
+		if got := credited(code); got != want {
+			t.Errorf("%s credited %d, want %d", code, got, want)
+		}
+	}
+	if r, err := e.svc.Reconcile(ctx); err != nil || !r.OK {
+		t.Fatalf("reconcile %+v %v", r, err)
+	}
+	if _, err := e.svc.Refund(ctx, p.Tickets[0].ID, "staff:admin", "bought by mistake"); err != nil {
+		t.Fatal(err)
+	}
+	if got := owed(); got != 15 {
+		t.Fatalf("owed to charity after a refund %d, want 15", got)
+	}
+	if r, err := e.svc.Reconcile(ctx); err != nil || !r.OK {
+		t.Fatalf("reconcile after the refund %+v %v", r, err)
 	}
 }

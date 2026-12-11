@@ -15,6 +15,8 @@ export const MAX_RANKS = 20
 export interface SplitInputs {
   price: number
   shares: Record<Pool, number>
+  /** KES of each ticket set aside for charity (ADR 0058) */
+  charity: number
   maxPerPurchase: number
   maxPerDay: number
   payoutBps: Record<Pool, number>
@@ -39,6 +41,7 @@ export interface DrawFigures {
 
 export interface SplitFigures {
   operator: number
+  charityPercent: number
   toPlayers: number
   drawCut: number
   profit: number
@@ -94,7 +97,9 @@ export function problems(s: SplitInputs): string[] {
     else if (p + c === 0) out.push(`${d.name} draw: with nothing to winners or the company the jackpot would only grow.`)
     if (s.weights[d.pool].length === 0) out.push(`${d.name} draw: prize weights must be 1 to 20 whole numbers from 1 to 1,000,000, first prize first.`)
   }
-  if (Number.isInteger(s.price) && s.price >= 1 && sum > s.price) out.push(`The jackpots take KES ${sum} of a KES ${s.price} ticket. Lower a share or raise the price.`)
+  if (!Number.isInteger(s.charity) || s.charity < 0) out.push('The charity share must be a whole number of shillings, 0 or more.')
+  else sum += s.charity
+  if (Number.isInteger(s.price) && s.price >= 1 && sum > s.price) out.push(`The jackpots and charity take KES ${sum} of a KES ${s.price} ticket. Lower a share or raise the price.`)
   if (!Number.isInteger(s.maxPerPurchase) || s.maxPerPurchase < 1 || s.maxPerPurchase > 100) out.push('Tickets in one purchase must be 1 to 100.')
   if (!Number.isInteger(s.maxPerDay) || s.maxPerDay > 1000 || s.maxPerDay < s.maxPerPurchase) out.push('Tickets a day must be at least the most in one purchase, and at most 1,000.')
   return out
@@ -103,7 +108,7 @@ export function problems(s: SplitInputs): string[] {
 /** What a split adds up to, for a steady number of tickets a day once the jackpots have settled. */
 export function figures(s: SplitInputs): SplitFigures {
   const poolSum = drawTypes.reduce((a, d) => a + s.shares[d.pool], 0)
-  const operator = s.price - poolSum
+  const operator = s.price - poolSum - s.charity
   let toPlayers = 0
   let drawCut = 0
   const draws = drawTypes.map((d) => {
@@ -123,7 +128,7 @@ export function figures(s: SplitInputs): SplitFigures {
     return { pool: d.pool, name: d.name, tickets, jackpot, toWinners, toCompany, stays: jackpot - toWinners - toCompany, prizes }
   })
   return {
-    operator, toPlayers, drawCut,
+    operator, charityPercent: (s.charity / s.price) * 100, toPlayers, drawCut,
     profit: operator + drawCut - s.costPerTicket,
     returnPercent: (toPlayers / s.price) * 100,
     takePercent: ((operator + drawCut) / s.price) * 100,
@@ -133,10 +138,10 @@ export function figures(s: SplitInputs): SplitFigures {
 }
 
 /** Starting points for the shares (KES of a KES 50 ticket). */
-export const presets: { id: string; label: string; shares: Record<Pool, number> }[] = [
-  { id: 'placeholder', label: 'Old placeholder', shares: { daily: 10, weekly: 8, monthly: 6, quarterly: 6 } },
-  { id: 'middle', label: 'Middle ground', shares: { daily: 14, weekly: 11, monthly: 8, quarterly: 7 } },
-  { id: 'drawonly', label: 'Draw cut only', shares: { daily: 15, weekly: 13, monthly: 11, quarterly: 11 } },
+export const presets: { id: string; label: string; shares: Record<Pool, number>; charity: number }[] = [
+  { id: 'charity', label: 'Company-heavy, 30% charity', shares: { daily: 5, weekly: 3, monthly: 2, quarterly: 1 }, charity: 15 },
+  { id: 'middle', label: 'Middle ground (no charity)', shares: { daily: 14, weekly: 11, monthly: 8, quarterly: 7 }, charity: 0 },
+  { id: 'placeholder', label: 'Old placeholder (no charity)', shares: { daily: 10, weekly: 8, monthly: 6, quarterly: 6 }, charity: 0 },
 ]
 
 /** Starting points for the prize weights. */

@@ -300,12 +300,13 @@ func TestTicketConfigs_TheSplitIsThePriceAndVersionsOnlyStartFromNow(t *testing.
 			max_per_purchase, max_per_day, effective_from, reason, created_by) VALUES ($1, 50, $2, 8, 6, 6, 20, 10, 50, `+from+`, 'test', 'test')`, version, daily)
 		return err
 	}
-	wantState(t, ins(2, 11, "now() + interval '1 day'"), codeCheckViolation) // 51 is not the price
-	wantState(t, ins(2, 10, "now() - interval '1 day'"), codeCheckViolation) // in the past
-	if err := ins(2, 10, "now() + interval '1 day'"); err != nil {
+	// version 2 is the charity split (migration 00073)
+	wantState(t, ins(3, 11, "now() + interval '1 day'"), codeCheckViolation) // 51 is not the price
+	wantState(t, ins(3, 10, "now() - interval '1 day'"), codeCheckViolation) // in the past
+	if err := ins(3, 10, "now() + interval '1 day'"); err != nil {
 		t.Fatalf("a valid version refused: %v", err)
 	}
-	_, err := c.Exec(ctx, `UPDATE tickets.ticket_configs SET daily_kes = 9, operator_kes = 21 WHERE version = 2`)
+	_, err := c.Exec(ctx, `UPDATE tickets.ticket_configs SET daily_kes = 9, operator_kes = 21 WHERE version = 3`)
 	if err == nil {
 		t.Fatal("a configuration version was edited")
 	}

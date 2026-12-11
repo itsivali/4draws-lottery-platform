@@ -9,7 +9,7 @@ import { PlayersPage } from './pages/Players'
 import { problem, renderSignedIn } from './test/render'
 import type { AmlCase, AmlRule, Draw, FinanceSummary, Player, PlayerTimeline, ReconciliationRun, StaffMember } from './types'
 
-const zero = { deposits_kes: 0, ticket_sales_kes: 0, jackpot_contributions_kes: 0, ticket_revenue_kes: 0, jackpot_funding_kes: 0, jackpot_company_share_kes: 0, prizes_awarded_kes: 0, prizes_paid_kes: 0, withdrawals_kes: 0, reversals_kes: 0, excise_kes: 0, tax_withheld_kes: 0, tax_remitted_kes: 0, ggr_kes: 0 }
+const zero = { deposits_kes: 0, ticket_sales_kes: 0, jackpot_contributions_kes: 0, ticket_revenue_kes: 0, charity_kes: 0, jackpot_funding_kes: 0, jackpot_company_share_kes: 0, prizes_awarded_kes: 0, prizes_paid_kes: 0, withdrawals_kes: 0, reversals_kes: 0, excise_kes: 0, tax_withheld_kes: 0, tax_remitted_kes: 0, ggr_kes: 0 }
 const none = { count: 0, kes: 0 }
 const dayA = { start: '2026-10-25', end: '2026-10-25', ...zero, deposits_kes: 10000, ticket_sales_kes: 3000, ggr_kes: 2100, tickets: 60, players: 7, signups: 8 }
 const dayB = { start: '2026-10-26', end: '2026-10-26', ...zero, deposits_kes: 5000, ticket_sales_kes: 1200, prizes_paid_kes: 900, withdrawals_kes: 2500, ggr_kes: 840, tickets: 24, players: 5, signups: 4 }

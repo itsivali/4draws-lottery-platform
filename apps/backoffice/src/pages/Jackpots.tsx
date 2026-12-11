@@ -268,7 +268,7 @@ function Configuration() {
   const { ask, busy, view } = useConfirmedAction(() => { configs.reload(); rules.reload() })
   const admin = can(me.roles, 'admin')
   const newConfig = (current: TicketConfig) => {
-    const parts = ['daily_kes', 'weekly_kes', 'monthly_kes', 'quarterly_kes', 'operator_kes'] as const
+    const parts = ['daily_kes', 'weekly_kes', 'monthly_kes', 'quarterly_kes', 'operator_kes', 'charity_kes'] as const
     ask({
       title: 'New ticket price and split',
       body: <p>A new version takes effect from the time you give (not in the past). Tickets already sold keep their version. The split must add up to the price.</p>,
@@ -279,6 +279,7 @@ function Configuration() {
         { name: 'monthly_kes', label: 'To the monthly jackpot (KES)', required: true },
         { name: 'quarterly_kes', label: 'To the quarterly jackpot (KES)', required: true },
         { name: 'operator_kes', label: 'To the operator (KES)', required: true },
+        { name: 'charity_kes', label: 'To charity (KES)', required: true },
         { name: 'max_per_purchase', label: 'Most tickets in one purchase', type: 'number', unit: 'tickets', required: true },
         { name: 'max_per_day', label: 'Most tickets per player per day', type: 'number', unit: 'tickets', required: true },
         { name: 'effective_from', label: 'Takes effect (YYYY-MM-DD HH:MM, Nairobi time)', required: true },
@@ -286,7 +287,7 @@ function Configuration() {
       ],
       initial: {
         price_kes: String(current.price_kes), daily_kes: String(current.daily_kes), weekly_kes: String(current.weekly_kes), monthly_kes: String(current.monthly_kes),
-        quarterly_kes: String(current.quarterly_kes), operator_kes: String(current.operator_kes), max_per_purchase: String(current.max_per_purchase), max_per_day: String(current.max_per_day),
+        quarterly_kes: String(current.quarterly_kes), operator_kes: String(current.operator_kes), charity_kes: String(current.charity_kes), max_per_purchase: String(current.max_per_purchase), max_per_day: String(current.max_per_day),
       },
       validate: (v) => {
         if (parts.some((k) => v[k] !== undefined && v[k] !== '' && !/^\d+$/.test(v[k].trim()))) return 'Each part is a whole number of shillings, 0 or more.'
@@ -298,7 +299,7 @@ function Configuration() {
       confirmLabel: 'Add version', success: 'The new version was saved.',
       act: (v) => api.post('/v1/staff/config/tickets', {
         price_kes: Number(v.price_kes), daily_kes: Number(v.daily_kes), weekly_kes: Number(v.weekly_kes), monthly_kes: Number(v.monthly_kes),
-        quarterly_kes: Number(v.quarterly_kes), operator_kes: Number(v.operator_kes), max_per_purchase: Number(v.max_per_purchase), max_per_day: Number(v.max_per_day),
+        quarterly_kes: Number(v.quarterly_kes), operator_kes: Number(v.operator_kes), charity_kes: Number(v.charity_kes), max_per_purchase: Number(v.max_per_purchase), max_per_day: Number(v.max_per_day),
         effective_from: `${(v.effective_from ?? "").trim().replace(' ', 'T')}:00+03:00`, reason: v.reason,
       }),
     })
@@ -343,8 +344,8 @@ function Configuration() {
                   <CardTitle className="text-lg">Version {c.version} · {kes(c.price_kes)} a ticket</CardTitle>
                   <CardDescription>From {eat(c.effective_from)} · {c.reason} · by {c.created_by}</CardDescription>
                 </CardHeader>
-                <CardContent className="grid gap-2 text-sm sm:grid-cols-5">
-                  {([['Daily', c.daily_kes], ['Weekly', c.weekly_kes], ['Monthly', c.monthly_kes], ['Quarterly', c.quarterly_kes], ['Operator', c.operator_kes]] as const).map(([l, v]) => (
+                <CardContent className="grid gap-2 text-sm sm:grid-cols-6">
+                  {([['Daily', c.daily_kes], ['Weekly', c.weekly_kes], ['Monthly', c.monthly_kes], ['Quarterly', c.quarterly_kes], ['Operator', c.operator_kes], ['Charity', c.charity_kes]] as const).map(([l, v]) => (
                     <div key={l}><div className="text-muted-foreground">{l}</div><div className="font-medium tabular-nums">{kes(v)} <span className="text-muted-foreground">({percent(v, c.price_kes)})</span></div></div>
                   ))}
                   <p className="m-0 text-muted-foreground sm:col-span-5">At most {c.max_per_purchase} a purchase and {c.max_per_day} a day per player.</p>

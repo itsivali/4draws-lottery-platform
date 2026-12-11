@@ -131,3 +131,27 @@ func TestPoolAccounts_AreFourSeparateSets(t *testing.T) {
 		t.Fatal("unknown pool has an account")
 	}
 }
+
+// The charity share (ADR 0058) is credited to CHARITY_PAYABLE with the ticket's allocation, and a refund takes exactly
+// that back.
+func TestCharityShare_IsOwedFromEachTicketAndRefundedExactly(t *testing.T) {
+	s := ledger.Split{Daily: 5, Weekly: 3, Monthly: 2, Quarterly: 1, Operator: 24, Charity: 15}
+	if s.Total() != 50 {
+		t.Fatalf("total %d", s.Total())
+	}
+	a, err := ledger.TicketAllocation("t1", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, sides(a), map[string]int64{"D:TICKET_SALES_CLEARING": 50, "C:PRIZE_POOL_DAILY": 5, "C:PRIZE_POOL_WEEKLY": 3,
+		"C:PRIZE_POOL_MONTHLY": 2, "C:PRIZE_POOL_QUARTERLY": 1, "C:TICKET_REVENUE": 24, "C:CHARITY_PAYABLE": 15})
+	r, err := ledger.TicketRefund("t1", "u1", s, "operator error")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, sides(r.Journal), map[string]int64{"D:PRIZE_POOL_DAILY": 5, "D:PRIZE_POOL_WEEKLY": 3, "D:PRIZE_POOL_MONTHLY": 2,
+		"D:PRIZE_POOL_QUARTERLY": 1, "D:TICKET_REVENUE": 24, "D:CHARITY_PAYABLE": 15, "C:WALLET_LIABILITY": 50})
+	if err := (ledger.Split{Daily: 50, Charity: -1}).Validate(); err == nil {
+		t.Fatal("a negative charity share was accepted")
+	}
+}

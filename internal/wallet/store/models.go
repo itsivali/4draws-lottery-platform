@@ -871,6 +871,7 @@ type TicketsTicketConfig struct {
 	Reason         string
 	CreatedBy      string
 	CreatedAt      pgtype.Timestamptz
+	CharityKes     int64
 }
 
 type TicketsTicketDraw struct {

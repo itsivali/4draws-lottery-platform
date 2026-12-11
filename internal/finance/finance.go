@@ -60,6 +60,7 @@ type Figures struct {
 	TicketSalesKES   int64 `json:"ticket_sales_kes"`          // tickets sold, less refunded ones (ADR 0043)
 	ContributionsKES int64 `json:"jackpot_contributions_kes"` // the jackpots' share of ticket sales, less refunds
 	TicketRevenueKES int64 `json:"ticket_revenue_kes"`        // the operator's share of ticket sales, less refunds
+	CharityKES       int64 `json:"charity_kes"`               // the charity share of ticket sales, less refunds (ADR 0058)
 	JackpotFundKES   int64 `json:"jackpot_funding_kes"`       // manually recorded company funding, less reversals (ADR 0044)
 	CompanyShareKES  int64 `json:"jackpot_company_share_kes"` // the company's share of drawn jackpots
 	PrizesAwardedKES int64 `json:"prizes_awarded_kes"`        // prizes owed to winners when draws are approved
@@ -550,6 +551,8 @@ func apply(f *Figures, r store.FlowsRow) {
 		f.ContributionsKES -= amt
 	case r.Account == "TICKET_REVENUE":
 		f.TicketRevenueKES += signed(amt, credit)
+	case r.Account == "CHARITY_PAYABLE" && (r.Kind == "ticket_allocation" || r.Kind == "ticket_refund"):
+		f.CharityKES += signed(amt, credit)
 	case pool && (r.Kind == "jackpot_funding_opening" || r.Kind == "jackpot_funding_additional") && credit:
 		f.JackpotFundKES += amt
 	case pool && r.Kind == "jackpot_funding_reversal" && debit:
@@ -649,12 +652,12 @@ func (s *Service) ExportSummary(ctx context.Context, from, to time.Time, group G
 	return f, nil
 }
 
-var figureColumns = []string{"deposits_kes", "ticket_sales_kes", "jackpot_contributions_kes", "ticket_revenue_kes", "jackpot_funding_kes",
+var figureColumns = []string{"deposits_kes", "ticket_sales_kes", "jackpot_contributions_kes", "ticket_revenue_kes", "charity_kes", "jackpot_funding_kes",
 	"jackpot_company_share_kes", "prizes_awarded_kes", "prizes_paid_kes", "withdrawals_kes", "reversals_kes",
 	"excise_kes", "tax_withheld_kes", "tax_remitted_kes", "ggr_kes"}
 
 func figureValues(f Figures) []string {
-	return []string{n(f.DepositsKES), n(f.TicketSalesKES), n(f.ContributionsKES), n(f.TicketRevenueKES), n(f.JackpotFundKES),
+	return []string{n(f.DepositsKES), n(f.TicketSalesKES), n(f.ContributionsKES), n(f.TicketRevenueKES), n(f.CharityKES), n(f.JackpotFundKES),
 		n(f.CompanyShareKES), n(f.PrizesAwardedKES), n(f.PrizesPaidKES), n(f.WithdrawalsKES), n(f.ReversalsKES),
 		n(f.ExciseKES), n(f.TaxWithheldKES), n(f.TaxRemittedKES), n(f.GGRKES)}
 }
