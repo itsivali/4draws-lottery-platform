@@ -185,6 +185,7 @@ type Config struct {
 	MonthlyKES     int64     `json:"monthly_kes"`
 	QuarterlyKES   int64     `json:"quarterly_kes"`
 	OperatorKES    int64     `json:"operator_kes"`
+	CharityKES     int64     `json:"charity_kes"` // set aside for charity (ADR 0058)
 	MaxPerPurchase int       `json:"max_per_purchase"`
 	MaxPerDay      int       `json:"max_per_day"`
 	EffectiveFrom  time.Time `json:"effective_from"`
@@ -195,13 +196,13 @@ type Config struct {
 
 func toConfig(c store.TicketsTicketConfig) Config {
 	return Config{ID: c.ID, Version: int(c.Version), PriceKES: c.PriceKes, DailyKES: c.DailyKes, WeeklyKES: c.WeeklyKes,
-		MonthlyKES: c.MonthlyKes, QuarterlyKES: c.QuarterlyKes, OperatorKES: c.OperatorKes, MaxPerPurchase: int(c.MaxPerPurchase),
+		MonthlyKES: c.MonthlyKes, QuarterlyKES: c.QuarterlyKes, OperatorKES: c.OperatorKes, CharityKES: c.CharityKes, MaxPerPurchase: int(c.MaxPerPurchase),
 		MaxPerDay: int(c.MaxPerDay), EffectiveFrom: c.EffectiveFrom, Reason: c.Reason, CreatedBy: c.CreatedBy, CreatedAt: c.CreatedAt}
 }
 
 // Split is the configuration's allocation of the price.
 func (c Config) Split() ledger.Split {
-	return ledger.Split{Daily: c.DailyKES, Weekly: c.WeeklyKES, Monthly: c.MonthlyKES, Quarterly: c.QuarterlyKES, Operator: c.OperatorKES}
+	return ledger.Split{Daily: c.DailyKES, Weekly: c.WeeklyKES, Monthly: c.MonthlyKES, Quarterly: c.QuarterlyKES, Operator: c.OperatorKES, Charity: c.CharityKES}
 }
 
 // MaxNumberAttempts is how many numbers a ticket may draw before giving up (with 60 random bits, a second is already
@@ -722,7 +723,7 @@ func (s *Service) insertConfig(ctx context.Context, tx pgx.Tx, now time.Time, c 
 		return Config{}, err
 	}
 	row, err := store.New(tx).InsertConfig(ctx, store.InsertConfigParams{PriceKes: c.PriceKES, DailyKes: c.DailyKES, WeeklyKes: c.WeeklyKES,
-		MonthlyKes: c.MonthlyKES, QuarterlyKes: c.QuarterlyKES, OperatorKes: c.OperatorKES, MaxPerPurchase: int16(c.MaxPerPurchase), //nolint:gosec // checked
+		MonthlyKes: c.MonthlyKES, QuarterlyKes: c.QuarterlyKES, OperatorKes: c.OperatorKES, CharityKes: c.CharityKES, MaxPerPurchase: int16(c.MaxPerPurchase), //nolint:gosec // checked
 		MaxPerDay: int16(c.MaxPerDay), EffectiveFrom: c.EffectiveFrom, Reason: reason, CreatedBy: operator, CreatedAt: now}) //nolint:gosec // checked
 	if err != nil {
 		return Config{}, err
@@ -744,7 +745,7 @@ func configError(err error) error {
 	return err
 }
 
-// Plan is a whole split: the ticket price, what each ticket gives the four jackpots and the operator, and each draw
+// Plan is a whole split: the ticket price, what each ticket gives the four jackpots, the operator and charity, and each draw
 // type's pool rule. The back office's split calculator saves one (ADR 0043).
 type Plan struct {
 	Config Config           `json:"config"`

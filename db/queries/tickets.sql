@@ -11,9 +11,9 @@ SELECT * FROM tickets.ticket_configs ORDER BY version DESC;
 
 -- name: InsertConfig :one
 INSERT INTO tickets.ticket_configs (version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes,
-                                    max_per_purchase, max_per_day, effective_from, reason, created_by, created_at)
+                                    charity_kes, max_per_purchase, max_per_day, effective_from, reason, created_by, created_at)
 SELECT coalesce(max(version), 0) + 1, sqlc.arg(price_kes), sqlc.arg(daily_kes), sqlc.arg(weekly_kes), sqlc.arg(monthly_kes),
-       sqlc.arg(quarterly_kes), sqlc.arg(operator_kes), sqlc.arg(max_per_purchase), sqlc.arg(max_per_day),
+       sqlc.arg(quarterly_kes), sqlc.arg(operator_kes), sqlc.arg(charity_kes), sqlc.arg(max_per_purchase), sqlc.arg(max_per_day),
        sqlc.arg(effective_from), sqlc.arg(reason), sqlc.arg(created_by), sqlc.arg(created_at)
 FROM tickets.ticket_configs
 RETURNING *;
@@ -114,13 +114,14 @@ JOIN tickets.ticket_configs c ON c.id = t.config_id
 JOIN ledger.ledger_journals j ON j.kind = 'ticket_allocation' AND j.reference_type = 'ticket' AND j.reference_id = t.id
 JOIN ledger.ledger_entries e ON e.journal_id = j.id
 JOIN ledger.ledger_accounts a ON a.id = e.account_id
-GROUP BY t.id, t.price_kes, c.daily_kes, c.weekly_kes, c.monthly_kes, c.quarterly_kes, c.operator_kes
+GROUP BY t.id, t.price_kes, c.daily_kes, c.weekly_kes, c.monthly_kes, c.quarterly_kes, c.operator_kes, c.charity_kes
 HAVING coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'TICKET_SALES_CLEARING' AND e.direction = 'D'), 0) <> t.price_kes
     OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_DAILY' AND e.direction = 'C'), 0) <> c.daily_kes
     OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_WEEKLY' AND e.direction = 'C'), 0) <> c.weekly_kes
     OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_MONTHLY' AND e.direction = 'C'), 0) <> c.monthly_kes
     OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_QUARTERLY' AND e.direction = 'C'), 0) <> c.quarterly_kes
     OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'TICKET_REVENUE' AND e.direction = 'C'), 0) <> c.operator_kes
+    OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'CHARITY_PAYABLE' AND e.direction = 'C'), 0) <> c.charity_kes
 ORDER BY t.id;
 
 -- name: RefundedWithoutRefundJournal :many

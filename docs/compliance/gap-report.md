@@ -30,9 +30,10 @@ operator's record and was not changed by code:
 
 ## Decisions for the owner and counsel
 
-- **GCA-16 charity share (critical):** a public lottery owes 30–45% of gross proceeds to charity (LN 112 reg 27). The
-  middle-ground split returns about 64% to players over time and leaves about 36% to the company: a charity share on
-  top does not fit until the split is decided. The split calculator models it.
+- **GCA-16 charity share:** a public lottery owes 30–45% of gross proceeds to charity (LN 112 reg 27). Since 2026-12-11
+  (ADR 0058, migration 00073) every ticket sets aside **KES 15 of 50 (30%)** for charity in `CHARITY_PAYABLE`, taken
+  from ticket sales (the owner's reading of "gross proceeds"). Still for counsel: whether that reading is right, which
+  charities receive it, how often it is paid over, and what the regulator wants reported.
 - **GCA-02, GCA-03, GCA-15 licence category** and whether a licensed provider must supply the lottery system.
 - **GCA-05 electronic identity verification:** whether staff review of the ID counts as "electronically verifiable",
   or a registry vendor is needed (the KYC registry adapter exists, off).

@@ -166,6 +166,8 @@ export interface TicketConfig {
   monthly_kes: number
   quarterly_kes: number
   operator_kes: number
+  /** set aside for charity from every ticket (ADR 0058) */
+  charity_kes: number
   max_per_purchase: number
   max_per_day: number
   effective_from: string
@@ -426,6 +428,8 @@ export interface Figures {
   ticket_sales_kes: number
   jackpot_contributions_kes: number
   ticket_revenue_kes: number
+  /** the charity share of ticket sales, owed to charity (ADR 0058) */
+  charity_kes: number
   jackpot_funding_kes: number
   jackpot_company_share_kes: number
   prizes_awarded_kes: number

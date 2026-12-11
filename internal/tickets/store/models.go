@@ -873,6 +873,7 @@ type TicketsTicketConfig struct {
 	Reason         string
 	CreatedBy      string
 	CreatedAt      time.Time
+	CharityKes     int64
 }
 
 type TicketsTicketDraw struct {

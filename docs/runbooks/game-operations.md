@@ -8,10 +8,14 @@ the git history.
 - A ticket costs **KES 50**: at most 10 in one purchase and 50 a day for a player (Nairobi days). Each ticket has a
   number (`XXXX-XXXX-XXXX`) and enters **four draws**: the day's, the week's (from Monday), the calendar month's and
   the calendar quarter's (Nairobi time).
-- Each ticket's price is split between the four jackpots and the operator. The split in force is the **middle
-  ground**: KES 14 daily, 11 weekly, 8 monthly, 7 quarterly and 10 operator. Each draw pays **80%** of its jackpot to
-  its winners (weights 75/50/25 for first, second and third) and **20%** to the company; any shillings left over stay
-  in the jackpot.
+- Each ticket's price is split between the four jackpots, the operator and charity. The split in force (version 2,
+  owner 2026-12-11, ADR 0058) is: KES 5 daily, 3 weekly, 2 monthly, 1 quarterly, **24 operator** and **15 charity**.
+  Each draw pays **75%** of its jackpot to its winners (weights 75/50/25 for first, second and third) and **25%** to
+  the company; any shillings left over stay in the jackpot. Over time, of each KES 50: company 26.75 (53.5%), charity
+  15 (30%), players 8.25 (16.5%).
+- The charity share accumulates in `CHARITY_PAYABLE` (Finance → *To charity*, and the trial balance). Paying it over
+  to the charities is not automated yet: record each payment as a journal once the owner and counsel settle who
+  receives it and how often.
 - A ticket uses the split in force when it was bought, and a draw uses the prize rule in force at its cut-off. Changes
   apply from the moment they are saved and never reach back.
 - Players' own limits apply to every purchase: spending and loss limits (ADR 0045, 0046), time-outs and

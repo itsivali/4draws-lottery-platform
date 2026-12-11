@@ -185,14 +185,14 @@ func TestStaffAPI_RefundsAndConfigurationAreForAdmins(t *testing.T) {
 	if c := e.do(t, http.MethodPost, "/v1/staff/config/tickets", e.member(staff.Staff), cfg); c.Code != http.StatusForbidden {
 		t.Fatalf("staff changed the configuration: %d", c.Code)
 	}
-	if c := e.do(t, http.MethodPost, "/v1/staff/config/tickets", e.member(staff.Admin), cfg); c.Code != http.StatusCreated || c.Body["version"] != float64(2) {
+	if c := e.do(t, http.MethodPost, "/v1/staff/config/tickets", e.member(staff.Admin), cfg); c.Code != http.StatusCreated || c.Body["version"] != float64(3) {
 		t.Fatalf("new version: %d %s", c.Code, c.Raw)
 	}
 	cfg["daily_kes"] = 13 // 51
 	if c := e.do(t, http.MethodPost, "/v1/staff/config/tickets", e.member(staff.Admin), cfg); c.Code != http.StatusBadRequest || !hasType(c, "invalid-config") {
 		t.Fatalf("a split that is not the price: %d %s", c.Code, c.Raw)
 	}
-	if l := e.do(t, http.MethodGet, "/v1/staff/config/pools", e.member(staff.Staff), nil); l.Code != http.StatusOK || len(l.Body["rules"].([]any)) != 4 {
+	if l := e.do(t, http.MethodGet, "/v1/staff/config/pools", e.member(staff.Staff), nil); l.Code != http.StatusOK || len(l.Body["rules"].([]any)) != 8 /* versions 1 and 2 */ {
 		t.Fatalf("pool rules: %d %s", l.Code, l.Raw)
 	}
 
@@ -210,7 +210,7 @@ func TestStaffAPI_RefundsAndConfigurationAreForAdmins(t *testing.T) {
 		t.Fatalf("staff saved a split: %d", c.Code)
 	}
 	sp := e.do(t, http.MethodPost, "/v1/staff/config/split", e.member(staff.Admin), plan)
-	if sp.Code != http.StatusCreated || sp.Body["config"].(map[string]any)["version"] != float64(3) || len(sp.Body["rules"].([]any)) != 4 {
+	if sp.Code != http.StatusCreated || sp.Body["config"].(map[string]any)["version"] != float64(4) || len(sp.Body["rules"].([]any)) != 4 {
 		t.Fatalf("split: %d %s", sp.Code, sp.Raw)
 	}
 	plan["rules"] = rules[:3]

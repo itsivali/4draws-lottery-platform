@@ -60,7 +60,8 @@ class HowItWorksScreen extends ConsumerWidget {
           'A period closes at midnight Nairobi time after its last day; its entries are sealed a few minutes later.',
         ]),
         section(Icons.savings_outlined, 'The jackpots', [
-          'Part of every ticket goes to each of the four jackpots, and the company may add money of its own.',
+          'Part of every ticket goes to each of the four jackpots, and the company may add money of its own. Part of '
+              'every ticket also goes to charity, as the law requires of a public lottery.',
           'At each draw most of its jackpot goes to three winners, the first prize the largest. If fewer than three '
               'players are in a draw, what could not be won stays in the jackpot for the next one.',
           'Prizes are paid to your M-Pesa number. Tax is withheld as the law requires.',

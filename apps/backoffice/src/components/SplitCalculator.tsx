@@ -36,7 +36,7 @@ function loadAssumptions(): Draft {
 
 function draftFrom(c: TicketConfig, rules: Record<Pool, PoolRule>): Draft {
   const d: Draft = {
-    price: String(c.price_kes), maxPerPurchase: String(c.max_per_purchase), maxPerDay: String(c.max_per_day),
+    price: String(c.price_kes), charity: String(c.charity_kes), maxPerPurchase: String(c.max_per_purchase), maxPerDay: String(c.max_per_day),
     ticketsPerDay: '1000', costPerTicket: '5', taxPercent: '20', ...loadAssumptions(),
   }
   for (const t of drawTypes) {
@@ -60,6 +60,7 @@ function inputsOf(d: Draft): SplitInputs {
   return {
     price: num(d.price),
     shares: per((p) => num(d[`share-${p}`])),
+    charity: num(d.charity),
     maxPerPurchase: num(d.maxPerPurchase),
     maxPerDay: num(d.maxPerDay),
     payoutBps: per((p) => bpsOf(d[`payout-${p}`])),
@@ -161,6 +162,7 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
     if (s.payoutBps[t.pool] !== r.payout_bps || s.companyBps[t.pool] !== r.company_bps) changes.push(`${t.name.toLowerCase()} draw ${r.payout_bps / 100}/${r.company_bps / 100}% → ${s.payoutBps[t.pool] / 100}/${s.companyBps[t.pool] / 100}%`)
     if (s.weights[t.pool].join(',') !== r.weights.join(',')) changes.push(`${t.name.toLowerCase()} weights ${r.weights.join('/')} → ${s.weights[t.pool].join('/')}`)
   }
+  if (s.charity !== config.charity_kes) changes.push(`charity KES ${config.charity_kes} → ${s.charity}`)
   if (s.maxPerPurchase !== config.max_per_purchase || s.maxPerDay !== config.max_per_day) changes.push(`limits ${config.max_per_purchase}/${config.max_per_day} → ${s.maxPerPurchase}/${s.maxPerDay}`)
 
   const save = () => {
@@ -170,7 +172,7 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
       body: (
         <div className="grid gap-2 text-sm">
           <p className="m-0">New tickets use this split from the moment it takes effect; tickets already sold keep the split they were bought under. Every draw whose entries close after that uses the new draw shares and prize weights, including draws open now.</p>
-          <p className="m-0">Returned to players <strong>{pct(f.returnPercent)}</strong>, company take <strong>{pct(f.takePercent)}</strong>. The ticket split and all four draw rules are saved together: either all take effect or none do.</p>
+          <p className="m-0">Returned to players <strong>{pct(f.returnPercent)}</strong>, to charity <strong>{pct(f.charityPercent)}</strong>, company take <strong>{pct(f.takePercent)}</strong>. The ticket split and all four draw rules are saved together: either all take effect or none do.</p>
           <p className="m-0 text-muted-foreground">Changes: {changes.join('; ')}.</p>
         </div>
       ),
@@ -186,19 +188,20 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
         return api.post('/v1/staff/config/split', {
           config: {
             price_kes: s.price, daily_kes: s.shares.daily, weekly_kes: s.shares.weekly, monthly_kes: s.shares.monthly, quarterly_kes: s.shares.quarterly,
-            operator_kes: f.operator, max_per_purchase: s.maxPerPurchase, max_per_day: s.maxPerDay,
+            operator_kes: f.operator, charity_kes: s.charity, max_per_purchase: s.maxPerPurchase, max_per_day: s.maxPerDay,
             ...(from ? { effective_from: `${from.replace(' ', 'T')}:00+03:00` } : {}),
           },
           rules: drawTypes.map((t) => ({ draw_type: t.pool, payout_bps: s.payoutBps[t.pool], company_bps: s.companyBps[t.pool], weights: s.weights[t.pool] })),
-          assumptions: { tickets_per_day: s.ticketsPerDay, cost_per_ticket_kes: s.costPerTicket, tax_percent: s.taxPercent, return_to_players_percent: Math.round(f.returnPercent * 10) / 10 },
+          assumptions: { tickets_per_day: s.ticketsPerDay, cost_per_ticket_kes: s.costPerTicket, tax_percent: s.taxPercent, return_to_players_percent: Math.round(f.returnPercent * 10) / 10, charity_percent: Math.round(f.charityPercent * 10) / 10 },
           reason: v.reason,
         })
       },
     })
   }
 
-  const operator = Number.isInteger(s.price) ? s.price - drawTypes.reduce((a, t) => a + (Number.isInteger(s.shares[t.pool]) ? s.shares[t.pool] : 0), 0) : Number.NaN
-  const matches = (shares: Record<Pool, number>) => drawTypes.every((t) => s.shares[t.pool] === shares[t.pool])
+  const charity = Number.isInteger(s.charity) ? s.charity : 0
+  const operator = Number.isInteger(s.price) ? s.price - charity - drawTypes.reduce((a, t) => a + (Number.isInteger(s.shares[t.pool]) ? s.shares[t.pool] : 0), 0) : Number.NaN
+  const matches = (shares: Record<Pool, number>, c: number) => s.charity === c && drawTypes.every((t) => s.shares[t.pool] === shares[t.pool])
   const shapeMatches = (w: Record<Pool, number[]>) => drawTypes.every((t) => s.weights[t.pool].join(',') === w[t.pool].join(','))
   const maxFund = f ? Math.max(1, ...f.draws.map((d) => d.toWinners)) : 1
 
@@ -219,8 +222,8 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Start from">
         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Start from</span>
         {presets.map((p) => (
-          <Button key={p.id} type="button" size="sm" variant={matches(p.shares) ? 'default' : 'outline'} aria-pressed={matches(p.shares)}
-            onClick={() => { setDraft((d) => ({ ...d, price: '50', ...Object.fromEntries(drawTypes.map((t) => [`share-${t.pool}`, String(p.shares[t.pool])])) })) }}>{p.label}</Button>
+          <Button key={p.id} type="button" size="sm" variant={matches(p.shares, p.charity) ? 'default' : 'outline'} aria-pressed={matches(p.shares, p.charity)}
+            onClick={() => { setDraft((d) => ({ ...d, price: '50', charity: String(p.charity), ...Object.fromEntries(drawTypes.map((t) => [`share-${t.pool}`, String(p.shares[t.pool])])) })) }}>{p.label}</Button>
         ))}
         <span className="ml-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Prizes</span>
         {shapes.map((p) => (
@@ -233,11 +236,12 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
         <div className="grid gap-4">
           <Card className="shadow-card">
-            <CardHeader className="pb-2"><CardTitle className="text-base">Where each ticket goes</CardTitle><CardDescription>Whole shillings. What the jackpots don’t take is the company’s.</CardDescription></CardHeader>
+            <CardHeader className="pb-2"><CardTitle className="text-base">Where each ticket goes</CardTitle><CardDescription>Whole shillings. What the jackpots and charity don’t take is the company’s.</CardDescription></CardHeader>
             <CardContent className="grid gap-3">
               <Field id={`${uid}-price`} label="Ticket price" prefix="KES" value={draft.price ?? ''} onChange={set('price')} invalid={!Number.isInteger(s.price) || s.price < 1} />
               <div className="flex h-3 overflow-hidden rounded-full bg-muted" aria-hidden="true">
                 {drawTypes.map((t) => <div key={t.pool} className={poolColor[t.pool]} style={{ width: `${Math.max(0, (s.shares[t.pool] || 0) / (s.price || 1) * 100)}%` }} />)}
+                <div className="bg-rose-400" style={{ width: `${Math.max(0, charity / (s.price || 1) * 100)}%` }} />
                 <div className="bg-muted-foreground/40" style={{ width: `${Math.max(0, operator / (s.price || 1) * 100)}%` }} />
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -246,6 +250,9 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
                     invalid={!Number.isInteger(s.shares[t.pool]) || s.shares[t.pool] < 0 || operator < 0} />
                 ))}
               </div>
+              <Field id={`${uid}-charity`} label="Charity" prefix="KES" value={draft.charity ?? ''} onChange={set('charity')}
+                invalid={!Number.isInteger(s.charity) || s.charity < 0 || operator < 0}
+                hint="A public lottery owes 30–45% of its gross proceeds to charity (LN 112 reg 27)." />
               <div className="flex items-center justify-between border-t border-dashed pt-3 text-sm">
                 <span>Company, per ticket</span>
                 <output className={`font-semibold tabular-nums ${operator < 0 ? 'text-destructive' : ''}`} htmlFor={`${uid}-price`}>{Number.isFinite(operator) ? `KES ${operator}` : '—'}</output>
@@ -297,9 +304,11 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
           ) : null}
           {f ? (
             <>
-              <div className="grid grid-cols-2 gap-3 2xl:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 2xl:grid-cols-5">
                 <Tile lead label="Returned to players" value={pct(f.returnPercent)} note={`${kesExact(f.toPlayers)} of every KES ${s.price}`} />
                 <Tile label="Company take" value={pct(f.takePercent)} note={`KES ${f.operator} a ticket + ${kesExact(f.drawCut)} at draws`} />
+                <Tile label="To charity" value={pct(f.charityPercent)}
+                  note={f.charityPercent < 30 ? <Pill tone="warning">Below the 30% for a public lottery</Pill> : `KES ${s.charity} of every ticket`} />
                 <Tile label="Profit per ticket" value={kesExact(f.profit)}
                   note={f.profit < 0 ? <Pill tone="error">Loses money</Pill> : <Pill tone={f.profit / s.price < 0.1 ? 'warning' : 'success'}>{pct((f.profit / s.price) * 100)} of the price</Pill>} />
                 <Tile label="Profit a year" value={big(f.profit * f.ticketsPerYear)} note={`on ${Math.round(f.ticketsPerYear).toLocaleString('en-KE')} tickets`} />

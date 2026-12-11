@@ -24,7 +24,7 @@ func (q *Queries) ClearingBalance(ctx context.Context) (int64, error) {
 }
 
 const configAt = `-- name: ConfigAt :one
-SELECT id, version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes, max_per_purchase, max_per_day, effective_from, reason, created_by, created_at FROM tickets.ticket_configs WHERE effective_from <= $1::timestamptz
+SELECT id, version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes, max_per_purchase, max_per_day, effective_from, reason, created_by, created_at, charity_kes FROM tickets.ticket_configs WHERE effective_from <= $1::timestamptz
 ORDER BY effective_from DESC LIMIT 1
 `
 
@@ -47,12 +47,13 @@ func (q *Queries) ConfigAt(ctx context.Context, at time.Time) (TicketsTicketConf
 		&i.Reason,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.CharityKes,
 	)
 	return i, err
 }
 
 const configByID = `-- name: ConfigByID :one
-SELECT id, version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes, max_per_purchase, max_per_day, effective_from, reason, created_by, created_at FROM tickets.ticket_configs WHERE id = $1
+SELECT id, version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes, max_per_purchase, max_per_day, effective_from, reason, created_by, created_at, charity_kes FROM tickets.ticket_configs WHERE id = $1
 `
 
 func (q *Queries) ConfigByID(ctx context.Context, id string) (TicketsTicketConfig, error) {
@@ -73,6 +74,7 @@ func (q *Queries) ConfigByID(ctx context.Context, id string) (TicketsTicketConfi
 		&i.Reason,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.CharityKes,
 	)
 	return i, err
 }
@@ -102,12 +104,12 @@ func (q *Queries) EnsureOpenDraw(ctx context.Context, arg EnsureOpenDrawParams) 
 
 const insertConfig = `-- name: InsertConfig :one
 INSERT INTO tickets.ticket_configs (version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes,
-                                    max_per_purchase, max_per_day, effective_from, reason, created_by, created_at)
+                                    charity_kes, max_per_purchase, max_per_day, effective_from, reason, created_by, created_at)
 SELECT coalesce(max(version), 0) + 1, $1, $2, $3, $4,
-       $5, $6, $7, $8,
-       $9, $10, $11, $12
+       $5, $6, $7, $8, $9,
+       $10, $11, $12, $13
 FROM tickets.ticket_configs
-RETURNING id, version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes, max_per_purchase, max_per_day, effective_from, reason, created_by, created_at
+RETURNING id, version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes, max_per_purchase, max_per_day, effective_from, reason, created_by, created_at, charity_kes
 `
 
 type InsertConfigParams struct {
@@ -117,6 +119,7 @@ type InsertConfigParams struct {
 	MonthlyKes     int64
 	QuarterlyKes   int64
 	OperatorKes    int64
+	CharityKes     int64
 	MaxPerPurchase int16
 	MaxPerDay      int16
 	EffectiveFrom  time.Time
@@ -133,6 +136,7 @@ func (q *Queries) InsertConfig(ctx context.Context, arg InsertConfigParams) (Tic
 		arg.MonthlyKes,
 		arg.QuarterlyKes,
 		arg.OperatorKes,
+		arg.CharityKes,
 		arg.MaxPerPurchase,
 		arg.MaxPerDay,
 		arg.EffectiveFrom,
@@ -156,6 +160,7 @@ func (q *Queries) InsertConfig(ctx context.Context, arg InsertConfigParams) (Tic
 		&i.Reason,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.CharityKes,
 	)
 	return i, err
 }
@@ -286,7 +291,7 @@ func (q *Queries) InsertTicketDraw(ctx context.Context, arg InsertTicketDrawPara
 }
 
 const listConfigs = `-- name: ListConfigs :many
-SELECT id, version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes, max_per_purchase, max_per_day, effective_from, reason, created_by, created_at FROM tickets.ticket_configs ORDER BY version DESC
+SELECT id, version, price_kes, daily_kes, weekly_kes, monthly_kes, quarterly_kes, operator_kes, max_per_purchase, max_per_day, effective_from, reason, created_by, created_at, charity_kes FROM tickets.ticket_configs ORDER BY version DESC
 `
 
 func (q *Queries) ListConfigs(ctx context.Context) ([]TicketsTicketConfig, error) {
@@ -313,6 +318,7 @@ func (q *Queries) ListConfigs(ctx context.Context) ([]TicketsTicketConfig, error
 			&i.Reason,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.CharityKes,
 		); err != nil {
 			return nil, err
 		}
@@ -541,13 +547,14 @@ JOIN tickets.ticket_configs c ON c.id = t.config_id
 JOIN ledger.ledger_journals j ON j.kind = 'ticket_allocation' AND j.reference_type = 'ticket' AND j.reference_id = t.id
 JOIN ledger.ledger_entries e ON e.journal_id = j.id
 JOIN ledger.ledger_accounts a ON a.id = e.account_id
-GROUP BY t.id, t.price_kes, c.daily_kes, c.weekly_kes, c.monthly_kes, c.quarterly_kes, c.operator_kes
+GROUP BY t.id, t.price_kes, c.daily_kes, c.weekly_kes, c.monthly_kes, c.quarterly_kes, c.operator_kes, c.charity_kes
 HAVING coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'TICKET_SALES_CLEARING' AND e.direction = 'D'), 0) <> t.price_kes
     OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_DAILY' AND e.direction = 'C'), 0) <> c.daily_kes
     OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_WEEKLY' AND e.direction = 'C'), 0) <> c.weekly_kes
     OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_MONTHLY' AND e.direction = 'C'), 0) <> c.monthly_kes
     OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'PRIZE_POOL_QUARTERLY' AND e.direction = 'C'), 0) <> c.quarterly_kes
     OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'TICKET_REVENUE' AND e.direction = 'C'), 0) <> c.operator_kes
+    OR coalesce(sum(e.amount_kes) FILTER (WHERE a.code = 'CHARITY_PAYABLE' AND e.direction = 'C'), 0) <> c.charity_kes
 ORDER BY t.id
 `
 

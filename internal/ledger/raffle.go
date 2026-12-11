@@ -9,10 +9,14 @@ import (
 // share. Its parts sum to the price.
 type Split struct {
 	Daily, Weekly, Monthly, Quarterly, Operator int64
+	// Charity is set aside for charity from every ticket (ADR 0058; LN 112 reg 27) and owed until paid over.
+	Charity int64
 }
 
 // Total is the price the split allocates.
-func (s Split) Total() int64 { return s.Daily + s.Weekly + s.Monthly + s.Quarterly + s.Operator }
+func (s Split) Total() int64 {
+	return s.Daily + s.Weekly + s.Monthly + s.Quarterly + s.Operator + s.Charity
+}
 
 // ByPool returns the amount allocated to each jackpot.
 func (s Split) ByPool() map[string]int64 {
@@ -21,7 +25,7 @@ func (s Split) ByPool() map[string]int64 {
 
 // Validate checks every part is non-negative and the total is a valid amount.
 func (s Split) Validate() error {
-	for _, v := range []int64{s.Daily, s.Weekly, s.Monthly, s.Quarterly, s.Operator} {
+	for _, v := range []int64{s.Daily, s.Weekly, s.Monthly, s.Quarterly, s.Operator, s.Charity} {
 		if v < 0 {
 			return errors.New("ledger: a split part is negative")
 		}
@@ -39,8 +43,8 @@ func TicketPurchase(ticketID, user string, price int64) (Posting, error) {
 		d(WalletLiability, price, user), c(TicketSalesClearing, price, ""))
 }
 
-// TicketAllocation allocates a ticket's proceeds, once, from the clearing account to the four jackpots and the
-// operator's revenue, as the configuration version the ticket was sold under says.
+// TicketAllocation allocates a ticket's proceeds, once, from the clearing account to the four jackpots, the
+// operator's revenue and the charity share owed, as the configuration version the ticket was sold under says.
 func TicketAllocation(ticketID string, s Split) (Journal, error) {
 	if err := s.Validate(); err != nil {
 		return Journal{}, err
@@ -49,22 +53,22 @@ func TicketAllocation(ticketID string, s Split) (Journal, error) {
 	for _, p := range Pools {
 		entries = append(entries, c(prizePools[p], s.ByPool()[p], ""))
 	}
-	entries = append(entries, c(TicketRevenue, s.Operator, ""))
+	entries = append(entries, c(TicketRevenue, s.Operator, ""), c(CharityPayable, s.Charity, ""))
 	post, err := build("ticket_allocation", "ticket", ticketID, "", nil, entries...)
 	return post.Journal, err
 }
 
 // TicketRefund returns a refunded ticket's price to the wallet, taking back exactly what its allocation gave each
-// jackpot and the operator. It is only allowed while the ticket's draws are open (the caller checks).
+// jackpot, the operator and charity. It is only allowed while the ticket's draws are open (the caller checks).
 func TicketRefund(ticketID, user string, s Split, reason string) (Posting, error) {
 	if err := s.Validate(); err != nil {
 		return Posting{}, err
 	}
-	entries := make([]Entry, 0, 6)
+	entries := make([]Entry, 0, 7)
 	for _, p := range Pools {
 		entries = append(entries, d(prizePools[p], s.ByPool()[p], ""))
 	}
-	entries = append(entries, d(TicketRevenue, s.Operator, ""), c(WalletLiability, s.Total(), user))
+	entries = append(entries, d(TicketRevenue, s.Operator, ""), d(CharityPayable, s.Charity, ""), c(WalletLiability, s.Total(), user))
 	post, err := build("ticket_refund", "ticket", ticketID, user, []WalletTx{{Kind: "ticket_refund", AmountKES: s.Total()}}, entries...)
 	post.Journal.Description = reason
 	return post, err

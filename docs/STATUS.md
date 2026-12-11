@@ -7,9 +7,10 @@ Read this first at the start of every session.
 **The product is a ticket raffle** (ADR 0043). The spinning wheel is gone: its tables were wiped and its code removed
 (migration 00062). Players buy numbered tickets at KES 50 (at most 10 a purchase, 50 a day). Every ticket enters four
 progressive jackpots on Nairobi calendar periods (daily, weekly from Monday, the calendar month, the calendar quarter).
-Each draw pays 80% of its jackpot to its winners (75/50/25 for first, second and third) and 20% to the company; what is
-left over stays in the jackpot. The split of a ticket (KES 14 daily, 11 weekly, 8 monthly, 7 quarterly, 10 operator)
-is the **middle ground**, chosen for now. Admins change it in the back office's split calculator (*Jackpots → Split
+Since 2026-12-11 (ADR 0058) each KES 50 ticket gives **KES 15 to charity** (30%, LN 112 reg 27), 24 to the company and
+11 to the jackpots (5 daily, 3 weekly, 2 monthly, 1 quarterly); each draw pays 75% of its jackpot to its winners
+(75/50/25) and 25% to the company, and what is left over stays in the jackpot. Over time: company 53.5%, charity 30%,
+players 16.5%. (Until then the **middle ground**: 14/11/8/7 and 10 operator, 80/20, no charity.) Admins change it in the back office's split calculator (*Jackpots → Split
 calculator*), and a change applies from the moment it is saved.
 
 **Live on Render** (`main`, deployed on every merge; operating mode **sandbox**, Daraja **sandbox**, KES 50 minimum

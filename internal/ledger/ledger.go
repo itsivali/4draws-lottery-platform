@@ -34,6 +34,8 @@ const (
 	TicketRevenue       = "TICKET_REVENUE"
 	JackpotCompanyShare = "JACKPOT_COMPANY_SHARE"
 	JackpotFundingAcct  = "JACKPOT_FUNDING"
+	// ADR 0058 (migration 00073): the charity share of ticket proceeds, owed until paid over
+	CharityPayable = "CHARITY_PAYABLE"
 	// ADR 0052 (migration 00070): test money, sandbox mode only
 	SandboxTestMoney = "SANDBOX_TEST_CREDITS"
 )
@@ -70,7 +72,7 @@ var knownAccounts = func() map[string]bool {
 	m := map[string]bool{
 		WalletLiability: true, MpesaClearing: true, B2CFloat: true, StakesRevenue: true, ExciseExpense: true,
 		ExcisePayable: true, TaxPayable: true, Suspense: true, PlayerDebt: true, OperatorBank: true, "REFUNDS": true,
-		TicketSalesClearing: true, TicketRevenue: true, JackpotCompanyShare: true, JackpotFundingAcct: true, SandboxTestMoney: true,
+		TicketSalesClearing: true, TicketRevenue: true, JackpotCompanyShare: true, JackpotFundingAcct: true, SandboxTestMoney: true, CharityPayable: true,
 	}
 	for _, accts := range []map[string]string{prizePools, prizeReserved, prizesPayable} {
 		for _, a := range accts {
