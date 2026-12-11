@@ -343,10 +343,14 @@ type Service struct {
 	onCredit CreditHook       // nil: nothing follows a credit
 }
 
-// CreditHook runs in the transaction that credits an M-Pesa prompt's top-up, after the deposit is posted: what the
-// player paid for comes with the money (ADR 0057). It must not fail for a business reason (the credit stands); an
-// error aborts the credit, which is retried.
+// CreditHook runs in the transaction that credits an M-Pesa prompt's top-up: what the player paid for comes with the
+// money (ADR 0057). Neither method may fail for a business reason (the credit stands); an error aborts the credit,
+// which is retried.
 type CreditHook interface {
+	// Crediting runs before the wallet is touched, so the hook can take its own locks in the order its other users
+	// take them (a ticket purchase locks the player, then the wallet): the two never wait on each other in a cycle.
+	Crediting(ctx context.Context, tx pgx.Tx, userID, paymentID string) error
+	// Credited runs after the deposit is posted.
 	Credited(ctx context.Context, tx pgx.Tx, userID, paymentID string, now time.Time) error
 }
 
@@ -893,6 +897,11 @@ type creditInput struct {
 // marked credited, the phone proof (STK only) and the audit record, all in the caller's transaction.
 func (s *Service) creditPayment(ctx context.Context, tx pgx.Tx, in creditInput) error {
 	q := store.New(tx)
+	if in.channel != "c2b" && s.onCredit != nil {
+		if err := s.onCredit.Crediting(ctx, tx, in.user, in.paymentID); err != nil {
+			return err
+		}
+	}
 	rule, err := s.rules.ActiveRule(ctx, tx, exciseCode, in.now)
 	if err != nil {
 		return fmt.Errorf("payments: excise rule: %w", err)

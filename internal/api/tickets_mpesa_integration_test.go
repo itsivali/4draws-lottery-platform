@@ -3,8 +3,15 @@
 package api_test
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
 )
@@ -81,6 +88,22 @@ func TestAPI_ATicketBoughtWithMPesaIsIssuedWhenThePaymentIsCredited(t *testing.T
 	}
 	if purchases != 1 {
 		t.Fatalf("%d audit records of the purchase naming the payment", purchases)
+	}
+	// the back office shows what the top-up paid for, with the ticket's number, in the list and the detail
+	tok := e.member(staff.Staff)
+	list := e.do(t, http.MethodGet, "/v1/staff/topups?q="+id[:8], tok, nil)
+	row := list.Body["topups"].([]any)[0].(map[string]any)
+	so, _ := row["ticket_order"].(map[string]any)
+	if so["status"] != "bought" || so["quantity"] != float64(1) || len(so["ticket_numbers"].([]any)) != 1 || so["ticket_numbers"].([]any)[0] != number {
+		t.Fatalf("staff list: %s", list.Raw)
+	}
+	d := e.do(t, http.MethodGet, "/v1/staff/topups/"+id, tok, nil)
+	if do, _ := d.Body["ticket_order"].(map[string]any); do["status"] != "bought" || do["purchase_id"] == nil {
+		t.Fatalf("staff detail: %s", d.Raw)
+	}
+	plain := e.topUp(t, s, 50)
+	if d := e.do(t, http.MethodGet, "/v1/staff/topups/"+plain, tok, nil); d.Body["ticket_order"] != nil {
+		t.Fatalf("a plain top-up shows an order: %s", d.Raw)
 	}
 }
 
@@ -205,5 +228,87 @@ func TestAPI_AnMPesaTicketOrderRefusedAtPaymentLeavesTheMoneyInTheWallet(t *test
 	}
 	if tickets != 0 {
 		t.Fatalf("%d tickets issued", tickets)
+	}
+}
+
+// A credit that pays for tickets takes the player's purchase lock before it touches the wallet, the order a purchase
+// from the wallet takes them in (ADR 0057). Here a purchase holds the player lock: the credit waits for it without
+// having locked the wallet, so the purchase can still lock the wallet and finish; the two cannot deadlock.
+func TestAPI_ACreditThatBuysTicketsTakesThePlayerLockBeforeTheWallet(t *testing.T) {
+	e := setup(t)
+	s := e.signIn(t)
+	e.mayPlay(t, s)
+	plain := e.topUp(t, s, 10) // the wallet row exists, with something in it
+	e.paid(t, plain, "QJ7XK2M9PF", 10)
+	r := e.doKey(t, http.MethodPost, "/v1/tickets/mpesa", s.access, "locks", map[string]any{"quantity": 1})
+	if r.Code != http.StatusAccepted {
+		t.Fatalf("order: %d %s", r.Code, r.Raw)
+	}
+	id := r.Body["id"].(string)
+	user := e.userID(t, s)
+	e.ownerExec(t, `UPDATE payments.payments SET status = 'unconfirmed', failure_reason = 'paid_without_callback',
+		checkout_request_id = coalesce(checkout_request_id, 'ws_CO_test_'||id::text) WHERE id = $1`, id)
+
+	ctx := context.Background()
+	cfg := e.pool.Config().Copy()
+	cfg.AfterConnect = nil // the owner's role, to lock the wallet row as the wallet does
+	owner, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	purchase, err := owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = purchase.Rollback(ctx) }()
+	if _, err := purchase.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('tickets.player'), hashtext($1))", user); err != nil {
+		t.Fatal(err)
+	}
+
+	tok := e.member(staff.Staff)
+	done := make(chan resp, 1)
+	go func() {
+		done <- e.do(t, http.MethodPost, "/v1/staff/topups/"+id+"/resolve", tok, map[string]any{"receipt": "QJ7XK2M9PG", "amount_kes": 50, "note": "on the statement"})
+	}()
+	// wait until the credit is blocked on the player lock
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting int
+		if err := owner.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("the credit did not wait for the purchase: %d %s", r.Code, r.Raw)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the credit never waited for the player lock")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var balance int64
+	err = purchase.QueryRow(ctx, `SELECT balance_kes FROM wallet.wallets WHERE user_id = $1 FOR UPDATE NOWAIT`, user).Scan(&balance)
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "55P03" {
+		t.Fatal("the credit holds the wallet while waiting for the player lock: a purchase would deadlock with it")
+	} else if errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("no wallet row: the test proves nothing")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if err := purchase.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.Code != http.StatusNoContent {
+		t.Fatalf("resolve: %d %s", r.Code, r.Raw)
+	}
+	got := e.do(t, http.MethodGet, "/v1/payments/"+id, s.access, nil)
+	if order, _ := got.Body["ticket_order"].(map[string]any); order["status"] != "bought" {
+		t.Fatalf("after the purchase let go: %s", got.Raw)
 	}
 }

@@ -38,6 +38,6 @@ tickets with its number and time of purchase, and entered in the day's, week's, 
 - Paybill (C2B) payments never buy tickets: they carry no order.
 - The 30-minute window means a payment credited hours later by an operator tops up the wallet only; the player is not
   entered in draws they did not choose when they paid.
-- Credit and purchase take locks in opposite order to a purchase from the wallet. A player buying from the wallet at
-  the very moment their M-Pesa order settles may hit a deadlock; PostgreSQL aborts one side. A purchase aborted this way
-  is a `not_bought` order with its money in the wallet, and a credit aborted this way is retried by its job.
+- A credit that pays for tickets takes the player's purchase lock before it touches the wallet
+  (`CreditHook.Crediting`), the same order as a purchase from the wallet (player, then wallet). A purchase and a credit
+  at the same moment therefore wait for each other; they never deadlock.

@@ -4,12 +4,46 @@ import { useSession } from '../context'
 import { eat, kes, msisdn } from '../format'
 import { useLoad } from '../hooks'
 import { can } from '../roles'
-import type { CallbackView, Recheck, TopUpDetail, TopUpVerification } from '../types'
+import type { CallbackView, Recheck, TicketOrderView, TopUpDetail, TopUpVerification } from '../types'
 import { Loaded, Mono, Pill, type Tone } from './ui'
 import { useConfirmedAction } from './useConfirmedAction'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { ReceiptCard, ReceiptCode, ReceiptRow } from './polish'
+
+/** Why the tickets a paid top-up was ordered for were not bought (the money stayed in the wallet). */
+export const ticketOrderReasons: Record<string, string> = {
+  daily_limit: 'the daily ticket limit was reached',
+  spend_limit: 'over the player’s spending limit',
+  loss_limit: 'over the player’s loss limit',
+  restricted: 'the player is in a time-out or self-excluded',
+  in_debt: 'the payment repaid a debt first',
+  low_balance: 'the payment did not cover the price',
+  draw_closing: 'a draw was closing',
+  not_on_sale: 'tickets were not on sale',
+  account: 'the account could not buy',
+  too_late: 'confirmed more than 30 minutes after the order',
+  error: 'an error while buying',
+}
+
+/** What became of the tickets a top-up was ordered for, as a pill: its tone and words. */
+export function ticketOrderLabel(o: TicketOrderView, paymentStatus: string): [Tone, string] {
+  const n = o.quantity === 1 ? 'a ticket' : `${o.quantity} tickets`
+  if (o.status === 'bought') return ['success', `Bought ${n}`]
+  if (o.status === 'not_bought') return ['warning', `Paid for ${n}, not bought`]
+  if (paymentStatus === 'credited') return ['warning', `Paid for ${n}, not bought`] // credited outside the hook
+  if (['failed', 'cancelled', 'expired', 'reversed'].includes(paymentStatus)) return ['neutral', `For ${n}, not paid`]
+  return ['pending', `For ${n}, waiting for M-Pesa`]
+}
+
+/** The ticket numbers bought with a top-up, each opening the ticket. */
+export function TicketNumbers({ numbers }: { numbers: string[] }) {
+  return (
+    <span className="flex flex-wrap gap-x-2 gap-y-1">
+      {numbers.map((n) => <Link key={n} to={`/tickets?ticket=${encodeURIComponent(n)}`} className="font-mono underline-offset-2 hover:underline">{n}</Link>)}
+    </span>
+  )
+}
 
 export const statusLabel: Record<string, [Tone, string]> = {
   initiated: ['pending', 'Sending prompt'],
@@ -120,6 +154,16 @@ export function TopUpDetailSheet({ id, onClose, onChanged }: { id: string | null
                       }}>Record a reversal</Button>
                     ) : null}
                   </div>
+                ) : null}
+                {d.ticket_order ? (
+                  <Section title="Tickets">
+                    <dl className="grid gap-1 text-sm">
+                      <Row k="Ordered">{d.ticket_order.quantity === 1 ? '1 ticket' : `${d.ticket_order.quantity} tickets`}, paid for with this top-up</Row>
+                      <Row k="Outcome"><Pill tone={ticketOrderLabel(d.ticket_order, d.status)[0]}>{ticketOrderLabel(d.ticket_order, d.status)[1]}</Pill></Row>
+                      {d.ticket_order.reason ? <Row k="Why">{ticketOrderReasons[d.ticket_order.reason] ?? d.ticket_order.reason.replaceAll('_', ' ')}; the money stayed in the wallet</Row> : null}
+                      {d.ticket_order.ticket_numbers.length > 0 ? <Row k={d.ticket_order.ticket_numbers.length === 1 ? 'Ticket' : 'Tickets'}><TicketNumbers numbers={d.ticket_order.ticket_numbers} /></Row> : null}
+                    </dl>
+                  </Section>
                 ) : null}
                 <Section title="Receipt from the player">
                   {d.claim ? (

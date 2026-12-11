@@ -555,6 +555,18 @@ export interface TopUpRow {
   claim_status: 'claimed' | 'checking' | 'confirmed' | 'unverified' | 'rejected' | null
   created_at: string
   updated_at: string
+  /** on a top-up that pays for tickets ("Buy with M-Pesa", ADR 0057): what became of them; absent for a plain top-up */
+  ticket_order?: TicketOrderView
+}
+
+/** The tickets an M-Pesa top-up was asked for, and what became of them (ADR 0057). */
+export interface TicketOrderView {
+  quantity: number
+  /** waiting: not credited yet; bought: bought in the credit's transaction; not_bought: the money stayed in the wallet */
+  status: 'waiting' | 'bought' | 'not_bought'
+  reason: string | null
+  purchase_id: string | null
+  ticket_numbers: string[]
 }
 
 /** Safaricom's STK result, parsed (GET /v1/staff/topups/{id}). */

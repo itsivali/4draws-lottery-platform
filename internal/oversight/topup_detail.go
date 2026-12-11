@@ -144,6 +144,9 @@ func (s *Service) TopUp(ctx context.Context, id string) (TopUpDetail, error) {
 	v.ProviderOutage = unresolved && ((v.LastResult != nil && outageResults[*v.LastResult]) ||
 		(d.FailureReason != nil && (*d.FailureReason == "provider_unavailable" || *d.FailureReason == "push_outcome_unknown")))
 	d.Sandbox = d.Receipt != nil && len(*d.Receipt) > 8 && (*d.Receipt)[:8] == "SANDBOX-"
+	if err := s.withTicketOrders(ctx, []*TopUp{&d.TopUp}); err != nil {
+		return d, err
+	}
 	if raw != nil {
 		cb := parseCallback(raw, nil)
 		d.Callback, d.RawCallback = &cb, json.RawMessage(raw)

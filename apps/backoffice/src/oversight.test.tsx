@@ -43,6 +43,42 @@ describe('top-ups', () => {
   })
 })
 
+describe('top-ups that pay for tickets', () => {
+  const bought: TopUpRow = {
+    ...topUp, id: 'p-7', amount_requested_kes: 50, amount_confirmed_kes: 50, result_code: 0, receipt: 'ULB4R65287', sandbox: false,
+    ticket_order: { quantity: 1, status: 'bought', reason: null, purchase_id: 'pur-1', ticket_numbers: ['R0W9-DM57-Q066'] },
+  }
+  const kept: TopUpRow = {
+    ...bought, id: 'p-8', receipt: 'ULB4R65288',
+    ticket_order: { quantity: 2, status: 'not_bought', reason: 'daily_limit', purchase_id: null, ticket_numbers: [] },
+  }
+
+  it('says in the list what each payment bought, with the ticket numbers linked to the ticket', async () => {
+    renderSignedIn(<TopUpsPage />, { roles: ['staff'], route: () => ({ status: 200, body: { topups: [bought, kept, topUp], next_before: null } }) })
+    const table = await screen.findByRole('table', { name: /Top-ups, newest first/ })
+    expect(within(table).getByText('Bought a ticket')).toBeInTheDocument()
+    expect(within(table).getByRole('link', { name: 'R0W9-DM57-Q066' })).toHaveAttribute('href', '/tickets?ticket=R0W9-DM57-Q066')
+    expect(within(table).getByText('Paid for 2 tickets, not bought')).toBeInTheDocument()
+  })
+
+  it('shows the order in the top-up, with why the tickets were not bought', async () => {
+    const detail: TopUpDetail = {
+      ...kept, merchant_request_id: null, checkout_request_id: 'ws_CO_8', reversed_at: null, reversal_reason: null, callback: null, claim: null,
+      orphan_callbacks: [], jobs: [], events: [],
+      player: { status: 'active', kyc_status: 'verified', phone_verified: true, email: null, balance_kes: 50, top_ups: 1, credited_kes: 50, unconfirmed_count: 0 },
+    }
+    renderSignedIn(<TopUpsPage />, {
+      roles: ['staff'],
+      route: (_m, url) => url.pathname === '/v1/staff/topups/p-8' ? { status: 200, body: detail } : { status: 200, body: { topups: [kept], next_before: null } },
+    })
+    const table = await screen.findByRole('table', { name: /Top-ups, newest first/ })
+    await userEvent.click(await within(table).findByRole('button', { name: 'Open top-up p-8' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Top-up' })
+    expect(await within(sheet).findByText('2 tickets, paid for with this top-up')).toBeInTheDocument()
+    expect(within(sheet).getByText(/the daily ticket limit was reached; the money stayed in the wallet/)).toBeInTheDocument()
+  })
+})
+
 describe('top-up reconciliation', () => {
   const claimed: TopUpRow = {
     ...topUp, id: 'p-2', status: 'unconfirmed', amount_confirmed_kes: null, result_code: null, receipt: null, sandbox: false,

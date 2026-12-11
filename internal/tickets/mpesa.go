@@ -107,6 +107,18 @@ func (s *Service) AttachMpesaOrder(userID string, quantity int) func(ctx context
 	}
 }
 
+// Crediting takes the player's purchase lock before the credit touches the wallet, when the top-up pays for tickets
+// (payments.CreditHook). A purchase from the wallet takes the same two locks in the same order (player, then wallet),
+// so the credit and a purchase at the same moment wait for each other instead of deadlocking.
+func (s *Service) Crediting(ctx context.Context, tx pgx.Tx, userID, paymentID string) error {
+	if _, err := store.New(tx).LockWaitingMpesaOrder(ctx, paymentID); errors.Is(err, pgx.ErrNoRows) {
+		return nil // a plain top-up: no purchase follows, no lock needed
+	} else if err != nil {
+		return err
+	}
+	return lockPlayer(ctx, tx, userID)
+}
+
 // Credited buys the tickets a just-credited top-up was ordered for (payments.CreditHook), in the credit's transaction.
 // A purchase that cannot be made leaves the money in the wallet and settles the order not_bought: the credit stands.
 func (s *Service) Credited(ctx context.Context, tx pgx.Tx, userID, paymentID string, now time.Time) error {

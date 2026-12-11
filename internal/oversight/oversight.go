@@ -119,6 +119,54 @@ type TopUp struct {
 	ClaimStatus        *string   `json:"claim_status"`    // claimed, checking, confirmed, unverified or rejected
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
+	// TicketOrder, on a top-up that pays for tickets (ADR 0057), is what became of them; absent for a plain top-up.
+	TicketOrder *TicketOrder `json:"ticket_order,omitempty"`
+}
+
+// TicketOrder is what an M-Pesa top-up was asked for and what became of it: waiting (the payment is not credited),
+// bought (with the numbers of the tickets bought in the credit's transaction) or not_bought (with the reason; the money
+// stayed in the wallet).
+type TicketOrder struct {
+	Quantity      int      `json:"quantity"`
+	Status        string   `json:"status"`
+	Reason        *string  `json:"reason"`
+	PurchaseID    *string  `json:"purchase_id"`
+	TicketNumbers []string `json:"ticket_numbers"`
+}
+
+const ticketOrdersSQL = `
+SELECT o.payment_id::text, o.quantity, o.status, o.reason, o.purchase_id::text,
+       coalesce(array_agg(t.ticket_number ORDER BY t.created_at, t.ticket_number) FILTER (WHERE t.id IS NOT NULL), '{}')
+FROM tickets.mpesa_orders o LEFT JOIN tickets.tickets t ON t.purchase_id = o.purchase_id
+WHERE o.payment_id::text = ANY($1::text[])
+GROUP BY o.payment_id, o.quantity, o.status, o.reason, o.purchase_id`
+
+// withTicketOrders attaches to each top-up the tickets it was ordered for, if any.
+func (s *Service) withTicketOrders(ctx context.Context, list []*TopUp) error {
+	if len(list) == 0 {
+		return nil
+	}
+	ids := make([]string, len(list))
+	byID := make(map[string]*TopUp, len(list))
+	for i, t := range list {
+		ids[i], byID[t.ID] = t.ID, t
+	}
+	rows, err := s.pool.Query(ctx, ticketOrdersSQL, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var o TicketOrder
+		var q int16
+		if err := rows.Scan(&id, &q, &o.Status, &o.Reason, &o.PurchaseID, &o.TicketNumbers); err != nil {
+			return err
+		}
+		o.Quantity = int(q)
+		byID[id].TicketOrder = &o
+	}
+	return rows.Err()
 }
 
 // TopUpFilter narrows the top-ups: Query matches the number, player id, payment id, checkout id or a receipt;
@@ -173,6 +221,13 @@ func (s *Service) TopUps(ctx context.Context, f TopUpFilter, limit int, before s
 		return t, err
 	})
 	if err != nil {
+		return Page[TopUp]{}, err
+	}
+	ptrs := make([]*TopUp, len(out))
+	for i := range out {
+		ptrs[i] = &out[i]
+	}
+	if err := s.withTicketOrders(ctx, ptrs); err != nil {
 		return Page[TopUp]{}, err
 	}
 	return page(out, limit, func(t TopUp) string { return cursor(t.CreatedAt, t.ID) }), nil
