@@ -156,3 +156,20 @@ INSERT INTO tickets.reconciliation_runs (ran_at, ok, report) VALUES ($1, $2, $3)
 -- what a player has spent on tickets since an instant (refunded tickets do not count): a spending limit's window
 SELECT coalesce(sum(price_kes), 0)::bigint FROM tickets.tickets
 WHERE user_id = sqlc.arg(user_id) AND status = 'paid' AND created_at >= sqlc.arg(since)::timestamptz;
+
+-- name: InsertMpesaOrder :exec
+-- the tickets an M-Pesa top-up pays for (ADR 0057), recorded in the top-up's own transaction
+INSERT INTO tickets.mpesa_orders (payment_id, user_id, quantity, unit_price_kes, created_at)
+VALUES (sqlc.arg(payment_id), sqlc.arg(user_id), sqlc.arg(quantity), sqlc.arg(unit_price_kes), sqlc.arg(created_at));
+
+-- name: LockWaitingMpesaOrder :one
+SELECT * FROM tickets.mpesa_orders WHERE payment_id = $1 AND status = 'waiting' FOR UPDATE;
+
+-- name: SettleMpesaOrder :exec
+UPDATE tickets.mpesa_orders SET status = sqlc.arg(status), reason = sqlc.narg(reason), purchase_id = sqlc.narg(purchase_id),
+       settled_at = sqlc.arg(at)::timestamptz
+WHERE payment_id = sqlc.arg(payment_id) AND status = 'waiting';
+
+-- name: MpesaOrders :many
+-- a player's M-Pesa ticket orders for the given top-ups
+SELECT * FROM tickets.mpesa_orders WHERE user_id = sqlc.arg(user_id) AND payment_id = ANY(sqlc.arg(payment_ids)::uuid[]);

@@ -326,21 +326,43 @@ type Config struct {
 
 // Service runs top-ups.
 type Service struct {
-	pool    *pgxpool.Pool
-	clk     clock.Clock
-	daraja  Daraja // nil: Daraja is not configured and top-ups are refused
-	enq     Enqueuer
-	ids     Identity
-	rg      RG
-	wallet  Wallet
-	rules   Ledger
-	audit   *audit.Writer
-	cfg     Config
-	c2b     *c2bSetup        // nil: paybill payments are not configured
-	gate    *compliance.Gate // the operating mode (ADR 0027); nil allows everything (tests)
-	holds   Holds            // transaction monitoring's holds (ADR 0033); nil holds nothing
-	metrics Metrics          // nil: nothing is measured
+	pool     *pgxpool.Pool
+	clk      clock.Clock
+	daraja   Daraja // nil: Daraja is not configured and top-ups are refused
+	enq      Enqueuer
+	ids      Identity
+	rg       RG
+	wallet   Wallet
+	rules    Ledger
+	audit    *audit.Writer
+	cfg      Config
+	c2b      *c2bSetup        // nil: paybill payments are not configured
+	gate     *compliance.Gate // the operating mode (ADR 0027); nil allows everything (tests)
+	holds    Holds            // transaction monitoring's holds (ADR 0033); nil holds nothing
+	metrics  Metrics          // nil: nothing is measured
+	onCredit CreditHook       // nil: nothing follows a credit
 }
+
+// CreditHook runs in the transaction that credits an M-Pesa prompt's top-up: what the player paid for comes with the
+// money (ADR 0057). Neither method may fail for a business reason (the credit stands); an error aborts the credit,
+// which is retried.
+type CreditHook interface {
+	// Crediting runs before the wallet is touched, so the hook can take its own locks in the order its other users
+	// take them (a ticket purchase locks the player, then the wallet): the two never wait on each other in a cycle.
+	Crediting(ctx context.Context, tx pgx.Tx, userID, paymentID string) error
+	// Credited runs after the deposit is posted.
+	Credited(ctx context.Context, tx pgx.Tx, userID, paymentID string, now time.Time) error
+}
+
+// WithCreditHook makes every credited STK top-up run h in its transaction.
+func (s *Service) WithCreditHook(h CreditHook) *Service {
+	s.onCredit = h
+	return s
+}
+
+// Attach runs in the transaction that records a new top-up, with its id: what the top-up is for is kept with it, or
+// neither is. It does not run when the idempotency key answers with an earlier top-up.
+type Attach func(ctx context.Context, tx pgx.Tx, paymentID string, now time.Time) error
 
 // Holds reports whether an open monitoring case holds a player's money (ADR 0033), in the caller's transaction.
 type Holds interface {
@@ -402,6 +424,11 @@ func (s *Service) MinTopUpKES() int64 { return s.cfg.MinTopUpKES }
 // StartTopUp records a top-up and enqueues its STK push. key is the client's idempotency key: the same key returns
 // the same payment. The prompt always goes to the account's claimed number.
 func (s *Service) StartTopUp(ctx context.Context, userID string, amount int64, key string) (TopUp, error) {
+	return s.StartTopUpWith(ctx, userID, amount, key, nil)
+}
+
+// StartTopUpWith is StartTopUp that runs attach (if not nil) in the new top-up's transaction.
+func (s *Service) StartTopUpWith(ctx context.Context, userID string, amount int64, key string, attach Attach) (TopUp, error) {
 	if amount < s.cfg.MinTopUpKES || amount > daraja.MaxSTKAmountKES {
 		return TopUp{}, ErrInvalidAmount
 	}
@@ -459,6 +486,11 @@ func (s *Service) StartTopUp(ctx context.Context, userID string, amount int64, k
 		}
 		if id, err = q.InsertTopUp(ctx, store.InsertTopUpParams{UserID: userID, AmountKes: amount, Msisdn: &msisdn, IdempotencyKey: key, At: now}); err != nil {
 			return err
+		}
+		if attach != nil {
+			if err := attach(ctx, tx, id, now); err != nil {
+				return err
+			}
 		}
 		if err := s.enq.EnqueuePush(ctx, tx, id); err != nil {
 			return err
@@ -518,6 +550,17 @@ func (s *Service) Get(ctx context.Context, userID, id string) (TopUp, error) {
 		return TopUp{}, err
 	}
 	return s.view(p.ID, p.Status, p.AmountRequestedKes, p.AmountConfirmedKes, p.CreatedAt, claimFields(p.ClaimedReceipt, p.ClaimStatus, p.ClaimNote), p.FailureReason, p.ResultCode, now), nil
+}
+
+// GetByKey returns the player's top-up started with the idempotency key, or ErrNotFound.
+func (s *Service) GetByKey(ctx context.Context, userID, key string) (TopUp, error) {
+	id, err := store.New(s.pool).GetPaymentByKey(ctx, store.GetPaymentByKeyParams{UserID: userID, IdempotencyKey: key})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TopUp{}, ErrNotFound
+	} else if err != nil {
+		return TopUp{}, err
+	}
+	return s.Get(ctx, userID, id)
 }
 
 // List returns the player's top-ups, newest first: the latest, or those before the top-up before (a page cursor from
@@ -854,6 +897,11 @@ type creditInput struct {
 // marked credited, the phone proof (STK only) and the audit record, all in the caller's transaction.
 func (s *Service) creditPayment(ctx context.Context, tx pgx.Tx, in creditInput) error {
 	q := store.New(tx)
+	if in.channel != "c2b" && s.onCredit != nil {
+		if err := s.onCredit.Crediting(ctx, tx, in.user, in.paymentID); err != nil {
+			return err
+		}
+	}
 	rule, err := s.rules.ActiveRule(ctx, tx, exciseCode, in.now)
 	if err != nil {
 		return fmt.Errorf("payments: excise rule: %w", err)
@@ -897,7 +945,13 @@ func (s *Service) creditPayment(ctx context.Context, tx pgx.Tx, in creditInput) 
 	} else {
 		ev.Details["phone_proof"] = s.provePhone(ctx, tx, in.user, in.target, in.payer)
 	}
-	return s.audit.Record(ctx, tx, ev)
+	if err := s.audit.Record(ctx, tx, ev); err != nil {
+		return err
+	}
+	if in.channel != "c2b" && s.onCredit != nil {
+		return s.onCredit.Credited(ctx, tx, in.user, in.paymentID, in.now)
+	}
+	return nil
 }
 
 // provePhone records that the player controls the push target: the prompt reached that phone and was approved with

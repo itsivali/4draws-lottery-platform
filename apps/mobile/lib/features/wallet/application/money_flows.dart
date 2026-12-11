@@ -12,7 +12,8 @@ import 'payment_events.dart';
 import 'settlement_flow.dart';
 import 'wallet_providers.dart';
 
-/// A money request and the amount the player chose for it (read when the request is sent).
+/// A money request and the value the player chose for it (read when the request is sent): an amount, or for tickets
+/// bought with M-Pesa, how many.
 class MoneyFlow<T> {
   MoneyFlow(this._build);
 
@@ -43,24 +44,38 @@ final paymentEventsProvider = Provider<PaymentEvents>((ref) {
 /// It is rebuilt on every session change (app.dart).
 final topUpFlowProvider = Provider<MoneyFlow<TopUp>>((ref) {
   final repo = ref.watch(walletRepositoryProvider);
+  return streamedTopUpFlow(
+    ref,
+    send: (amount, key) => repo.startTopUp(amountKes: amount, idempotencyKey: key),
+    onSettled: (t) {
+      if (t.status == TopUpStatus.credited) ref.read(hapticsProvider).play(HapticEvent.confirmed);
+      ref
+        ..invalidate(walletStatementProvider)
+        ..invalidate(topUpsProvider)
+        ..invalidate(accountProvider); // the first credited top-up proves the phone
+    },
+  );
+});
+
+/// A flow whose request starts an M-Pesa top-up ([send] gets the submitted value and the idempotency key), followed on
+/// the live payment stream while it is in flight and polled at the server's pace as a safety net. Plain top-ups and
+/// tickets bought with M-Pesa (ADR 0057) both use it.
+MoneyFlow<TopUp> streamedTopUpFlow(
+  Ref ref, {
+  required Future<TopUp> Function(int value, String idempotencyKey) send,
+  required void Function(TopUp) onSettled,
+}) {
+  final repo = ref.watch(walletRepositoryProvider);
   final events = ref.watch(paymentEventsProvider);
   final m = MoneyFlow<TopUp>(
-    (amount) =>
-        SettlementFlow<TopUp>(
-            send: (key) => repo.startTopUp(amountKes: amount(), idempotencyKey: key),
-            fetch: repo.topUp,
-            idOf: (t) => t.id,
-            settled: (t) => t.status.settled,
-            nextPoll: (t) => t.nextCheckIn, // the server sets the pace
-            streaming: () => events.live.value, // while the stream is live, polling is only a safety net
-          )
-          ..onSettled = (t) {
-            if (t.status == TopUpStatus.credited) ref.read(hapticsProvider).play(HapticEvent.confirmed);
-            ref
-              ..invalidate(walletStatementProvider)
-              ..invalidate(topUpsProvider)
-              ..invalidate(accountProvider); // the first credited top-up proves the phone
-          },
+    (value) => SettlementFlow<TopUp>(
+      send: (key) => send(value(), key),
+      fetch: repo.topUp,
+      idOf: (t) => t.id,
+      settled: (t) => t.status.settled,
+      nextPoll: (t) => t.nextCheckIn, // the server sets the pace
+      streaming: () => events.live.value, // while the stream is live, polling is only a safety net
+    )..onSettled = onSettled,
   );
   // the stream is held open while a top-up is in flight, and its changes are applied as they come
   VoidCallback? release;
@@ -94,7 +109,7 @@ final topUpFlowProvider = Provider<MoneyFlow<TopUp>>((ref) {
     m.flow.dispose();
   });
   return m;
-});
+}
 
 final withdrawFlowProvider = Provider<MoneyFlow<Payout>>((ref) {
   final repo = ref.watch(walletRepositoryProvider);

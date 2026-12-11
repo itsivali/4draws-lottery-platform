@@ -87,6 +87,42 @@ class Ticket {
   int get wonKes => draws.fold(0, (a, d) => a + (d.won ? d.prizeKes ?? 0 : 0));
 }
 
+/// What became of the tickets an M-Pesa top-up pays for (ADR 0057).
+enum TicketOrderStatus {
+  /// The payment is not confirmed yet.
+  waiting,
+
+  /// Confirmed, and the tickets were bought in the same step.
+  bought,
+
+  /// Confirmed or not, the tickets were not bought: any money paid stayed in the wallet.
+  notBought,
+}
+
+/// The tickets a top-up was asked for ("Buy with M-Pesa"), and what became of them.
+class TicketOrder {
+  const TicketOrder({required this.quantity, required this.status, this.reason, this.tickets = const []});
+
+  factory TicketOrder.fromJson(JsonObject j) => TicketOrder(
+    quantity: j.integer('quantity'),
+    status: switch (j.str('status')) {
+      'bought' => TicketOrderStatus.bought,
+      'not_bought' => TicketOrderStatus.notBought,
+      _ => TicketOrderStatus.waiting,
+    },
+    reason: j.strOrNull('reason'),
+    tickets: j.raw['tickets'] == null ? const [] : j.list('tickets', Ticket.fromJson),
+  );
+
+  final int quantity;
+  final TicketOrderStatus status;
+
+  /// Why the tickets were not bought: daily_limit, spend_limit, loss_limit, restricted, in_debt, low_balance,
+  /// draw_closing, not_on_sale, account, too_late, not_paid or error.
+  final String? reason;
+  final List<Ticket> tickets;
+}
+
 /// One purchase of one or more tickets, as the server answered it.
 class TicketPurchase {
   const TicketPurchase({

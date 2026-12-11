@@ -813,6 +813,18 @@ type StaffSession struct {
 	MfaAt      *time.Time
 }
 
+type TicketsMpesaOrder struct {
+	PaymentID    string
+	UserID       string
+	Quantity     int16
+	UnitPriceKes int64
+	CreatedAt    time.Time
+	Status       string
+	Reason       *string
+	PurchaseID   pgtype.UUID
+	SettledAt    *time.Time
+}
+
 type TicketsPurchase struct {
 	ID             string
 	UserID         string

@@ -1,4 +1,5 @@
 import '../../../core/api/json.dart';
+import '../../tickets/domain/ticket_models.dart';
 
 class WalletTx {
   const WalletTx({
@@ -169,6 +170,7 @@ class TopUp {
     this.stage,
     this.nextCheckIn,
     this.needsAttention = false,
+    this.ticketOrder,
   });
 
   factory TopUp.fromJson(JsonObject j) => TopUp(
@@ -189,6 +191,10 @@ class TopUp {
     },
     needsAttention:
         j.raw['needs_attention'] == true || TopUpStatus.values.byName(j.str('status')) == TopUpStatus.unconfirmed,
+    ticketOrder: switch (j.objectOrNull('ticket_order')) {
+      final o? => TicketOrder.fromJson(o),
+      null => null,
+    },
   );
 
   final String id;
@@ -215,6 +221,9 @@ class TopUp {
 
   /// The outcome is unknown and is being checked: the player may have paid, so another top-up is not invited.
   final bool needsAttention;
+
+  /// On a top-up that pays for tickets ("Buy with M-Pesa"), what became of them; null for a plain top-up.
+  final TicketOrder? ticketOrder;
 
   /// Whether the player may give the receipt from their M-Pesa message: settled without being credited, and no
   /// receipt is being checked right now.

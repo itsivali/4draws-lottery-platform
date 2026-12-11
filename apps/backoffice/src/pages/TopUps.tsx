@@ -3,7 +3,7 @@ import { Download, Search, Smartphone } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { DataTable, Stack } from '../components/DataTable'
-import { claimLabel, resultCodes, statusLabel, TopUpDetailSheet } from '../components/TopUpDetail'
+import { claimLabel, resultCodes, statusLabel, TicketNumbers, ticketOrderLabel, TopUpDetailSheet } from '../components/TopUpDetail'
 import { Empty, Loaded, Mono, PageHeader, Pill } from '../components/ui'
 import { useSession } from '../context'
 import { eat, kes, msisdn } from '../format'
@@ -96,14 +96,17 @@ export function TopUpsPage() {
         const code = t.sandbox ? 'credited without M-Pesa’s confirmation (sandbox, before 30 Oct)' : t.result_code !== null ? (resultCodes[t.result_code] ?? `M-Pesa code ${t.result_code}`) : null
         const why = [code, t.failure_reason?.replaceAll('_', ' ')].filter(Boolean).join(' · ')
         const claim = t.claim_status ? claimLabel[t.claim_status] : null
+        const order = t.ticket_order ? ticketOrderLabel(t.ticket_order, t.status) : null
         return (
           <div className="grid justify-items-start gap-1">
             <div className="flex flex-wrap gap-1">
               <Pill tone={tone}>{text}</Pill>
               {t.sandbox ? <Pill tone="pending">Sandbox</Pill> : null}
               {claim ? <Pill tone={claim[0]}>Receipt from player</Pill> : null}
+              {order ? <Pill tone={order[0]}>{order[1]}</Pill> : null}
             </div>
             {why ? <span className="text-sm text-muted-foreground">{why}</span> : null}
+            {t.ticket_order && t.ticket_order.ticket_numbers.length > 0 ? <span className="text-sm"><TicketNumbers numbers={t.ticket_order.ticket_numbers} /></span> : null}
             {claim && t.claimed_receipt ? <span className="text-sm text-muted-foreground">{claim[1].replace('Receipt from player: ', '')} · <ReceiptCode value={t.claimed_receipt} /></span> : null}
           </div>
         )
@@ -192,9 +195,9 @@ export function TopUpsPage() {
 
 /** The loaded rows as CSV, for a spreadsheet or an auditor (what is on screen, not the whole table). */
 function downloadCSV(rows: TopUpRow[], query: Record<string, string>) {
-  const head = ['created_at', 'payment_id', 'user_id', 'msisdn', 'full_name', 'channel', 'status', 'failure_reason', 'result_code', 'amount_requested_kes', 'amount_confirmed_kes', 'receipt', 'claimed_receipt', 'claim_status', 'updated_at']
+  const head = ['created_at', 'payment_id', 'user_id', 'msisdn', 'full_name', 'channel', 'status', 'failure_reason', 'result_code', 'amount_requested_kes', 'amount_confirmed_kes', 'receipt', 'claimed_receipt', 'claim_status', 'updated_at', 'ticket_order', 'ticket_numbers']
   const esc = (v: string | number | null | undefined) => { const s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s }
-  const lines = [head.join(','), ...rows.map((t) => [t.created_at, t.id, t.user_id, t.msisdn, t.full_name, t.channel, t.status, t.failure_reason, t.result_code, t.amount_requested_kes, t.amount_confirmed_kes, t.receipt, t.claimed_receipt, t.claim_status, t.updated_at].map(esc).join(','))]
+  const lines = [head.join(','), ...rows.map((t) => [t.created_at, t.id, t.user_id, t.msisdn, t.full_name, t.channel, t.status, t.failure_reason, t.result_code, t.amount_requested_kes, t.amount_confirmed_kes, t.receipt, t.claimed_receipt, t.claim_status, t.updated_at, t.ticket_order?.status, t.ticket_order?.ticket_numbers.join(' ')].map(esc).join(','))]
   const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)

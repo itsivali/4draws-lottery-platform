@@ -13,6 +13,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/identity"
 	"github.com/itsivali/4draws-lottery-platform/internal/jackpots"
+	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
@@ -56,6 +57,7 @@ func ticketProblem(w http.ResponseWriter, err error) bool {
 		{tickets.ErrInDebt, p{http.StatusForbidden, "in-debt", "Buying is paused while you owe money from a reversed top-up"}},
 		{tickets.ErrNoConfig, p{http.StatusServiceUnavailable, "tickets-unavailable", "Tickets are not on sale right now"}},
 		{tickets.ErrDrawClosed, p{http.StatusConflict, "draw-closing", "A draw is closing; try again in a few minutes"}},
+		{tickets.ErrBalanceEnough, p{http.StatusConflict, "balance-enough", "Your wallet already holds the price of these tickets; buy them from it"}},
 		{tickets.ErrKeyReused, p{http.StatusUnprocessableEntity, "idempotency-key-reused", "This Idempotency-Key was used for a different purchase"}},
 		{tickets.ErrNotFound, p{http.StatusNotFound, "not-found", "No such ticket"}},
 		{tickets.ErrBadCursor, p{http.StatusBadRequest, "invalid-cursor", "Invalid cursor"}},
@@ -142,6 +144,68 @@ func (h *handlers) buyTickets(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusOK
 	}
 	httpx.WriteJSON(w, status, res)
+}
+
+// POST /v1/tickets/mpesa {quantity}: buys tickets in one step when the wallet is short (ADR 0057). An M-Pesa prompt
+// asks for the difference (at least the smallest top-up); when Safaricom confirms it, the deposit is credited and the
+// tickets bought in the same transaction. The answer is the top-up, whose ticket_order says what became of the tickets;
+// the app follows it on GET /v1/payments/events. The same Idempotency-Key answers with the same top-up.
+func (h *handlers) buyTicketsMpesa(w http.ResponseWriter, r *http.Request) {
+	if !h.deviceTrusted(w, r) {
+		return
+	}
+	var in struct {
+		Quantity int `json:"quantity"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	p, _ := principalFrom(r.Context())
+	if !h.limit(w, r, "topup:user:"+p.UserID, 20, time.Hour) || !h.geo(w, r, p.UserID, compliance.GeoTopUp) ||
+		!h.geo(w, r, p.UserID, compliance.GeoTicket) {
+		return
+	}
+	if h.Payments == nil {
+		paymentsUnavailable(w)
+		return
+	}
+	if h.Tickets == nil {
+		ticketsUnavailable(w)
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" || len(key) > 200 {
+		ticketProblem(w, tickets.ErrIdempotencyKey)
+		return
+	}
+	if in.Quantity == 0 {
+		in.Quantity = 1
+	}
+	ctx := r.Context()
+	status := http.StatusOK
+	t, err := h.Payments.GetByKey(ctx, p.UserID, key) // a replay: the order was placed, whatever the wallet holds now
+	if errors.Is(err, payments.ErrNotFound) {
+		var amount int64
+		if amount, err = h.Tickets.MpesaQuote(ctx, p.UserID, in.Quantity, h.Payments.MinTopUpKES()); err == nil {
+			t, err = h.Payments.StartTopUpWith(ctx, p.UserID, amount, key, h.Tickets.AttachMpesaOrder(p.UserID, in.Quantity))
+			status = http.StatusAccepted
+		}
+	}
+	if err != nil {
+		if !ticketProblem(w, err) {
+			topUpProblem(w, h.Payments, err)
+		}
+		return
+	}
+	out, err := h.topUpJSONOf(ctx, p.UserID, t)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if status == http.StatusAccepted {
+		out.NextTopUpInS = int64(h.Payments.TopUpCooldown().Seconds())
+	}
+	httpx.WriteJSON(w, status, out)
 }
 
 // GET /v1/tickets: the player's tickets, newest first.

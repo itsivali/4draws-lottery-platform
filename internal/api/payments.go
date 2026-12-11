@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/daraja"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
+	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 )
 
 type topUpJSON struct {
@@ -44,6 +46,9 @@ type topUpJSON struct {
 	NextCheckInS *int64 `json:"next_check_in_s,omitempty"`
 	// ExpiresAt, while pending, is when automatic settlement ends (the top-up is then credited, failed or unconfirmed)
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// TicketOrder, on a top-up that pays for tickets (ADR 0057), is what became of them: waiting, bought (with the
+	// tickets) or not_bought (with the reason; the money stayed in the wallet)
+	TicketOrder *tickets.MpesaOrder `json:"ticket_order,omitempty"`
 }
 
 type claimJSON struct {
@@ -64,6 +69,49 @@ func toTopUpJSON(t payments.TopUp) topUpJSON {
 		out.ReceiptClaim = &claimJSON{Receipt: t.Claim.Receipt, Status: t.Claim.Status, Note: t.Claim.Note}
 	}
 	return out
+}
+
+// topUpJSONs is toTopUpJSON for the player's top-ups, each with the tickets it was ordered for, if any (ADR 0057).
+func (h *handlers) topUpJSONs(ctx context.Context, userID string, list ...payments.TopUp) ([]topUpJSON, error) {
+	out := make([]topUpJSON, 0, len(list))
+	ids := make([]string, 0, len(list))
+	for _, t := range list {
+		out = append(out, toTopUpJSON(t))
+		ids = append(ids, t.ID)
+	}
+	if h.Tickets == nil {
+		return out, nil
+	}
+	orders, err := h.Tickets.MpesaOrders(ctx, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, t := range list {
+		o, ok := orders[t.ID]
+		if !ok {
+			continue
+		}
+		if o.Status == tickets.OrderWaiting {
+			// settled without its tickets being bought: credited outside the order's window, or never paid
+			switch t.Status {
+			case payments.StatusCredited:
+				o.Status, o.Reason = tickets.OrderNotBought, "too_late"
+			case payments.StatusFailed, "cancelled", "reversed":
+				o.Status, o.Reason = tickets.OrderNotBought, "not_paid"
+			}
+		}
+		out[i].TicketOrder = &o
+	}
+	return out, nil
+}
+
+// topUpJSONOf is topUpJSONs for one top-up.
+func (h *handlers) topUpJSONOf(ctx context.Context, userID string, t payments.TopUp) (topUpJSON, error) {
+	list, err := h.topUpJSONs(ctx, userID, t)
+	if err != nil {
+		return topUpJSON{}, err
+	}
+	return list[0], nil
 }
 
 // claimReceipt takes the receipt from the player's M-Pesa message for a top-up that settled without being credited
@@ -124,15 +172,22 @@ func (h *handlers) startTopUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := h.Payments.StartTopUp(r.Context(), p.UserID, in.AmountKES, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		topUpProblem(w, h.Payments, err)
+		return
+	}
+	// the prompt is sent in the background; the app watches GET /v1/payments/events (or polls GET /v1/payments/{id})
+	out := toTopUpJSON(t)
+	out.NextTopUpInS = int64(h.Payments.TopUpCooldown().Seconds())
+	httpx.WriteJSON(w, http.StatusAccepted, out)
+}
+
+// topUpProblem answers the errors of starting a top-up.
+func topUpProblem(w http.ResponseWriter, ps *payments.Service, err error) {
 	var le *rg.LimitError
 	var re *rg.RestrictedError
 	var ce *payments.CooldownError
 	switch {
-	case err == nil:
-		// the prompt is sent in the background; the app watches GET /v1/payments/events (or polls GET /v1/payments/{id})
-		out := toTopUpJSON(t)
-		out.NextTopUpInS = int64(h.Payments.TopUpCooldown().Seconds())
-		httpx.WriteJSON(w, http.StatusAccepted, out)
 	case errors.As(err, &ce):
 		// one prompt at a time is what Daraja answers without throttling; the app counts this down
 		secs := int64(math.Ceil(ce.Wait.Seconds()))
@@ -145,7 +200,7 @@ func (h *handlers) startTopUp(w http.ResponseWriter, r *http.Request) {
 			"you can top up again in "+strconv.FormatInt(mins, 10)+unit, int(secs))
 	case errors.Is(err, payments.ErrInvalidAmount):
 		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-amount", "Invalid amount",
-			"top-ups are between KES "+strconv.FormatInt(h.Payments.MinTopUpKES(), 10)+" and KES "+strconv.Itoa(daraja.MaxSTKAmountKES))
+			"top-ups are between KES "+strconv.FormatInt(ps.MinTopUpKES(), 10)+" and KES "+strconv.Itoa(daraja.MaxSTKAmountKES))
 	case errors.Is(err, compliance.ErrOperationsStopped):
 		operationsStopped(w)
 	case errors.Is(err, aml.ErrUnderReview):
@@ -186,8 +241,13 @@ func (h *handlers) getPayment(w http.ResponseWriter, r *http.Request) {
 	t, err := h.Payments.Get(r.Context(), p.UserID, chi.URLParam(r, "id"))
 	switch {
 	case err == nil:
+		j, err := h.topUpJSONOf(r.Context(), p.UserID, t)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
 		w.Header().Set("Cache-Control", "no-store")
-		httpx.WriteJSON(w, http.StatusOK, toTopUpJSON(t))
+		httpx.WriteJSON(w, http.StatusOK, j)
 	case errors.Is(err, payments.ErrNotFound):
 		httpx.WriteProblem(w, http.StatusNotFound, "not-found", "Not found", "")
 	default:

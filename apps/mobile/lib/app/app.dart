@@ -5,6 +5,7 @@ import '../core/auth/session_manager.dart';
 import '../core/input/text_focus.dart';
 import '../features/account/application/account_providers.dart';
 import '../features/draws/application/draws_providers.dart';
+import '../features/tickets/application/mpesa_purchase.dart';
 import '../features/tickets/application/purchase_controller.dart';
 import '../features/tickets/application/tickets_providers.dart';
 import '../features/wallet/application/money_flows.dart';
@@ -53,6 +54,7 @@ class _LotteryAppState extends ConsumerState<LotteryApp> with WidgetsBindingObse
         ..invalidate(drawProvider)
         ..invalidate(purchaseControllerProvider)
         ..invalidate(topUpFlowProvider)
+        ..invalidate(mpesaPurchaseFlowProvider)
         ..invalidate(withdrawFlowProvider);
     }
   }
@@ -71,6 +73,7 @@ class _LotteryAppState extends ConsumerState<LotteryApp> with WidgetsBindingObse
     // the payment stream reconnects if a top-up is being followed; its snapshot catches up on what was missed
     if (ref.exists(paymentEventsProvider)) ref.read(paymentEventsProvider).resume();
     if (ref.exists(topUpFlowProvider)) ref.read(topUpFlowProvider).flow.resume();
+    if (ref.exists(mpesaPurchaseFlowProvider)) ref.read(mpesaPurchaseFlowProvider).flow.resume();
     if (ref.exists(withdrawFlowProvider)) ref.read(withdrawFlowProvider).flow.resume();
   }
 

@@ -23,6 +23,10 @@ https://backoffice.4draws.co.ke.
 | 6 Compliance | merged (#10–#17) | spending limits (0045); loss limits and reality checks, with an off switch (0046); staff two-step sign-in (0047); tamper-evident audit log (0048); compliance register (0049); complaints (0050); regulator boundary (0051); M-Pesa failure reasons and alert (#14) |
 | 8 Documentation | this update | README, this file, runbooks, `docs/testing.md`, `docs/compliance/gap-report.md`, `docs/release/readiness.md` |
 
+**Buying with M-Pesa in one step** (ADR 0057, 2026-12-11): a player whose wallet is short taps *Buy with M-Pesa*; the
+prompt asks for what is short (at least the KES 50 minimum top-up), and the ticket is bought in the same transaction
+that credits the payment. If it cannot be bought then, the money stays in the wallet and the app says why.
+
 **Owner decisions in force** (dates in the ADRs):
 - No tax functionality is added. The existing tax code is kept as it is (`docs/compliance/out-of-scope-tax.md`).
 - Manual jackpot funding: no verification, uploads or approvals; recorded by a jackpot manager (ADR 0044).

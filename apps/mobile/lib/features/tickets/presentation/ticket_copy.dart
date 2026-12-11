@@ -68,6 +68,22 @@ import '../domain/ticket_models.dart';
   ),
 };
 
+/// Why tickets paid for with M-Pesa were not bought, in plain words (the money stayed in the wallet).
+String ticketOrderReasonText(String? reason) => switch (reason) {
+  'daily_limit' => "Today's ticket limit was reached before M-Pesa confirmed the payment.",
+  'spend_limit' => 'The tickets would have gone over your spending limit.',
+  'loss_limit' => 'The tickets could have taken you over your loss limit.',
+  'restricted' => "You're taking a break, so no ticket was bought.",
+  'in_debt' => 'Money was owed from a reversed top-up, and the payment repaid it first.',
+  'low_balance' => 'The payment did not cover the price of the tickets.',
+  'draw_closing' => 'A draw was closing at that moment.',
+  'not_on_sale' => 'Tickets were not on sale at that moment.',
+  'account' => 'Your account could not buy tickets at that moment.',
+  'too_late' => 'M-Pesa confirmed the payment too long after you asked, so the ticket was not bought for you.',
+  'not_paid' => 'The payment did not go through.',
+  _ => 'The ticket could not be bought at that moment.',
+};
+
 String drawTypeShort(DrawType t) => switch (t) {
   DrawType.daily => 'Daily',
   DrawType.weekly => 'Weekly',

@@ -958,6 +958,57 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/tickets/mpesa:
+    post:
+      operationId: buyTicketsWithMpesa
+      tags: [tickets]
+      summary: Buy tickets in one step, paying what the wallet is short by M-Pesa
+      description: |
+        For a wallet short of the price of `quantity` tickets (default 1), ADR 0057. Checks first that the tickets could
+        be bought now (account, limits, draws on sale), then sends an M-Pesa prompt for the difference, at least the
+        smallest top-up. When Safaricom confirms the payment, the deposit is credited and the tickets are bought from
+        the wallet in the same transaction; if they cannot be bought then, the money stays in the wallet. The answer is
+        the top-up; its `ticket_order` says what became of the tickets. Follow it on `GET /v1/payments/events` (or
+        poll `GET /v1/payments/{id}`). Replaying the same Idempotency-Key answers with the same top-up.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                quantity: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "202":
+          description: Accepted; the prompt is being sent
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TopUp" }
+        "200":
+          description: The top-up already started with this Idempotency-Key
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TopUp" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403":
+          description: As for buying tickets and topping up (`kyc-required`, `phone-not-verified`, `restricted`, `in-debt`, `spend-limit`, `loss-limit`, `deposit-limit`, `attestation-required`)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: The wallet already holds the price (`balance-enough`; buy with POST /v1/tickets), today's limit reached (`daily-limit`) or a draw closing (`draw-closing`)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: Too many requests, or within the top-up cooldown (`top-up-cooldown`, with `Retry-After`)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "451": { $ref: "#/components/responses/Problem", description: "`outside-kenya`: with real money only requests the edge places in Kenya are served (ADR 0031)." }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/tickets/{ticket}:
     get:
       operationId: myTicket
@@ -5820,6 +5871,20 @@ components:
             receipt: { type: string }
             status: { type: string, enum: [claimed, checking, confirmed, unverified, rejected] }
             note: { type: string }
+        ticket_order:
+          type: object
+          description: |
+            On a top-up that pays for tickets (POST /v1/tickets/mpesa, ADR 0057), what became of them. `waiting`: the
+            payment is not credited yet. `bought`: credited, and the tickets were bought in the same transaction
+            (`tickets` holds them). `not_bought`: the money stayed in the wallet; `reason` says why: daily_limit,
+            spend_limit, loss_limit, restricted, in_debt, low_balance, draw_closing, not_on_sale, account, too_late
+            (confirmed more than 30 minutes after the order), not_paid (the payment failed) or error.
+          required: [quantity, status]
+          properties:
+            quantity: { type: integer, minimum: 1 }
+            status: { type: string, enum: [waiting, bought, not_bought] }
+            reason: { type: string }
+            tickets: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
     MoneyBounds:
       type: object
       required: [min_kes, max_kes]

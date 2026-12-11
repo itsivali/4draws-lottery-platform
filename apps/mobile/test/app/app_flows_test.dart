@@ -116,13 +116,70 @@ void main() {
     expect(button.onPressed, isNotNull);
   });
 
-  testWidgets('with too little in the wallet the button is off and Top up is offered', (t) async {
-    final backend = FakeBackend(balance: 40);
+  testWidgets('with too little in the wallet the ticket is bought in one step: M-Pesa pays what is short', (t) async {
+    final backend = FakeBackend(balance: 0)..topUpPendingPolls = 2;
+    final h = await pumpApp(t, backend, size: const Size(390, 1800));
+    await goToTickets(t);
+    expect(find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'), findsNothing);
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Buy with M-Pesa · KES 50'));
+    await t.pumpAndSettle();
+    expect(find.text('Buy a ticket for KES 50?'), findsOneWidget, reason: 'the price is confirmed first');
+    expect(find.textContaining('0712 345 678'), findsWidgets, reason: 'the prompt goes to the account number');
+    await t.tap(find.widgetWithText(FilledButton, 'Send M-Pesa prompt'));
+    await t.pump();
+    await t.pump();
+    expect(find.textContaining('Approve the M-Pesa prompt on your phone.'), findsOneWidget);
+    expect(backend.tickets, isEmpty, reason: 'nothing is bought before M-Pesa confirms the payment');
+    await pumpUntilFound(t, find.text('Ticket bought'), step: const Duration(milliseconds: 500));
+    expect(backend.tickets, hasLength(1));
+    expect(
+      find.text(backend.tickets.single['ticket_number']! as String),
+      findsWidgets,
+      reason: 'its number shows at once',
+    );
+    expect(backend.balance, 0, reason: 'the KES 50 paid for the ticket');
+    expect(backend.countPurchaseRequests(), 0, reason: 'the server bought it with the payment; the app asked once');
+    expect(h.haptics.events.where((e) => e == HapticEvent.confirmed), hasLength(1));
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Done'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(TextButton, 'My tickets'));
+    await t.pumpAndSettle();
+    expect(
+      find.text(backend.tickets.single['ticket_number']! as String),
+      findsWidgets,
+      reason: 'and it is in My tickets',
+    );
+  });
+
+  testWidgets('with some money in the wallet M-Pesa is asked only for the rest, at least the smallest top-up', (
+    t,
+  ) async {
+    final backend = FakeBackend(balance: 45);
     await pumpApp(t, backend);
     await goToTickets(t);
-    final button = t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'));
-    expect(button.onPressed, isNull);
-    expect(backend.countPurchaseRequests(), 0);
+    expect(
+      find.widgetWithText(FilledButton, 'Buy with M-Pesa · KES 10'),
+      findsOneWidget,
+      reason: 'short by 5, minimum 10',
+    );
+    expect(find.textContaining('Your wallet has KES 45.'), findsOneWidget);
+  });
+
+  testWidgets('a paid order the server could not buy says why and that the money is in the wallet', (t) async {
+    final backend = FakeBackend(balance: 0)
+      ..topUpPendingPolls = 1
+      ..ticketsToday = 49;
+    await pumpApp(t, backend, size: const Size(390, 1800));
+    await goToTickets(t);
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Buy with M-Pesa · KES 50'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Send M-Pesa prompt'));
+    await t.pump();
+    backend.ticketsToday = 50; // reached on another device before M-Pesa confirmed
+    await pumpUntilFound(t, find.text('Paid · ticket not bought'), step: const Duration(milliseconds: 500));
+    expect(find.textContaining("Today's ticket limit was reached"), findsOneWidget);
+    expect(find.textContaining('is in your wallet'), findsOneWidget);
+    expect(backend.balance, 50);
   });
 
   testWidgets('at the daily limit the button is off', (t) async {

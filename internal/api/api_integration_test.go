@@ -246,15 +246,19 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 	gate := compliance.NewGate(pool, clk, aw, compliance.Config{Mode: compliance.Sandbox})
 	sGate := compliance.NewGate(staffPool, clk, aw, compliance.Config{Mode: compliance.Sandbox})
 	monitor := aml.NewService(pool, clk, aw) // its holds, as the players' services see them (ADR 0033)
+	sTickets := tickets.NewService(staffPool, clk, sIDs, sRG, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(sGate).
+		WithSpendLimits(tickets.SpendLimitsFrom(sRG, draws.WonSince))
+	pTickets := tickets.NewService(pool, clk, ids, rgs, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(gate).
+		WithSpendLimits(tickets.SpendLimitsFrom(rgs, draws.WonSince)) // as internal/app wires it
 	staffServices := api.StaffServices{
 		AML:      aml.NewService(staffPool, clk, aw),
 		Identity: sIDs,
 		KYC:      kyc.NewService(staffPool, clk, mock, kr, []byte("0123456789abcdef0123456789abcdef"), aw, enq),
-		Payments: payments.NewService(staffPool, clk, dc, pay, sIDs, sRG, wallet.NewService(ls), ls, aw, payments.Config{}).WithGate(sGate),
+		Payments: payments.NewService(staffPool, clk, dc, pay, sIDs, sRG, wallet.NewService(ls), ls, aw, payments.Config{}).WithGate(sGate).
+			WithCreditHook(sTickets), // as internal/app wires it: a credited top-up buys the tickets it was ordered for (ADR 0057)
 		Draws:    draws.NewService(staffPool, clk, kr, drawBeacon{}, ls),
 		Payouts:  payouts.NewService(staffPool, clk, dc, payoutQueue{pay}, sIDs, wallet.NewService(ls), ls, aw, payouts.Config{}, wallet.ErrInsufficientFunds).WithGate(sGate),
-		Tickets: tickets.NewService(staffPool, clk, sIDs, sRG, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(sGate).
-			WithSpendLimits(tickets.SpendLimitsFrom(sRG, draws.WonSince)),
+		Tickets:  sTickets,
 		Jackpots: jackpots.NewService(staffPool, clk, ls, aw),
 		Audit:    aw,
 		// the chain as the app keys it, on the database's clock as in the app (audit rows are dated by the database)
@@ -291,10 +295,10 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 		Identity:      ids,
 		KYC:           kyc.NewService(pool, clk, mock, kr, []byte("0123456789abcdef0123456789abcdef"), aw, enq),
 		RG:            rgs,
-		Payments:      payments.NewService(pool, clk, dc, pay, ids, rgs, wallet.NewService(ls), ls, aw, payments.Config{}).WithC2B(dc, payments.C2BConfig{ShortCode: "600982"}).WithGate(gate).WithHolds(monitor),
-		Live:          live,
-		Tickets: tickets.NewService(pool, clk, ids, rgs, wallet.NewService(ls), ls, aw, wallet.ErrInsufficientFunds).WithGate(gate).
-			WithSpendLimits(tickets.SpendLimitsFrom(rgs, draws.WonSince)), // as internal/app wires it
+		Payments: payments.NewService(pool, clk, dc, pay, ids, rgs, wallet.NewService(ls), ls, aw, payments.Config{}).WithC2B(dc, payments.C2BConfig{ShortCode: "600982"}).
+			WithGate(gate).WithHolds(monitor).WithCreditHook(pTickets),
+		Live:     live,
+		Tickets:  pTickets,
 		Jackpots: jackpots.NewService(pool, clk, ls, aw),
 		Draws:    draws.NewService(pool, clk, kr, drawBeacon{}, ls),
 		Payouts: payouts.NewService(pool, clk, dc, payoutQueue{pay}, ids, wallet.NewService(ls), ls, aw, payouts.Config{},

@@ -116,7 +116,34 @@ class FakeBackend {
   /// (credited), `unverified` (left for the team) or `checking` (no answer yet).
   String claimOutcome = 'confirmed';
   final topUps = <String, Map<String, Object?>>{};
+
+  /// Tickets an M-Pesa top-up pays for (POST /v1/tickets/mpesa, ADR 0057), by top-up id.
+  final ticketOrders = <String, int>{};
   final _topUpPolls = <String, int>{};
+
+  /// A top-up's view with its ticket order, if it pays for tickets.
+  Map<String, Object?> _withOrder(String id, Map<String, Object?> t) {
+    final q = ticketOrders[id];
+    if (q == null) return t;
+    final existing = (topUps[id]?['ticket_order'] as Map<String, Object?>?) ?? {'quantity': q, 'status': 'waiting'};
+    final order = switch (t['status']) {
+      'failed' => {'quantity': q, 'status': 'not_bought', 'reason': 'not_paid'},
+      _ => existing,
+    };
+    return {...t, 'ticket_order': order};
+  }
+
+  /// When a top-up that pays for tickets is credited, the server buys them in the same step.
+  void _fulfil(String id) {
+    final q = ticketOrders[id];
+    if (q == null) return;
+    final r = _buy(q);
+    final order = r.statusCode == 201
+        ? {'quantity': q, 'status': 'bought', 'tickets': (jsonDecode(r.body) as Map<String, Object?>)['tickets']}
+        : {'quantity': q, 'status': 'not_bought', 'reason': 'daily_limit'};
+    topUps[id] = {...topUps[id]!, 'ticket_order': order};
+  }
+
   final _claimReads = <String, int>{};
 
   /// M-Pesa answers about a claimed receipt on the second read after the claim (the first still shows it sent).
@@ -263,11 +290,12 @@ class FakeBackend {
     final t = topUps[id]!;
     final amount = t['amount_requested_kes']! as int;
     if (topUpOutcome == 'credited') {
-      topUps[id] = topUpJson(id: id, status: 'credited', amount: amount, confirmed: amount);
+      topUps[id] = _withOrder(id, topUpJson(id: id, status: 'credited', amount: amount, confirmed: amount));
       balance += amount;
       phoneVerified = true;
+      _fulfil(id);
     } else {
-      topUps[id] = {...topUpJson(id: id, status: topUpOutcome, amount: amount), 'reason': ?topUpReason};
+      topUps[id] = _withOrder(id, {...topUpJson(id: id, status: topUpOutcome, amount: amount), 'reason': ?topUpReason});
     }
     for (final c in [..._streams]) {
       c.add(_event('payment', topUps[id]!));
@@ -575,6 +603,28 @@ class FakeBackend {
         topUps[id] = topUpJson(id: id, status: 'pending', amount: amount);
         _topUpPolls[id] = 0;
         return _ok(topUps[id]!, 202);
+      case ('POST', '/v1/tickets/mpesa'):
+        final quantity = (body['quantity'] as int?) ?? 1;
+        if (restriction != null) {
+          return _problem(403, 'restricted', 'Your account is restricted');
+        }
+        final short = 50 * quantity - balance;
+        if (short <= 0) {
+          return _problem(
+            409,
+            'balance-enough',
+            'Your wallet already holds the price of these tickets; buy them from it',
+          );
+        }
+        if (_topUpWaitS > 0) {
+          return _problem(429, 'top-up-cooldown', 'Wait a moment before topping up again');
+        }
+        final id = 'pay-${++_ids}';
+        _lastTopUp = DateTime.now();
+        ticketOrders[id] = quantity;
+        topUps[id] = _withOrder(id, topUpJson(id: id, status: 'pending', amount: short > topUpMin ? short : topUpMin));
+        _topUpPolls[id] = 0;
+        return _ok(topUps[id]!, 202);
       case ('GET', '/v1/payouts'):
         return _ok({'payouts': payouts.values.toList().reversed.toList()});
       case ('POST', '/v1/payouts/withdrawals'):
@@ -730,11 +780,15 @@ class FakeBackend {
       if (topUpPendingPolls != null && polls >= topUpPendingPolls! && t['status'] == 'pending') {
         final amount = t['amount_requested_kes']! as int;
         if (topUpOutcome == 'unconfirmed' || topUpOutcome == 'failed') {
-          topUps[id] = {...topUpJson(id: id, status: topUpOutcome, amount: amount), 'reason': ?topUpReason};
+          topUps[id] = _withOrder(id, {
+            ...topUpJson(id: id, status: topUpOutcome, amount: amount),
+            'reason': ?topUpReason,
+          });
         } else {
-          topUps[id] = topUpJson(id: id, status: 'credited', amount: amount, confirmed: amount);
+          topUps[id] = _withOrder(id, topUpJson(id: id, status: 'credited', amount: amount, confirmed: amount));
           balance += amount; // the operator pays the deposit excise
           phoneVerified = true;
+          _fulfil(id);
         }
       }
       return _ok(topUps[id]!);
