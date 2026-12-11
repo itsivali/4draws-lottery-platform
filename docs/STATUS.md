@@ -2,7 +2,7 @@
 
 Read this first at the start of every session.
 
-## Now (2026-12-07)
+## Now (2026-12-11, release 1.2.0)
 
 **The product is a ticket raffle** (ADR 0043). The spinning wheel is gone: its tables were wiped and its code removed
 (migration 00062). Players buy numbered tickets at KES 50 (at most 10 a purchase, 50 a day). Every ticket enters four
@@ -12,6 +12,11 @@ Since 2026-12-11 (ADR 0058) each KES 50 ticket gives **KES 15 to charity** (30%,
 (75/50/25) and 25% to the company, and what is left over stays in the jackpot. Over time: company 53.5%, charity 30%,
 players 16.5%. (Until then the **middle ground**: 14/11/8/7 and 10 operator, 80/20, no charity.) Admins change it in the back office's split calculator (*Jackpots → Split
 calculator*), and a change applies from the moment it is saved.
+
+**New in 1.2.0** (2026-12-11): buying tickets with M-Pesa in one step (ADR 0057); the charity share and the
+company-heavy split (ADR 0058); ticket numbers that carry the hour they were issued, and My tickets redesigned around
+each ticket's four draws (ADR 0059). Mail is sent from `noreply@4draws.co.ke` (verified in Resend); `support@`,
+`privacy@` and `admin@4draws.co.ke` are mailboxes on Safaricom's mail server, each forwarded to the owner.
 
 **Live on Render** (`main`, deployed on every merge; operating mode **sandbox**, Daraja **sandbox**, KES 50 minimum
 top-up): the API at https://api.4draws.co.ke, the player web app at https://4draws.co.ke and the back office at

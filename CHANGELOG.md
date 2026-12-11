@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.1.0...v1.2.0) (2026-12-11)
+
+
+### Features
+
+* **tickets:** buy tickets with M-Pesa in one step; the payment and the ticket in one transaction (ADR 0057) ([#29](https://github.com/itsivali/4draws-lottery-platform/issues/29)) ([452c3a7](https://github.com/itsivali/4draws-lottery-platform/commit/452c3a7))
+* **tickets:** a charity share of every ticket and the company-heavy split (ADR 0058) ([#30](https://github.com/itsivali/4draws-lottery-platform/issues/30)) ([6b51b25](https://github.com/itsivali/4draws-lottery-platform/commit/6b51b25))
+* **tickets:** ticket numbers that carry the hour they were issued; My tickets redesigned around each ticket's four draws (ADR 0059) ([#31](https://github.com/itsivali/4draws-lottery-platform/issues/31)) ([e76bf3b](https://github.com/itsivali/4draws-lottery-platform/commit/e76bf3b))
+
+
+### Bug Fixes
+
+* **payments:** Go 1.27.5 and golang.org/x/net 0.64 for GO-2026-7037 to GO-2026-7052 ([#29](https://github.com/itsivali/4draws-lottery-platform/issues/29)) ([452c3a7](https://github.com/itsivali/4draws-lottery-platform/commit/452c3a7))
+* **payments:** no deadlock between an M-Pesa ticket credit and a purchase from the wallet ([#29](https://github.com/itsivali/4draws-lottery-platform/issues/29)) ([452c3a7](https://github.com/itsivali/4draws-lottery-platform/commit/452c3a7))
+
 ## [1.1.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.0.0...v1.1.0) (2026-12-11)
 
 
