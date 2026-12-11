@@ -117,14 +117,14 @@ type Service struct {
 	wallet     Wallet
 	ledger     Ledger
 	audit      *audit.Writer
-	gate       *compliance.Gate       // the operating mode (ADR 0027); nil allows everything (tests)
-	lowBalance error                  // the wallet's insufficient-funds error
-	numbers    func() (string, error) // draws ticket numbers: NewNumber, replaced only by tests to force collisions
+	gate       *compliance.Gate                // the operating mode (ADR 0027); nil allows everything (tests)
+	lowBalance error                           // the wallet's insufficient-funds error
+	numbers    func(time.Time) (string, error) // draws ticket numbers: NewNumberAt, replaced only by tests to force collisions
 }
 
 // NewService returns a Service. lowBalance is the wallet's error for a balance below the debit.
 func NewService(pool *pgxpool.Pool, clk clock.Clock, ids Identity, r RG, w Wallet, l Ledger, aw *audit.Writer, lowBalance error) *Service {
-	return &Service{pool: pool, clk: clk, ids: ids, rg: r, wallet: w, ledger: l, audit: aw, lowBalance: lowBalance, numbers: NewNumber}
+	return &Service{pool: pool, clk: clk, ids: ids, rg: r, wallet: w, ledger: l, audit: aw, lowBalance: lowBalance, numbers: NewNumberAt}
 }
 
 // WithGate makes purchases ask the operating mode (ADR 0027).
@@ -205,8 +205,9 @@ func (c Config) Split() ledger.Split {
 	return ledger.Split{Daily: c.DailyKES, Weekly: c.WeeklyKES, Monthly: c.MonthlyKES, Quarterly: c.QuarterlyKES, Operator: c.OperatorKES, Charity: c.CharityKES}
 }
 
-// MaxNumberAttempts is how many numbers a ticket may draw before giving up (with 60 random bits, a second is already
-// a one-in-a-billion event even with a billion tickets issued).
+// MaxNumberAttempts is how many numbers a ticket may draw before giving up. Each hour has 2^35 (about 34 billion)
+// numbers, so even with ten thousand tickets in one hour a collision is a one-in-three-million event, and eight in a
+// row are impossible in practice (ADR 0059).
 const MaxNumberAttempts = 8
 
 // Buy sells quantity tickets to the player in one transaction. The same key returns the same tickets.
@@ -424,7 +425,7 @@ func (s *Service) buyTx(ctx context.Context, tx pgx.Tx, userID string, quantity 
 // issue inserts one ticket under a fresh random number, drawing again in the (vanishingly rare) case of a collision.
 func (s *Service) issue(ctx context.Context, q *store.Queries, p store.InsertRaffleTicketParams) (string, string, error) {
 	for range MaxNumberAttempts {
-		n, err := s.numbers()
+		n, err := s.numbers(p.CreatedAt)
 		if err != nil {
 			return "", "", err
 		}

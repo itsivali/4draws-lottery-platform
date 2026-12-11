@@ -186,3 +186,48 @@ Map<String, Object?> problemJson(int status, String slug, String title, [String?
   'status': status,
   'detail': ?detail,
 };
+
+/// Three tickets, oldest first (the fake answers newest first): one whose four draws are all done, one that won its
+/// daily draw and is still in the other three, and one bought today and in play.
+List<Map<String, Object?>> sampleTickets() {
+  Map<String, Object?> draw(String type, String start, String end, String status, {int? prize}) => {
+    'draw_type': type,
+    'period_start': start,
+    'period_end': end,
+    'draw_status': status,
+    'draw_id': 'draw-$type-$start',
+    'won': prize != null,
+    'prize_rank': ?(prize == null ? null : 1),
+    'prize_kes': ?prize,
+  };
+  Map<String, Object?> ticket(String id, String number, String at, String day, List<Map<String, Object?>> draws) => {
+    'id': id,
+    'ticket_number': number,
+    'purchase_id': 'pur-$id',
+    'price_kes': 50,
+    'status': 'paid',
+    'purchased_at': at,
+    'purchase_date': day,
+    'draws': draws,
+  };
+  return [
+    ticket('t1', '3HZE-1T8V-PMA4', '2026-09-28T20:40:00+03:00', '2026-09-28', [
+      draw('daily', '2026-09-28', '2026-09-28', 'paid'),
+      draw('weekly', '2026-09-28', '2026-10-04', 'paid'),
+      draw('monthly', '2026-09-01', '2026-09-30', 'paid'),
+      draw('quarterly', '2026-07-01', '2026-09-30', 'paid'),
+    ]),
+    ticket('t2', 'R0W9-DM57-Q066', '2026-12-10T09:12:00+03:00', '2026-12-10', [
+      draw('daily', '2026-12-10', '2026-12-10', 'approved', prize: 188),
+      draw('weekly', '2026-12-07', '2026-12-13', 'open'),
+      draw('monthly', '2026-12-01', '2026-12-31', 'open'),
+      draw('quarterly', '2026-10-01', '2026-12-31', 'open'),
+    ]),
+    ticket('t3', 'K7QM-W2ZD-9XHT', '2026-12-11T14:58:00+03:00', '2026-12-11', [
+      draw('daily', '2026-12-11', '2026-12-11', 'open'),
+      draw('weekly', '2026-12-07', '2026-12-13', 'open'),
+      draw('monthly', '2026-12-01', '2026-12-31', 'open'),
+      draw('quarterly', '2026-10-01', '2026-12-31', 'open'),
+    ]),
+  ];
+}

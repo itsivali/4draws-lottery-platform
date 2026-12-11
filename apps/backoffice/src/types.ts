@@ -82,6 +82,15 @@ export interface Ticket {
   refunded_at?: string
   refund_reason?: string
   draws: Participation[]
+  /** when the number says it was issued (ADR 0059) and whether that is the purchase's hour; absent for older numbers */
+  number_says?: { issued_at: string; matches: boolean }
+}
+
+/** What a ticket number says (GET /v1/staff/ticket-numbers/{number}, ADR 0059). */
+export interface NumberCheck {
+  number: string
+  valid: boolean
+  issued_at?: string
 }
 
 export type Pool = 'daily' | 'weekly' | 'monthly' | 'quarterly'

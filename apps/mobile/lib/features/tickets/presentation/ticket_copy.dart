@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+
 import '../../../core/formatting/dates.dart';
 import '../../../core/formatting/money.dart';
 import '../../../core/widgets/status_pill.dart';
@@ -83,6 +85,58 @@ String ticketOrderReasonText(String? reason) => switch (reason) {
   'not_paid' => 'The payment did not go through.',
   _ => 'The ticket could not be bought at that moment.',
 };
+
+const _monthNames = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+const _mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/// A draw's period, short: "Thu 11 Dec", "7 – 13 Dec", "December", "Oct – Dec 2026" (Q4).
+String drawPeriodShort(Participation p) => switch (p.type) {
+  DrawType.daily => formatDay(p.periodStart),
+  DrawType.weekly =>
+    p.periodStart.month == p.periodEnd.month
+        ? '${p.periodStart.day} – ${p.periodEnd.day} ${_mon[p.periodEnd.month - 1]}'
+        : '${p.periodStart.day} ${_mon[p.periodStart.month - 1]} – ${p.periodEnd.day} ${_mon[p.periodEnd.month - 1]}',
+  DrawType.monthly => _monthNames[p.periodStart.month - 1],
+  DrawType.quarterly =>
+    'Q${(p.periodStart.month - 1) ~/ 3 + 1} · ${_mon[p.periodStart.month - 1]} – ${_mon[p.periodEnd.month - 1]}',
+};
+
+/// When a draw happens: entries close at midnight after its last day and it is drawn at 9:00 that morning (Nairobi).
+String drawDayText(Participation p) {
+  final d = p.periodEnd.add(const Duration(days: 1));
+  return '${formatDay(d)}, 9:00';
+}
+
+/// Where a ticket stands in one draw, as an icon, a tone and a few words for a tile.
+(StatusTone, IconData, String) participationTile(Participation p) {
+  if (p.won) return (StatusTone.success, Icons.emoji_events_rounded, 'Won ${formatKes(p.prizeKes ?? 0)}');
+  return switch (p.drawStatus) {
+    'scheduled' || 'open' => (StatusTone.pending, Icons.hourglass_top_rounded, 'In the draw'),
+    'frozen' || 'signed' => (StatusTone.pending, Icons.lock_clock_rounded, 'Entries closed'),
+    'conducted' => (StatusTone.pending, Icons.casino_outlined, 'Drawn · results soon'),
+    'approved' || 'paid' => (StatusTone.neutral, Icons.check_rounded, 'Not a winner'),
+    'voided' => (StatusTone.warning, Icons.replay_rounded, 'Re-run'),
+    _ => (StatusTone.neutral, Icons.circle_outlined, p.drawStatus),
+  };
+}
+
+/// Whether a ticket can still win: one of its draws has not been drawn yet.
+bool stillInPlay(Ticket t) =>
+    !t.refunded &&
+    t.draws.any((p) => const {'scheduled', 'open', 'frozen', 'signed', 'conducted', 'voided'}.contains(p.drawStatus));
 
 String drawTypeShort(DrawType t) => switch (t) {
   DrawType.daily => 'Daily',

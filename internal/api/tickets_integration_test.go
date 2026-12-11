@@ -319,3 +319,36 @@ func TestAPI_ALossLimitStopsPurchasesAndRealityChecksReportTheSession(t *testing
 		t.Fatalf("staff player: %d %s", pl.Code, pl.Raw)
 	}
 }
+
+// A ticket number carries the hour it was issued (ADR 0059): staff see it on each ticket, checked against the
+// purchase, and can read any number a player gives, even one that does not exist or was mistyped.
+func TestStaffAPI_ATicketNumberSaysWhenItWasIssued(t *testing.T) {
+	e := setup(t)
+	s := e.signIn(t)
+	e.canBuy(t, s, 1000)
+	r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "numbered", map[string]any{"quantity": 1})
+	if r.Code != http.StatusCreated {
+		t.Fatalf("buy: %d %s", r.Code, r.Raw)
+	}
+	number := r.Body["tickets"].([]any)[0].(map[string]any)["ticket_number"].(string)
+	if _, ok := r.Body["tickets"].([]any)[0].(map[string]any)["number_says"]; ok {
+		t.Fatal("the player sees what the number says")
+	}
+	tok := e.member(staff.Staff)
+	list := e.do(t, http.MethodGet, "/v1/staff/tickets?number="+url.QueryEscape(number), tok, nil)
+	says, _ := list.Body["tickets"].([]any)[0].(map[string]any)["number_says"].(map[string]any)
+	if list.Code != http.StatusOK || says["matches"] != true || says["issued_at"] != "2026-10-21T15:00:00+03:00" {
+		t.Fatalf("staff list: %d %s", list.Code, list.Raw)
+	}
+	c := e.do(t, http.MethodGet, "/v1/staff/ticket-numbers/"+strings.ToLower(strings.ReplaceAll(number, "-", "")), tok, nil)
+	if c.Code != http.StatusOK || c.Body["valid"] != true || c.Body["number"] != number || c.Body["issued_at"] != "2026-10-21T15:00:00+03:00" {
+		t.Fatalf("check: %d %s", c.Code, c.Raw)
+	}
+	typo := number[:len(number)-1] + map[bool]string{true: "1", false: "0"}[number[len(number)-1] == '0']
+	if c := e.do(t, http.MethodGet, "/v1/staff/ticket-numbers/"+typo, tok, nil); c.Code != http.StatusOK || c.Body["valid"] != false {
+		t.Fatalf("a typo: %d %s", c.Code, c.Raw)
+	}
+	if c := e.do(t, http.MethodGet, "/v1/staff/ticket-numbers/"+number, "", nil); c.Code != http.StatusUnauthorized {
+		t.Fatalf("without staff: %d", c.Code)
+	}
+}

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart' as flutter_test show testWidgets
 
 import '../support/app_harness.dart';
 import '../support/fake_backend.dart';
+import '../support/fixtures.dart';
 import '../support/fonts.dart';
 import '../support/journeys.dart';
 
@@ -77,6 +78,24 @@ void main() {
     await t.tap(find.widgetWithText(FilledButton, 'Buy for KES 100'));
     await pumpUntilFound(t, find.text('Your 2 tickets are in the draws'));
     await shot(t, 'tickets_phone_bought');
+  });
+
+  testWidgets('my tickets', (t) async {
+    await pumpApp(t, FakeBackend()..tickets.addAll(sampleTickets()), size: const Size(390, 1500));
+    await t.tap(find.text('Tickets').last);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(TextButton, 'My tickets'));
+    await shot(t, 'my_tickets_phone');
+  });
+
+  testWidgets('a ticket and its four draws', (t) async {
+    await pumpApp(t, FakeBackend()..tickets.addAll(sampleTickets()), size: const Size(390, 1100));
+    await t.tap(find.text('Tickets').last);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(TextButton, 'My tickets'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('R0W9-DM57-Q066'));
+    await shot(t, 'ticket_detail_phone');
   });
 
   testWidgets('tickets confirmation', (t) async {

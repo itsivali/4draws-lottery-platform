@@ -285,6 +285,33 @@ func (h *handlers) playGone(w http.ResponseWriter, _ *http.Request) {
 type staffTicketJSON struct {
 	tickets.Ticket
 	PlayerID string `json:"player_id"`
+	// NumberSays is when the ticket's number says it was issued (ADR 0059), and whether that matches its purchase;
+	// absent for numbers issued before ADR 0059.
+	NumberSays *numberSaysJSON `json:"number_says,omitempty"`
+}
+
+type numberSaysJSON struct {
+	IssuedAt time.Time `json:"issued_at"` // the start of the hour, Nairobi time
+	Matches  bool      `json:"matches"`   // the purchase was made in that hour
+}
+
+func toStaffTicket(t tickets.Ticket) staffTicketJSON {
+	out := staffTicketJSON{Ticket: t, PlayerID: t.UserID}
+	if at, ok := tickets.DecodeNumber(t.Number); ok {
+		out.NumberSays = &numberSaysJSON{IssuedAt: at, Matches: !t.PurchasedAt.Before(at) && t.PurchasedAt.Before(at.Add(time.Hour))}
+	}
+	return out
+}
+
+// GET /v1/staff/ticket-numbers/{number}: what a ticket number says (ADR 0059), whether or not such a ticket exists.
+// Support reads a number a player gives: when it was issued, or that it cannot be one of ours (a typo, a fake).
+func (h *handlers) staffDecodeTicketNumber(w http.ResponseWriter, r *http.Request) {
+	n := tickets.NormalizeNumber(chi.URLParam(r, "number"))
+	out := map[string]any{"number": n, "valid": false}
+	if at, ok := tickets.DecodeNumber(n); ok {
+		out["valid"], out["issued_at"] = true, at
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *handlers) staffTickets(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +329,7 @@ func (h *handlers) staffTickets(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]staffTicketJSON, 0, len(page.Tickets))
 	for _, t := range page.Tickets {
-		out = append(out, staffTicketJSON{Ticket: t, PlayerID: t.UserID})
+		out = append(out, toStaffTicket(t))
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"tickets": out, "next_before": nullable(page.NextBefore)})
 }
@@ -315,7 +342,7 @@ func (h *handlers) staffTicket(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, staffTicketJSON{Ticket: t, PlayerID: t.UserID})
+	httpx.WriteJSON(w, http.StatusOK, toStaffTicket(t))
 }
 
 func (h *handlers) staffRefundTicket(w http.ResponseWriter, r *http.Request) {
@@ -332,7 +359,7 @@ func (h *handlers) staffRefundTicket(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, staffTicketJSON{Ticket: t, PlayerID: t.UserID})
+	httpx.WriteJSON(w, http.StatusOK, toStaffTicket(t))
 }
 
 func (h *handlers) staffTicketConfigs(w http.ResponseWriter, r *http.Request) {

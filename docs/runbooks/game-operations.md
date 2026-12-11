@@ -8,6 +8,10 @@ the git history.
 - A ticket costs **KES 50**: at most 10 in one purchase and 50 a day for a player (Nairobi days). Each ticket has a
   number (`XXXX-XXXX-XXXX`) and enters **four draws**: the day's, the week's (from Monday), the calendar month's and
   the calendar quarter's (Nairobi time).
+- A ticket number looks random but carries, hidden, the hour it was issued and a check character (ADR 0059). To check
+  a number a player gives, search it in full on *Tickets*: the back office says when 4draws issued it, or that it is
+  not one of ours (a typo, a ticket from before 11 December 2026, or a fake). Each ticket also shows *Number checks
+  out* when its number names the hour it was bought in.
 - Each ticket's price is split between the four jackpots, the operator and charity. The split in force (version 2,
   owner 2026-12-11, ADR 0058) is: KES 5 daily, 3 weekly, 2 monthly, 1 quarterly, **24 operator** and **15 charity**.
   Each draw pays **75%** of its jackpot to its winners (weights 75/50/25 for first, second and third) and **25%** to
