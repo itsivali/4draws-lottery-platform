@@ -143,6 +143,7 @@ class FakeBackend {
         : {'quantity': q, 'status': 'not_bought', 'reason': 'daily_limit'};
     topUps[id] = {...topUps[id]!, 'ticket_order': order};
   }
+
   final _claimReads = <String, int>{};
 
   /// M-Pesa answers about a claimed receipt on the second read after the claim (the first still shows it sent).
@@ -609,7 +610,11 @@ class FakeBackend {
         }
         final short = 50 * quantity - balance;
         if (short <= 0) {
-          return _problem(409, 'balance-enough', 'Your wallet already holds the price of these tickets; buy them from it');
+          return _problem(
+            409,
+            'balance-enough',
+            'Your wallet already holds the price of these tickets; buy them from it',
+          );
         }
         if (_topUpWaitS > 0) {
           return _problem(429, 'top-up-cooldown', 'Wait a moment before topping up again');
@@ -775,7 +780,10 @@ class FakeBackend {
       if (topUpPendingPolls != null && polls >= topUpPendingPolls! && t['status'] == 'pending') {
         final amount = t['amount_requested_kes']! as int;
         if (topUpOutcome == 'unconfirmed' || topUpOutcome == 'failed') {
-          topUps[id] = _withOrder(id, {...topUpJson(id: id, status: topUpOutcome, amount: amount), 'reason': ?topUpReason});
+          topUps[id] = _withOrder(id, {
+            ...topUpJson(id: id, status: topUpOutcome, amount: amount),
+            'reason': ?topUpReason,
+          });
         } else {
           topUps[id] = _withOrder(id, topUpJson(id: id, status: 'credited', amount: amount, confirmed: amount));
           balance += amount; // the operator pays the deposit excise

@@ -132,7 +132,11 @@ void main() {
     expect(backend.tickets, isEmpty, reason: 'nothing is bought before M-Pesa confirms the payment');
     await pumpUntilFound(t, find.text('Ticket bought'), step: const Duration(milliseconds: 500));
     expect(backend.tickets, hasLength(1));
-    expect(find.text(backend.tickets.single['ticket_number']! as String), findsWidgets, reason: 'its number shows at once');
+    expect(
+      find.text(backend.tickets.single['ticket_number']! as String),
+      findsWidgets,
+      reason: 'its number shows at once',
+    );
     expect(backend.balance, 0, reason: 'the KES 50 paid for the ticket');
     expect(backend.countPurchaseRequests(), 0, reason: 'the server bought it with the payment; the app asked once');
     expect(h.haptics.events.where((e) => e == HapticEvent.confirmed), hasLength(1));
@@ -140,14 +144,24 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.widgetWithText(TextButton, 'My tickets'));
     await t.pumpAndSettle();
-    expect(find.text(backend.tickets.single['ticket_number']! as String), findsWidgets, reason: 'and it is in My tickets');
+    expect(
+      find.text(backend.tickets.single['ticket_number']! as String),
+      findsWidgets,
+      reason: 'and it is in My tickets',
+    );
   });
 
-  testWidgets('with some money in the wallet M-Pesa is asked only for the rest, at least the smallest top-up', (t) async {
+  testWidgets('with some money in the wallet M-Pesa is asked only for the rest, at least the smallest top-up', (
+    t,
+  ) async {
     final backend = FakeBackend(balance: 45);
     await pumpApp(t, backend);
     await goToTickets(t);
-    expect(find.widgetWithText(FilledButton, 'Buy with M-Pesa · KES 10'), findsOneWidget, reason: 'short by 5, minimum 10');
+    expect(
+      find.widgetWithText(FilledButton, 'Buy with M-Pesa · KES 10'),
+      findsOneWidget,
+      reason: 'short by 5, minimum 10',
+    );
     expect(find.textContaining('Your wallet has KES 45.'), findsOneWidget);
   });
 
