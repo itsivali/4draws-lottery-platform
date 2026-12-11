@@ -285,6 +285,7 @@ func buildServices(pool *pgxpool.Pool, sh shared) services {
 	}
 	s.tickets = tickets.NewService(pool, sh.clk, s.identity, s.rg, wallet.NewService(ls), ls, sh.aw, wallet.ErrInsufficientFunds).
 		WithGate(s.gate).WithSpendLimits(tickets.SpendLimitsFrom(s.rg, draws.WonSince)) // the player's own spending and loss limits
+	s.payments.WithCreditHook(s.tickets) // a top-up that pays for tickets buys them when it is credited (ADR 0057)
 	s.jackpots = jackpots.NewService(pool, sh.clk, ls, sh.aw)
 
 	// Payouts need B2C; without it withdrawals are refused (fail closed).

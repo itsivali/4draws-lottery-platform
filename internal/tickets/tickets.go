@@ -16,6 +16,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/audit"
 	"github.com/itsivali/4draws-lottery-platform/internal/compliance"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
+	"github.com/itsivali/4draws-lottery-platform/internal/identity"
 	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/clock"
 	"github.com/itsivali/4draws-lottery-platform/internal/tickets/store"
@@ -217,9 +218,77 @@ func (s *Service) Buy(ctx context.Context, userID string, quantity int, key stri
 	}
 	var out Purchase
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		out, err = s.buyTx(ctx, tx, userID, quantity, key, nil)
+		return err
+	})
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "purchases_user_key" {
+		return s.Buy(ctx, userID, quantity, key) // cannot happen under the player lock; answer with the purchase that won
+	}
+	if err != nil {
+		return Purchase{}, err
+	}
+	return out, nil
+}
+
+// lockPlayer serialises a player's purchases (the daily cap and the key) for the rest of tx.
+func lockPlayer(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('tickets.player'), hashtext($1))", userID)
+	return err
+}
+
+// eligible checks everything but the balance that a purchase of quantity tickets needs now, under the player lock,
+// and returns the configuration in force. byMpesa is an order paid by an M-Pesa prompt (ADR 0057): an unproved phone
+// number passes, because the approved prompt proves it before the tickets are bought.
+func (s *Service) eligible(ctx context.Context, tx pgx.Tx, userID string, quantity int, now time.Time, byMpesa bool) (Config, error) {
+	q := store.New(tx)
+	if err := s.gate.Assert(ctx, tx, compliance.OpBuyTickets); err != nil {
+		return Config{}, err
+	}
+	if err := s.ids.AssertCanPlay(ctx, tx, userID); err != nil && (!byMpesa || !errors.Is(err, identity.ErrPhoneNotVerified)) {
+		return Config{}, err
+	}
+	if err := s.rg.AssertNotRestricted(ctx, tx, userID); err != nil {
+		return Config{}, err
+	}
+	if debt, err := s.wallet.Debt(ctx, tx, userID); err != nil {
+		return Config{}, err
+	} else if debt > 0 {
+		return Config{}, ErrInDebt
+	}
+	cfgRow, err := q.ConfigAt(ctx, now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Config{}, ErrNoConfig
+	} else if err != nil {
+		return Config{}, err
+	}
+	cfg := toConfig(cfgRow)
+	if quantity > cfg.MaxPerPurchase {
+		return Config{}, ErrQuantity
+	}
+	bought, err := q.TicketsBoughtOn(ctx, store.TicketsBoughtOnParams{UserID: userID, PurchaseDate: draws.NairobiDate(now)})
+	if err != nil {
+		return Config{}, err
+	}
+	if int(bought)+quantity > cfg.MaxPerDay {
+		return Config{}, ErrDailyCap
+	}
+	if s.spend != nil {
+		if err := s.spend.AssertCanSpend(ctx, tx, userID, cfg.PriceKES*int64(quantity)); err != nil {
+			return Config{}, err
+		}
+	}
+	return cfg, nil
+}
+
+// buyTx is Buy in the caller's transaction. via, when not nil, is added to the purchase's audit record (how it was
+// paid for).
+func (s *Service) buyTx(ctx context.Context, tx pgx.Tx, userID string, quantity int, key string, via map[string]any) (Purchase, error) {
+	var out Purchase
+	err := func() error {
 		q := store.New(tx)
-		// one purchase of a player at a time: serialises the daily cap and the key
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('tickets.player'), hashtext($1))", userID); err != nil {
+		if err := lockPlayer(ctx, tx, userID); err != nil {
 			return err
 		}
 		if p, err := q.PurchaseByKey(ctx, store.PurchaseByKeyParams{UserID: userID, IdempotencyKey: key}); err == nil {
@@ -240,44 +309,12 @@ func (s *Service) Buy(ctx context.Context, userID string, quantity int, key stri
 		if err != nil {
 			return err
 		}
-		if err := s.gate.Assert(ctx, tx, compliance.OpBuyTickets); err != nil {
-			return err
-		}
-		if err := s.ids.AssertCanPlay(ctx, tx, userID); err != nil {
-			return err
-		}
-		if err := s.rg.AssertNotRestricted(ctx, tx, userID); err != nil {
-			return err
-		}
-		if debt, err := s.wallet.Debt(ctx, tx, userID); err != nil {
-			return err
-		} else if debt > 0 {
-			return ErrInDebt
-		}
-		cfgRow, err := q.ConfigAt(ctx, now)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNoConfig
-		} else if err != nil {
-			return err
-		}
-		cfg := toConfig(cfgRow)
-		if quantity > cfg.MaxPerPurchase {
-			return ErrQuantity
-		}
-		day := draws.NairobiDate(now)
-		bought, err := q.TicketsBoughtOn(ctx, store.TicketsBoughtOnParams{UserID: userID, PurchaseDate: day})
+		cfg, err := s.eligible(ctx, tx, userID, quantity, now, false)
 		if err != nil {
 			return err
 		}
-		if int(bought)+quantity > cfg.MaxPerDay {
-			return ErrDailyCap
-		}
+		day := draws.NairobiDate(now)
 		total := cfg.PriceKES * int64(quantity)
-		if s.spend != nil {
-			if err := s.spend.AssertCanSpend(ctx, tx, userID, total); err != nil {
-				return err
-			}
-		}
 		if bal, err := s.wallet.Balance(ctx, tx, userID); err != nil {
 			return err
 		} else if bal < total {
@@ -357,9 +394,13 @@ func (s *Service) Buy(ctx context.Context, userID string, quantity int, key stri
 				return err
 			}
 		}
+		details := map[string]any{"quantity": quantity, "unit_price_kes": cfg.PriceKES, "total_kes": total,
+			"config_version": cfg.Version, "ticket_numbers": numbers}
+		for k, v := range via {
+			details[k] = v
+		}
 		if err := s.audit.Record(ctx, tx, audit.Event{ActorType: audit.Player, ActorID: userID, Action: "ticket.purchase",
-			EntityType: "ticket_purchase", EntityID: purchaseID, Details: map[string]any{"quantity": quantity, "unit_price_kes": cfg.PriceKES,
-				"total_kes": total, "config_version": cfg.Version, "ticket_numbers": numbers}}); err != nil {
+			EntityType: "ticket_purchase", EntityID: purchaseID, Details: details}); err != nil {
 			return err
 		}
 		p, err := q.PurchaseByKey(ctx, store.PurchaseByKeyParams{UserID: userID, IdempotencyKey: key})
@@ -372,11 +413,7 @@ func (s *Service) Buy(ctx context.Context, userID string, quantity int, key stri
 		}
 		out.BalanceKES = balance
 		return nil
-	})
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "purchases_user_key" {
-		return s.Buy(ctx, userID, quantity, key) // cannot happen under the player lock; answer with the purchase that won
-	}
+	}()
 	if err != nil {
 		return Purchase{}, err
 	}

@@ -16,6 +16,7 @@ class SettlementStatusView<T> extends StatefulWidget {
     required this.onDone,
     this.below,
     this.pendingTextOf,
+    this.doneLabel = 'Back to wallet',
   });
 
   final SettlementFlow<T> flow;
@@ -32,6 +33,9 @@ class SettlementStatusView<T> extends StatefulWidget {
 
   /// Shown under a settled item's text, before the way out: what the player can still do about it.
   final Widget? Function(T item)? below;
+
+  /// The way out once settled.
+  final String doneLabel;
 
   @override
   State<SettlementStatusView<T>> createState() => _SettlementStatusViewState<T>();
@@ -131,7 +135,7 @@ class _SettlementStatusViewState<T> extends State<SettlementStatusView<T>> {
               Text(widget.describe(s.item as T).$3, style: t.bodyLarge),
               if (widget.below?.call(s.item as T) case final extra?) ...[const SizedBox(height: Space.lg), extra],
               const SizedBox(height: Space.lg),
-              FilledButton(onPressed: widget.onDone, child: const Text('Back to wallet')),
+              FilledButton(onPressed: widget.onDone, child: Text(widget.doneLabel)),
             ],
           ),
         };

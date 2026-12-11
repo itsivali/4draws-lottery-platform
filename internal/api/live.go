@@ -11,6 +11,7 @@ import (
 
 	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
+	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
 )
 
 // liveHeartbeat (a variable for tests) is how often an idle stream sends a comment (proxies close silent connections) and re-checks the
@@ -60,8 +61,13 @@ func (h *handlers) paymentEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	// payment sends a payment unless the client already has exactly this state of it.
 	payment := func(t payments.TopUp) bool {
-		j := toTopUpJSON(t)
-		if prev, ok := sent[j.ID]; ok && prev.Status == j.Status && prev.Stage == j.Stage && equalAmount(prev.AmountConfirmedKES, j.AmountConfirmedKES) {
+		j, err := h.topUpJSONOf(ctx, p.UserID, t)
+		if err != nil {
+			slog.WarnContext(ctx, "payment stream could not read a top-up's ticket order", "err", err)
+			return false
+		}
+		if prev, ok := sent[j.ID]; ok && prev.Status == j.Status && prev.Stage == j.Stage && equalAmount(prev.AmountConfirmedKES, j.AmountConfirmedKES) &&
+			sameOrder(prev.TicketOrder, j.TicketOrder) {
 			return true
 		}
 		sent[j.ID] = j
@@ -121,4 +127,12 @@ func (h *handlers) paymentEvents(w http.ResponseWriter, r *http.Request) {
 
 func equalAmount(a, b *int64) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
+// sameOrder reports whether two views of a top-up's ticket order say the same.
+func sameOrder(a, b *tickets.MpesaOrder) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Status == b.Status && a.Reason == b.Reason && len(a.Tickets) == len(b.Tickets)
 }

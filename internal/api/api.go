@@ -198,6 +198,7 @@ func Mount(d Deps) func(chi.Router) {
 				r.Post("/plays", h.playGone)
 				r.Get("/tickets/config", h.ticketConfig)
 				r.Post("/tickets", h.buyTickets)
+				r.Post("/tickets/mpesa", h.buyTicketsMpesa)
 				r.Get("/tickets", h.myTickets)
 				r.Get("/tickets/{ticket}", h.myTicket)
 				r.Get("/draws/{id}/entries/mine", h.myDrawEntries)

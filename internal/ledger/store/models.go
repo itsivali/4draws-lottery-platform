@@ -811,6 +811,18 @@ type StaffSession struct {
 	MfaAt      pgtype.Timestamptz
 }
 
+type TicketsMpesaOrder struct {
+	PaymentID    string
+	UserID       string
+	Quantity     int16
+	UnitPriceKes int64
+	CreatedAt    pgtype.Timestamptz
+	Status       string
+	Reason       *string
+	PurchaseID   *string
+	SettledAt    pgtype.Timestamptz
+}
+
 type TicketsPurchase struct {
 	ID             string
 	UserID         string

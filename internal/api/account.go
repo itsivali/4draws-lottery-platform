@@ -324,9 +324,10 @@ func (h *handlers) listPayments(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	out := make([]any, 0, len(list))
-	for _, t := range list {
-		out = append(out, toTopUpJSON(t))
+	out, err := h.topUpJSONs(r.Context(), p.UserID, list...)
+	if err != nil {
+		internalError(w, err)
+		return
 	}
 	var next *string
 	if len(list) == limit && limit > 0 {

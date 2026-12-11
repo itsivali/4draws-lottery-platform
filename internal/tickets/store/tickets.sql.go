@@ -160,6 +160,31 @@ func (q *Queries) InsertConfig(ctx context.Context, arg InsertConfigParams) (Tic
 	return i, err
 }
 
+const insertMpesaOrder = `-- name: InsertMpesaOrder :exec
+INSERT INTO tickets.mpesa_orders (payment_id, user_id, quantity, unit_price_kes, created_at)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertMpesaOrderParams struct {
+	PaymentID    string
+	UserID       string
+	Quantity     int16
+	UnitPriceKes int64
+	CreatedAt    time.Time
+}
+
+// the tickets an M-Pesa top-up pays for (ADR 0057), recorded in the top-up's own transaction
+func (q *Queries) InsertMpesaOrder(ctx context.Context, arg InsertMpesaOrderParams) error {
+	_, err := q.db.Exec(ctx, insertMpesaOrder,
+		arg.PaymentID,
+		arg.UserID,
+		arg.Quantity,
+		arg.UnitPriceKes,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const insertPurchase = `-- name: InsertPurchase :one
 INSERT INTO tickets.purchases (user_id, idempotency_key, quantity, unit_price_kes, total_kes, config_id, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id
@@ -372,6 +397,67 @@ func (q *Queries) LockTicket(ctx context.Context, id string) (string, error) {
 	var id_2 string
 	err := row.Scan(&id_2)
 	return id_2, err
+}
+
+const lockWaitingMpesaOrder = `-- name: LockWaitingMpesaOrder :one
+SELECT payment_id, user_id, quantity, unit_price_kes, created_at, status, reason, purchase_id, settled_at FROM tickets.mpesa_orders WHERE payment_id = $1 AND status = 'waiting' FOR UPDATE
+`
+
+func (q *Queries) LockWaitingMpesaOrder(ctx context.Context, paymentID string) (TicketsMpesaOrder, error) {
+	row := q.db.QueryRow(ctx, lockWaitingMpesaOrder, paymentID)
+	var i TicketsMpesaOrder
+	err := row.Scan(
+		&i.PaymentID,
+		&i.UserID,
+		&i.Quantity,
+		&i.UnitPriceKes,
+		&i.CreatedAt,
+		&i.Status,
+		&i.Reason,
+		&i.PurchaseID,
+		&i.SettledAt,
+	)
+	return i, err
+}
+
+const mpesaOrders = `-- name: MpesaOrders :many
+SELECT payment_id, user_id, quantity, unit_price_kes, created_at, status, reason, purchase_id, settled_at FROM tickets.mpesa_orders WHERE user_id = $1 AND payment_id = ANY($2::uuid[])
+`
+
+type MpesaOrdersParams struct {
+	UserID     string
+	PaymentIds []string
+}
+
+// a player's M-Pesa ticket orders for the given top-ups
+func (q *Queries) MpesaOrders(ctx context.Context, arg MpesaOrdersParams) ([]TicketsMpesaOrder, error) {
+	rows, err := q.db.Query(ctx, mpesaOrders, arg.UserID, arg.PaymentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TicketsMpesaOrder
+	for rows.Next() {
+		var i TicketsMpesaOrder
+		if err := rows.Scan(
+			&i.PaymentID,
+			&i.UserID,
+			&i.Quantity,
+			&i.UnitPriceKes,
+			&i.CreatedAt,
+			&i.Status,
+			&i.Reason,
+			&i.PurchaseID,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const purchaseByKey = `-- name: PurchaseByKey :one
@@ -626,6 +712,31 @@ func (q *Queries) SetRefunded(ctx context.Context, arg SetRefundedParams) error 
 		arg.By,
 		arg.Reason,
 		arg.ID,
+	)
+	return err
+}
+
+const settleMpesaOrder = `-- name: SettleMpesaOrder :exec
+UPDATE tickets.mpesa_orders SET status = $1, reason = $2, purchase_id = $3,
+       settled_at = $4::timestamptz
+WHERE payment_id = $5 AND status = 'waiting'
+`
+
+type SettleMpesaOrderParams struct {
+	Status     string
+	Reason     *string
+	PurchaseID *string
+	At         time.Time
+	PaymentID  string
+}
+
+func (q *Queries) SettleMpesaOrder(ctx context.Context, arg SettleMpesaOrderParams) error {
+	_, err := q.db.Exec(ctx, settleMpesaOrder,
+		arg.Status,
+		arg.Reason,
+		arg.PurchaseID,
+		arg.At,
+		arg.PaymentID,
 	)
 	return err
 }

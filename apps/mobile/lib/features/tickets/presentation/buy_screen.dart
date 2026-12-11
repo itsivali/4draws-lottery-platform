@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../app/theme/tokens.dart';
 import '../../../core/formatting/dates.dart';
 import '../../../core/formatting/money.dart';
+import '../../../core/formatting/phone.dart';
 import '../../../core/widgets/announce.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/async_view.dart';
@@ -17,7 +18,15 @@ import '../../../core/widgets/inline_banner.dart';
 import '../../../core/widgets/skeleton.dart';
 import '../../../core/widgets/status_pill.dart';
 import '../../account/application/account_providers.dart';
+import '../../account/domain/account_models.dart';
+import '../../wallet/application/money_flows.dart';
+import '../../wallet/application/settlement_flow.dart';
 import '../../wallet/application/wallet_providers.dart';
+import '../../wallet/domain/wallet_models.dart';
+import '../../wallet/presentation/money_flow_view.dart';
+import '../../wallet/presentation/receipt_claim_card.dart';
+import '../../wallet/presentation/wallet_copy.dart';
+import '../application/mpesa_purchase.dart';
 import '../application/purchase_controller.dart';
 import '../application/tickets_providers.dart';
 import '../domain/purchase_eligibility.dart';
@@ -56,6 +65,40 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
     if (ok && mounted) await ref.read(purchaseControllerProvider.notifier).buy(_quantity);
   }
 
+  /// Buys in one step when the wallet is short (ADR 0057): M-Pesa pays what is missing and the server buys the
+  /// tickets once the payment is confirmed.
+  Future<void> _buyWithMpesa(TicketConfig config, WalletStatement wallet, Account account, MoneyFlow<TopUp> m) async {
+    final total = config.priceKes * _quantity;
+    final pay = mpesaAmount(
+      priceKes: config.priceKes,
+      quantity: _quantity,
+      balanceKes: wallet.balanceKes,
+      minTopUpKes: wallet.topUp!.minKes,
+    );
+    final fromWallet = total - pay;
+    final left = wallet.balanceKes + pay - total;
+    final ok = await confirmAction(
+      context,
+      title: _quantity == 1
+          ? 'Buy a ticket for ${formatKes(total)}?'
+          : 'Buy $_quantity tickets for ${formatKes(total)}?',
+      facts: [
+        ('Price', '${formatKes(config.priceKes)} a ticket'),
+        ('Paid by M-Pesa', formatKes(pay)),
+        if (fromWallet > 0) ('From your wallet', formatKes(fromWallet)),
+        ('M-Pesa prompt goes to', formatMsisdn(account.msisdn)),
+        ('Each ticket enters', "Today's, this week's, this month's and this quarter's draw"),
+      ],
+      note:
+          'Approve the prompt on your phone with your M-Pesa PIN. As soon as M-Pesa confirms the payment, your '
+          '${_quantity == 1 ? 'ticket is' : 'tickets are'} bought and the ${_quantity == 1 ? 'number shows' : 'numbers show'} here. '
+          '${left > 0 ? '${formatKes(left)} stays in your wallet. ' : ''}'
+          'If the ${_quantity == 1 ? 'ticket' : 'tickets'} cannot be bought at that moment, the money stays in your wallet.',
+      confirmLabel: 'Send M-Pesa prompt',
+    );
+    if (ok && mounted) m.submit(_quantity);
+  }
+
   void _announce(PurchaseFlow? prev, PurchaseFlow next) {
     if (prev?.stage == next.stage) return;
     switch (next.stage) {
@@ -84,6 +127,7 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
     final wallet = ref.watch(walletStatementProvider);
     final jackpots = ref.watch(jackpotsProvider);
     final mine = ref.watch(myTicketsProvider);
+    final mpesa = ref.watch(mpesaPurchaseFlowProvider);
     final t = Theme.of(context).textTheme;
 
     Widget buyCard() {
@@ -105,6 +149,23 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
       final most = cfg.maxPerPurchase < cfg.remainingToday ? cfg.maxPerPurchase : cfg.remainingToday;
       final quantity = _quantity.clamp(1, most < 1 ? 1 : most);
       final block = buyBlock(account: a, config: cfg, wallet: w, quantity: quantity);
+      // short of the price (or the number not yet proved, which the approved prompt proves): pay by M-Pesa in one step
+      final viaMpesa =
+          w.topUp != null &&
+          (block?.reason == BuyBlockReason.lowBalance ||
+              (block?.reason == BuyBlockReason.phoneNotProved && w.balanceKes < cfg.priceKes * quantity));
+      // one at a time: a prompt in flight, or its outcome on screen until the player is done with it
+      final mpesaStage = mpesa.flow.state.value.stage;
+      final mpesaBusy = mpesaStage != SettlementStage.ready && mpesaStage != SettlementStage.refused;
+      final busy = flow.busy || mpesaBusy;
+      final pay = viaMpesa
+          ? mpesaAmount(
+              priceKes: cfg.priceKes,
+              quantity: quantity,
+              balanceKes: w.balanceKes,
+              minTopUpKes: w.topUp!.minKes,
+            )
+          : 0;
       return AppCard(
         title: 'Buy tickets',
         icon: Icons.confirmation_number_outlined,
@@ -123,7 +184,7 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
                 Expanded(child: Text('How many', style: t.bodyLarge)),
                 IconButton.outlined(
                   tooltip: 'One fewer',
-                  onPressed: quantity > 1 && !flow.busy
+                  onPressed: quantity > 1 && !busy
                       ? () => setState(() => _quantity = (_quantity.clamp(1, most) - 1).clamp(1, most))
                       : null,
                   icon: const Icon(Icons.remove_rounded),
@@ -142,7 +203,7 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
                 IconButton.outlined(
                   tooltip: 'One more',
                   // from the current count, not the one this build saw: two quick taps add two
-                  onPressed: quantity < most && !flow.busy
+                  onPressed: quantity < most && !busy
                       ? () => setState(() => _quantity = (_quantity.clamp(1, most) + 1).clamp(1, most))
                       : null,
                   icon: const Icon(Icons.add_rounded),
@@ -150,7 +211,15 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
               ],
             ),
             const SizedBox(height: Space.lg),
-            if (block != null && !flow.busy) ...[
+            if (viaMpesa && !busy) ...[
+              Text(
+                '${w.balanceKes > 0 ? 'Your wallet has ${formatKes(w.balanceKes)}. ' : ''}'
+                'Pay ${formatKes(pay)} with M-Pesa from ${formatMsisdn(a.msisdn)} and your '
+                '${quantity == 1 ? 'ticket is' : 'tickets are'} bought as soon as M-Pesa confirms it.',
+                style: t.bodyMedium,
+              ),
+              const SizedBox(height: Space.lg),
+            ] else if (block != null && !busy) ...[
               Builder(
                 builder: (context) {
                   final d = describeBuyBlock(block, config: cfg, quantity: quantity);
@@ -166,17 +235,31 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
               ),
               const SizedBox(height: Space.lg),
             ],
-            BusyButton(
-              label: 'Buy ${quantity == 1 ? 'a ticket' : '$quantity tickets'} · ${formatKes(cfg.priceKes * quantity)}',
-              icon: Icons.confirmation_number_rounded,
-              busy: flow.stage == PurchaseStage.submitting,
-              onPressed: block != null || flow.busy
-                  ? null
-                  : () {
-                      _quantity = quantity;
-                      _buy(cfg, w.balanceKes);
-                    },
-            ),
+            if (viaMpesa)
+              BusyButton(
+                label: 'Buy with M-Pesa · ${formatKes(pay)}',
+                icon: Icons.phone_iphone_rounded,
+                busy: mpesa.flow.state.value.stage == SettlementStage.sending,
+                onPressed: busy
+                    ? null
+                    : () {
+                        _quantity = quantity;
+                        _buyWithMpesa(cfg, w, a, mpesa);
+                      },
+              )
+            else
+              BusyButton(
+                label:
+                    'Buy ${quantity == 1 ? 'a ticket' : '$quantity tickets'} · ${formatKes(cfg.priceKes * quantity)}',
+                icon: Icons.confirmation_number_rounded,
+                busy: flow.stage == PurchaseStage.submitting,
+                onPressed: block != null || busy
+                    ? null
+                    : () {
+                        _quantity = quantity;
+                        _buy(cfg, w.balanceKes);
+                      },
+              ),
           ],
         ),
       );
@@ -219,7 +302,19 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
                       onSetAside: ctl.setAside,
                     ),
                     if (flow.stage != PurchaseStage.idle) const SizedBox(height: Space.lg),
-                    buyCard(),
+                    ValueListenableBuilder<SettlementState<TopUp>>(
+                      valueListenable: mpesa.flow.state,
+                      builder: (context, s, _) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (s.stage != SettlementStage.ready) ...[
+                            _MpesaPurchaseStatus(flow: mpesa.flow),
+                            const SizedBox(height: Space.lg),
+                          ],
+                          buyCard(),
+                        ],
+                      ),
+                    ),
                     const SizedBox(height: Space.lg),
                     AsyncView(
                       value: mine,
@@ -258,6 +353,88 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
       ),
     );
   }
+}
+
+/// Where tickets bought with M-Pesa stand: the prompt, the payment, then the ticket numbers (or why the money stayed in
+/// the wallet).
+class _MpesaPurchaseStatus extends StatelessWidget {
+  const _MpesaPurchaseStatus({required this.flow});
+
+  final SettlementFlow<TopUp> flow;
+
+  static String _tickets(int n) => n == 1 ? 'ticket' : '$n tickets';
+
+  (StatusTone, String, String) _describe(TopUp x) {
+    final paid = formatKes(x.amountConfirmedKes ?? x.amountRequestedKes);
+    final o = x.ticketOrder;
+    final n = o?.quantity ?? 1;
+    return switch (x.status) {
+      TopUpStatus.credited when o?.status == TicketOrderStatus.bought => (
+        StatusTone.success,
+        n == 1 ? 'Ticket bought' : '$n tickets bought',
+        "Paid $paid with M-Pesa. ${n == 1 ? 'Your ticket is' : 'Each ticket is'} in today's, this week's, this "
+            "month's and this quarter's draw.",
+      ),
+      TopUpStatus.credited => (
+        StatusTone.warning,
+        'Paid · ${_tickets(n)} not bought',
+        '${ticketOrderReasonText(o?.reason)} The $paid you paid is in your wallet, so you can buy from it.',
+      ),
+      TopUpStatus.failed => (
+        StatusTone.error,
+        'Not completed',
+        '${topUpReasonText(x.reason) ?? 'M-Pesa did not confirm a payment. Usually nothing was taken.'} No ticket was bought.',
+      ),
+      TopUpStatus.unconfirmed => (
+        StatusTone.warning,
+        'Not confirmed yet',
+        'M-Pesa has not confirmed this payment to us, so no ticket was bought. If you got an M-Pesa message for it, '
+            'the money was taken and we credit it to your wallet once we have checked the statement; please do not '
+            'pay again. If no money left your M-Pesa, nothing was paid.',
+      ),
+      TopUpStatus.reversed => (StatusTone.warning, 'Reversed', 'M-Pesa took this payment back.'),
+      TopUpStatus.pending => (StatusTone.pending, 'Waiting for M-Pesa', ''),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) => AppCard(
+    child: SettlementStatusView<TopUp>(
+      flow: flow,
+      pendingText:
+          'Approve the M-Pesa prompt on your phone. Your ticket is bought as soon as M-Pesa confirms the payment, '
+          'usually within a minute.',
+      pendingTextOf: (x) => topUpPendingText(x.stage),
+      describe: _describe,
+      below: (x) => switch (x) {
+        TopUp(
+          status: TopUpStatus.credited,
+          ticketOrder: TicketOrder(status: TicketOrderStatus.bought, :final tickets),
+        ) =>
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final ticket in tickets) ...[
+                TicketStub(ticket: ticket, onTap: () => context.go('/tickets/${ticket.id}')),
+                const SizedBox(height: Space.sm),
+              ],
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(onPressed: () => context.go('/tickets/mine'), child: const Text('All my tickets')),
+              ),
+            ],
+          ),
+        TopUp(status: TopUpStatus.unconfirmed || TopUpStatus.failed) => ReceiptClaimCard(
+          topUp: x,
+          compact: x.status == TopUpStatus.failed,
+          onChanged: flow.refresh,
+        ),
+        _ => null,
+      },
+      doneLabel: 'Done',
+      onDone: flow.reset,
+    ),
+  );
 }
 
 /// The four jackpots, each with when its current draw closes.
