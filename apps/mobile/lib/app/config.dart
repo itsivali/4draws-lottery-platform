@@ -15,10 +15,7 @@ class AppConfig {
     final api = secureUrl(raw.isEmpty && kDebugMode ? 'http://localhost:8080' : raw);
     if (api == null) return null;
     const site = String.fromEnvironment('SITE_URL');
-    return AppConfig(
-      apiBaseUrl: api,
-      siteUrl: secureUrl(site),
-    );
+    return AppConfig(apiBaseUrl: api, siteUrl: secureUrl(site));
   }
 
   /// A web address the app may point at: https, or http on a local host; null otherwise.

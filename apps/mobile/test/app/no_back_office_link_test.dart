@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('no player app code names the back office', () {
     final hits = <String>[];
-    for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+    for (final f in Directory(
+      'lib',
+    ).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
       final src = f.readAsStringSync();
       for (final needle in ['BACKOFFICE_URL', 'backoffice.', 'Open the back office', 'backOfficeUrl']) {
         if (src.contains(needle)) hits.add('${f.path}: $needle');
