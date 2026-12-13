@@ -3,6 +3,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # manual run (Actions → ci → Run workflow): no base to diff against, so every app's jobs run
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -27,7 +29,7 @@ jobs:
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE" 2>/dev/null; then files=$(git ls-files); else files=$(git diff --name-only "$BASE" HEAD); fi
           for app in backoffice mobile; do
             manifest=apps/$app/package.json; [ "$app" = mobile ] && manifest=apps/mobile/pubspec.yaml
-            if [ -f "$manifest" ] && echo "$files" | grep -qE "^apps/$app/|^api/openapi.yaml"; then echo "$app=true" >> "$GITHUB_OUTPUT"; else echo "$app=false" >> "$GITHUB_OUTPUT"; fi
+            if [ -f "$manifest" ] && echo "$files" | grep -qE "^apps/$app/|^api/openapi.yaml|^\.github/workflows/ci\.yml"; then echo "$app=true" >> "$GITHUB_OUTPUT"; else echo "$app=false" >> "$GITHUB_OUTPUT"; fi
           done
 
   go-lint:
