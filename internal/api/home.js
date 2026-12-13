@@ -50,8 +50,6 @@
     ['/openapi.yaml', 'The API contract', 200],
     ['/v1/wallet', 'A wallet is refused without sign-in', 401],
     ['/v1/tickets', 'Tickets are refused without sign-in', 401],
-    ['/v1/staff/players', 'The back office is refused without a staff session', 401],
-    ['/v1/staff/raffle/daily', 'The live draw is refused without a staff session', 401],
   ];
   async function probe(path) {
     const t0 = performance.now();

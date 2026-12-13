@@ -55,7 +55,8 @@ func (h *handlers) staffTwoStepCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m := member(r)
-	if !h.limit(w, r, "staff-2step-code:"+m.ID, 5, time.Minute) {
+	// a six-digit code guessed 5 times a minute would fall within weeks; the hourly cap makes that years
+	if !h.limit(w, r, "staff-2step-code:"+m.ID, 5, time.Minute) || !h.limit(w, r, "staff-2step-code-hour:"+m.ID, 20, time.Hour) {
 		return
 	}
 	if err := h.StaffServices.Members.CompleteTwoStep(r.Context(), m, in.Code); err != nil {
