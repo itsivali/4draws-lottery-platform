@@ -12,7 +12,6 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	spec "github.com/itsivali/4draws-lottery-platform/api"
 	"github.com/itsivali/4draws-lottery-platform/internal/compliance"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 )
@@ -42,10 +41,10 @@ type apiDoc struct {
 	Paths map[string]map[string]any `yaml:"paths"`
 }
 
-// contract is the embedded OpenAPI document, read once.
+// contract is the public part of the embedded OpenAPI document (publicSpec), read once.
 var contract = func() apiDoc {
 	var d apiDoc
-	_ = yaml.Unmarshal(spec.OpenAPI, &d) // the openapi test fails on a document that does not parse
+	_ = yaml.Unmarshal(publicSpec, &d) // the openapi test fails on a document that does not parse
 	return d
 }()
 
@@ -205,11 +204,11 @@ func (h *handlers) homeScript(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(homeJS)
 }
 
-// openAPI serves the contract itself.
+// openAPI serves the public part of the contract (publicSpec).
 func (h *handlers) openAPI(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	_, _ = w.Write(spec.OpenAPI)
+	_, _ = w.Write(publicSpec)
 }
 
 //go:embed home.js

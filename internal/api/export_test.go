@@ -8,3 +8,6 @@ func SetLiveHeartbeat(d time.Duration) (restore func()) {
 	liveHeartbeat = d
 	return func() { liveHeartbeat = old }
 }
+
+// PublicSpec is the contract GET /openapi.yaml serves.
+func PublicSpec() []byte { return publicSpec }

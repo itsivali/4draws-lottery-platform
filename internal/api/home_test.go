@@ -10,7 +10,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	spec "github.com/itsivali/4draws-lottery-platform/api"
 	"github.com/itsivali/4draws-lottery-platform/internal/api"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 )
@@ -51,9 +50,15 @@ func TestHome_ABrowserGetsAPageAboutTheAPI(t *testing.T) {
 	if strings.Contains(csp, "unsafe-eval") || strings.Contains(csp, "script-src 'self' 'unsafe-inline'") || strings.Contains(body, "<script>") {
 		t.Fatalf("an inline or eval'd script is allowed: %q", csp)
 	}
-	for _, want := range []string{"Service status", "Run the checks", "Explore the API", `src="/home.js"`, "/v1/staff/players"} {
+	for _, want := range []string{"Service status", "Run the checks", "Explore the API", `src="/home.js"`, "/v1/tickets"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
+		}
+	}
+	// the back office and the M-Pesa hooks are not advertised
+	for _, never := range []string{"/v1/staff", "/hooks/", "staffBearer", `data-access="Staff"`} {
+		if strings.Contains(body, never) {
+			t.Errorf("the page mentions %q", never)
 		}
 	}
 	if rec.Header().Get("X-Frame-Options") != "DENY" {
@@ -84,11 +89,11 @@ func TestHome_AClientAskingForJSONGetsTheFactsAsJSON(t *testing.T) {
 	}
 }
 
-// The contract the router is tested against is the one served, byte for byte.
-func TestOpenAPI_TheContractIsServedAsWritten(t *testing.T) {
+// What is served is the public part of the contract (publicspec_test.go checks what that leaves out).
+func TestOpenAPI_ThePublicContractIsServed(t *testing.T) {
 	rec := get(t, "/openapi.yaml", "")
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/yaml") ||
-		!bytes.Equal(rec.Body.Bytes(), spec.OpenAPI) || !bytes.HasPrefix(spec.OpenAPI, []byte("openapi: 3.1")) {
+		!bytes.Equal(rec.Body.Bytes(), api.PublicSpec()) || !bytes.HasPrefix(api.PublicSpec(), []byte("openapi: 3.1")) {
 		t.Fatalf("status %d type %q, %d bytes", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
 	}
 }

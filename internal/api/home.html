@@ -110,13 +110,12 @@ footer{color:var(--muted);font-size:14px;margin-top:40px;display:flex;flex-wrap:
   </section>
 
   <h3 id="explore-h">Explore the API</h3>
-  <p class="muted">All {{.Operations}} operations of the contract, by section. <b>Public</b> needs no sign-in; <b>Player</b> needs a player's token; <b>Staff</b> needs a back-office session. The full details are in <a href="{{.Contract}}">openapi.yaml</a>.</p>
+  <p class="muted">All {{.Operations}} operations of the contract, by section. <b>Public</b> needs no sign-in; <b>Player</b> needs a player's token. The full details are in <a href="{{.Contract}}">openapi.yaml</a>.</p>
   <div class="tools" role="group" aria-label="Filter the operations">
     <input type="search" id="q" placeholder="Search paths and descriptions" aria-label="Search operations" autocomplete="off">
     <button type="button" class="chip" data-access="" aria-pressed="true">All</button>
     <button type="button" class="chip" data-access="Public" aria-pressed="false">Public</button>
     <button type="button" class="chip" data-access="Player" aria-pressed="false">Player</button>
-    <button type="button" class="chip" data-access="Staff" aria-pressed="false">Staff</button>
   </div>
   <p class="muted small" id="shown" aria-live="polite"></p>
   <div id="groups">{{range .Groups}}{{if .Ops}}
