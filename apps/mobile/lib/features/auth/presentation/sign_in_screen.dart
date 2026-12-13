@@ -13,7 +13,6 @@ import '../../../core/api/idempotency.dart';
 import '../../../core/auth/session_manager.dart';
 import '../../../core/formatting/phone.dart';
 import '../../../core/widgets/auth_page.dart';
-import '../../../core/widgets/back_office_link.dart';
 import '../../../core/widgets/busy_button.dart';
 import '../../../core/widgets/failure_text.dart';
 import '../../../core/widgets/glow.dart';
@@ -333,7 +332,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(color: c.onHeroMuted),
             ),
-            const BackOfficeLink(onHero: true),
           ],
         ),
         child: form,

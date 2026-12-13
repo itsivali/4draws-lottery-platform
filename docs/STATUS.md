@@ -288,8 +288,8 @@ record of those decisions; where it disagrees with the section above, the sectio
   a wallet that can cover it still pays from the wallet.
 - **Look (owner, 2026-10-28):** colourful, premium and light only, on a white background, in the player apps and the
   back office: the "Sunset" palette (coral primary, violet accents, gold decorative; `design-system/lottery-platform/
-  MASTER.md` v2.1). Dark mode is gone. The web app links to the back office (`BACKOFFICE_URL` dart-define; Render
-  `lottery-web` points at `https://backoffice.tajirika.co.ke`).
+  MASTER.md` v2.1). Dark mode is gone. The player apps no longer link to the back office
+  (removed 2026-12-13; staff open it directly).
 - **Staff (owner, 2026-10-28, ADR 0019; was ADR 0018):** two roles, `admin` (everything, staff management, app
   metrics) and `staff` (every operational queue and the finance dashboard). Staff sign in with email and password
   (temporary ones set by admins, changed at the first sign-in); Google and Apple are optional. admin@4draws.co.ke ("Administrator"; admin@tajirika.co.ke until 2026-11-13, migration 00060) is

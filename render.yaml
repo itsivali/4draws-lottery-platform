@@ -207,14 +207,11 @@ services:
     buildCommand: >-
       if [ ! -x "$HOME/flutter/bin/flutter" ]; then rm -rf "$HOME/flutter" && git clone --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$HOME/flutter"; fi &&
       export PATH="$HOME/flutter/bin:$PATH" && flutter --version && cd apps/mobile && flutter pub get &&
-      flutter build web --release --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=BACKOFFICE_URL="$BACKOFFICE_URL"
+      flutter build web --release --dart-define=API_BASE_URL="$API_BASE_URL"
     staticPublishPath: apps/mobile/build/web
     envVars:
       - key: API_BASE_URL
         value: https://api.4draws.co.ke
-      # the staff back office the web app links to
-      - key: BACKOFFICE_URL
-        value: https://backoffice.4draws.co.ke
     routes:
       - type: rewrite
         source: /*

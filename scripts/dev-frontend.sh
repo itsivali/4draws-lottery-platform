@@ -32,10 +32,10 @@ player_web() {
   if [ "$mode" = --hot ]; then
     echo "Player web app (debug, hot reload: press r in this terminal): http://localhost:$WEB_PORT"
     mise exec -- flutter run -d web-server --web-hostname localhost --web-port "$WEB_PORT" \
-      --dart-define=API_BASE_URL="$API" --dart-define=BACKOFFICE_URL=http://localhost:5173
+      --dart-define=API_BASE_URL="$API"
   else
     echo "Building the player web app (release; a few minutes the first time)..."
-    mise exec -- flutter build web --release --dart-define=API_BASE_URL="$API" --dart-define=BACKOFFICE_URL=http://localhost:5173 >/dev/null
+    mise exec -- flutter build web --release --dart-define=API_BASE_URL="$API" >/dev/null
     echo "Player web app: http://localhost:$WEB_PORT"
     python3 -m http.server "$WEB_PORT" --bind 127.0.0.1 --directory build/web >/dev/null 2>&1
   fi
