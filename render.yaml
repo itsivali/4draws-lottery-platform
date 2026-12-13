@@ -220,6 +220,28 @@ services:
       - path: /*
         name: X-Frame-Options
         value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      # Scripts only from this site, Flutter's engine (gstatic) and Google's and Apple's sign-in; data only to the api. An
+      # injected script cannot run, and could not send a stolen token anywhere else. Checked in a browser on 2026-12-13
+      # with a violation report collector: the landing, sign-in, create-account and policy pages load with none.
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com https://accounts.google.com https://appleid.cdn-apple.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://api.4draws.co.ke https://www.gstatic.com https://fonts.gstatic.com https://accounts.google.com; frame-src https://accounts.google.com https://appleid.apple.com; worker-src 'self' blob:; manifest-src 'self'; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://appleid.apple.com; frame-ancestors 'none'; upgrade-insecure-requests"
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Permissions-Policy
+        value: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()
+      # Google's and Apple's sign-in windows must be able to answer the page that opened them
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin-allow-popups
 
   # The old domain (tajirika.co.ke, www.tajirika.co.ke; custom domains added in the dashboard) sends every path to the
   # same path on https://4draws.co.ke with a 301 (docs/runbooks/domain-cutover.md step 8). Render's redirect rules match
@@ -264,3 +286,21 @@ services:
       - path: /*
         name: X-Robots-Tag
         value: noindex, nofollow
+      # The staff session token lives in this tab's storage: only this site's scripts and Google's sign-in may run, and
+      # data goes only to the api.
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com; connect-src 'self' https://api.4draws.co.ke https://accounts.google.com; frame-src https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Permissions-Policy
+        value: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()
+      # Google's and Apple's sign-in windows must be able to answer the page that opened them
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin-allow-popups

@@ -221,8 +221,10 @@ func (h *handlers) login(w http.ResponseWriter, r *http.Request) {
 	if n, err := identity.NormalizeMSISDN(in.MSISDN); err == nil {
 		key = n
 	}
-	// the per-number budget is what stops password guessing against one account, the per-IP one stops sweeping many
-	if !h.limit(w, r, "login:msisdn:"+key, 10, time.Hour) || !h.limit(w, r, "login:ip:"+h.clientIP(r), 60, time.Hour) {
+	// the per-number budgets are what stop password guessing against one account (10 an hour, and no more than 30 a
+	// day, so a patient guesser gets ~11,000 tries a year rather than ~88,000); the per-IP one stops sweeping many
+	if !h.limit(w, r, "login:msisdn:"+key, 10, time.Hour) || !h.limit(w, r, "login:msisdn:day:"+key, 30, 24*time.Hour) ||
+		!h.limit(w, r, "login:ip:"+h.clientIP(r), 60, time.Hour) {
 		return
 	}
 	t, err := h.Identity.Login(r.Context(), in.MSISDN, in.Password, h.device(r.Context(), in.Device))
