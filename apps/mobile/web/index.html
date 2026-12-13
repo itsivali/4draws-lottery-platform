@@ -202,21 +202,7 @@
     <p style="font-family: system-ui, sans-serif; padding: 16px">The 4draws app needs JavaScript to run. Turn it on, or open the app on Android or iOS.</p>
   </noscript>
 
-  <script>
-    // The root address is the landing; every other path is the app. Old /#/… links from before path URLs still open
-    // the app.
-    (function () {
-      var app = location.pathname !== '/' || location.hash.length > 1;
-      if (app) {
-        var landing = document.getElementById('landing');
-        if (landing) landing.remove();
-        var s = document.createElement('script');
-        s.src = 'flutter_bootstrap.js';
-        s.async = true;
-        document.body.appendChild(s);
-      }
-    })();
-  </script>
+  <script src="boot.js"></script>
   <!-- Sign in with Apple on the web (ADR 0020): Apple's script opens its own window; the app only receives a token. -->
   <script type="text/javascript" src="https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js" async></script>
 </body>

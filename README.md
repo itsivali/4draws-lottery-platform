@@ -106,10 +106,10 @@ The player web app alone, by hand:
 
 ```sh
 cd apps/mobile
-flutter run -d chrome --dart-define=API_BASE_URL=http://localhost:8080 --dart-define=BACKOFFICE_URL=http://localhost:5173
+flutter run -d chrome --dart-define=API_BASE_URL=http://localhost:8080
 ```
 
-`BACKOFFICE_URL` is what the web app's "Staff? Open the back office" link points at; the mobile apps never show it.
+The player apps (web, Android, iOS) carry no link to or address of the staff back office; staff open it directly.
 
 ### 2.3 Mobile apps
 

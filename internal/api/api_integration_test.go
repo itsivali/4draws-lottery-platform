@@ -581,6 +581,38 @@ func TestAPI_LoginGuessingIsStoppedPerNumberAndFailsClosedWithoutValkey(t *testi
 	}
 }
 
+// A patient guesser who waits out each hour still gets no more than 30 tries a day at one number.
+func TestAPI_LoginGuessingIsCappedPerNumberPerDay(t *testing.T) {
+	e := setup(t)
+	s := e.signIn(t)
+	key, err := identity.NormalizeMSISDN(s.msisdn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vk := e.vk.Client(t)
+	hourPassed := func() { // the hourly window lapses; the daily one does not
+		if err := vk.Do(context.Background(), vk.B().Del().Key("rl:login:msisdn:"+key).Build()).Error(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	login := func(pw string) resp {
+		return e.do(t, http.MethodPost, "/v1/auth/login", "", map[string]any{
+			"msisdn": s.msisdn, "email": e.email(), "password": pw, "device": map[string]any{"fingerprint": s.fp, "platform": "android"},
+		})
+	}
+	for i := 1; i <= 30; i++ {
+		if r := login("not the password " + fmt.Sprint(i)); r.Code != http.StatusUnauthorized {
+			t.Fatalf("guess %d = %d, want 401", i, r.Code)
+		}
+		if i%10 == 0 {
+			hourPassed()
+		}
+	}
+	if r := login(strongPassword); r.Code != http.StatusTooManyRequests {
+		t.Fatalf("31st attempt in a day: %d, want 429", r.Code)
+	}
+}
+
 func TestAPI_SignupIsRateLimitedPerNumber(t *testing.T) {
 	e := setup(t)
 	m := e.msisdn()

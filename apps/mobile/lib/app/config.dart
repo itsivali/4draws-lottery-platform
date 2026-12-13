@@ -5,22 +5,17 @@ import 'package:flutter/foundation.dart';
 ///     flutter run --dart-define=API_BASE_URL=http://localhost:8080
 ///     flutter build web --dart-define=API_BASE_URL=https://lottery-api.example
 class AppConfig {
-  const AppConfig({required this.apiBaseUrl, this.backOfficeUrl, this.siteUrl});
+  const AppConfig({required this.apiBaseUrl, this.siteUrl});
 
-  /// Reads `API_BASE_URL` and, for the web app's link to the staff back office, `BACKOFFICE_URL`. Debug builds default
-  /// to the local stack; release builds must name the server (no default production URL is compiled in), and plain
-  /// http is refused outside localhost. A bad back-office address is dropped, never guessed.
+  /// Reads `API_BASE_URL`. Debug builds default to the local stack; release builds must name the server (no default
+  /// production URL is compiled in), and plain http is refused outside localhost. The player apps carry no address of
+  /// the staff back office, so their code never points anyone at it.
   static AppConfig? fromEnvironment() {
     const raw = String.fromEnvironment('API_BASE_URL');
     final api = secureUrl(raw.isEmpty && kDebugMode ? 'http://localhost:8080' : raw);
     if (api == null) return null;
-    const office = String.fromEnvironment('BACKOFFICE_URL');
     const site = String.fromEnvironment('SITE_URL');
-    return AppConfig(
-      apiBaseUrl: api,
-      backOfficeUrl: secureUrl(office.isEmpty && kDebugMode ? 'http://localhost:5173' : office),
-      siteUrl: secureUrl(site),
-    );
+    return AppConfig(apiBaseUrl: api, siteUrl: secureUrl(site));
   }
 
   /// A web address the app may point at: https, or http on a local host; null otherwise.
@@ -33,9 +28,6 @@ class AppConfig {
   }
 
   final Uri apiBaseUrl;
-
-  /// Where the staff back office lives, for the link the web app shows; null when the build names none.
-  final Uri? backOfficeUrl;
 
   /// The public site with the privacy policy, terms, responsible gambling and account deletion pages (`SITE_URL`);
   /// 4draws.co.ke when the build names none.
