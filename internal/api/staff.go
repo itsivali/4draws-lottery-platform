@@ -1322,7 +1322,8 @@ func (h *handlers) staffSignIn(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// 10 an hour and 30 a day per staff email: a password alone cannot be guessed, and the two-step code stands behind it
-		if !h.limit(w, r, "staff-sign-in:email:"+email, 10, time.Hour) || !h.limit(w, r, "staff-sign-in:email:day:"+email, 30, 24*time.Hour) {
+		if !h.limit(w, r, "staff-sign-in:email:"+email, 10, time.Hour) || !h.limit(w, r, "staff-sign-in:email:day:"+email, 30, 24*time.Hour) ||
+			!h.botCheck(w, r, "staff-sign-in") {
 			return
 		}
 		s, err = h.StaffServices.Members.SignInWithPassword(r.Context(), email, in.Password)
@@ -1411,7 +1412,7 @@ func (h *handlers) staffForgotPassword(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-request", "An email address is required", "")
 		return
 	}
-	if !h.limit(w, r, "staff-forgot:email:"+email, 3, time.Hour) {
+	if !h.limit(w, r, "staff-forgot:email:"+email, 3, time.Hour) || !h.botCheck(w, r, "staff-password-forgot") {
 		return
 	}
 	switch err := h.StaffServices.Members.RequestPasswordReset(r.Context(), email); {

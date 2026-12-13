@@ -55,6 +55,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/idempotency"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/mail"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/ratelimit"
+	"github.com/itsivali/4draws-lottery-platform/internal/platform/turnstile"
 	"github.com/itsivali/4draws-lottery-platform/internal/raffle"
 	"github.com/itsivali/4draws-lottery-platform/internal/regulator"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
@@ -195,6 +196,8 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, opts ...Opt
 		DataExport:       dataExport(pool, sh, a.kyc, cfg.Mail),
 		AttestationMode:  c.Attestation.Mode,
 		AttestationWeb:   c.Attestation.Web,
+		Turnstile:        turnstileVerifier(c.Turnstile),
+		TurnstileMode:    c.Turnstile.Mode,
 		SignIn: api.SignInProviders{GoogleClientID: c.SignIn.GoogleClientID, GoogleIOSClientID: c.SignIn.GoogleIOSClientID,
 			AppleClientID: c.SignIn.AppleClientID, AppleBundleID: c.SignIn.AppleBundleID, AndroidPackage: c.SignIn.AndroidPackage},
 	})
@@ -766,4 +769,12 @@ func geo(pool *pgxpool.Pool, clk clock.Clock, header, mode string) *compliance.G
 		return nil
 	}
 	return compliance.NewGeo(pool, clk, compliance.Mode(mode) == compliance.Live)
+}
+
+// turnstileVerifier is the bot check's verifier, or nil when it is off.
+func turnstileVerifier(t config.Turnstile) *turnstile.Verifier {
+	if t.Mode == turnstile.Off || t.Secret == "" {
+		return nil
+	}
+	return turnstile.New(t.Secret, t.Hostnames, "")
 }

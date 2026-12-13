@@ -7,7 +7,7 @@ import (
 
 const (
 	corsAllowMethods  = "GET, POST, PUT, PATCH, DELETE"
-	corsAllowHeaders  = "Authorization, Content-Type, Idempotency-Key"
+	corsAllowHeaders  = "Authorization, Content-Type, Idempotency-Key, X-Turnstile-Token"
 	corsExposeHeaders = "Idempotent-Replay, Retry-After, X-Certificate-SHA256, X-File-SHA256, X-File-Rows, Location"
 	corsMaxAge        = "600"
 )
