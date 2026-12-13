@@ -25,6 +25,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
+      # Without these the deploy loop has nothing to iterate over and the run would pass without deploying anything.
+      - name: Check the Render secrets
+        run: |
+          [ -n "$RENDER_API_KEY" ] || { echo "::error::RENDER_API_KEY is not set on the production environment (docs/ci-secrets.md)"; exit 1; }
+          n=$(echo "$RENDER_API_SERVICE_IDS" | jq -e 'if type == "object" then length else error("not an object") end' 2>/dev/null) \
+            && [ "$n" -gt 0 ] || { echo "::error::RENDER_API_SERVICE_IDS must be a non-empty JSON map of service name to id (docs/ci-secrets.md)"; exit 1; }
+          echo "deploying $n services"
       - name: Resolve the release commit
         id: commit
         run: |
