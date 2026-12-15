@@ -11,6 +11,9 @@ import type { DrawDisplay, PhysicalState, PrintBatch, Selection } from './types'
 
 const id = '01a27950-ba47-7ba9-bc86-10e1f060bf7f'
 
+/** A fetch call's address, whatever form it was given in. */
+const href = (u: string | URL | Request) => (typeof u === 'string' ? u : u instanceof URL ? u.href : u.url)
+
 const batch = (over: Partial<PrintBatch> = {}): PrintBatch => ({
   id: 'b1', draw_id: id, manifest_id: 'm1', manifest_hash: 'a'.repeat(64), version: 1, reference: 'PB-DLY-20261214-V1', slip_count: 6, first_no: 1,
   last_no: 6, slips_per_page: 10, sandbox: true, pdf_sha256: 'b'.repeat(64), pdf_bytes: 4000, pdf_pages: 2, filename: 'PB-DLY-20261214-V1.pdf',
@@ -108,7 +111,7 @@ describe('the draw room', () => {
     await user.type(input, '47')
     await user.click(screen.getByRole('button', { name: 'Submit' }))
     await waitFor(() => {
-      const call = fetch.mock.calls.find(([u, init]) => init?.method === 'POST' && String(u).endsWith('/selections'))
+      const call = fetch.mock.calls.find(([u, init]) => init?.method === 'POST' && href(u).endsWith('/selections'))
       expect(call?.[1]?.body).toBe(JSON.stringify({ number: '001247' }))
       expect(new Headers(call?.[1]?.headers).get('Idempotency-Key')).toBeTruthy()
     })
@@ -127,7 +130,7 @@ describe('the draw room', () => {
     await user.type(await screen.findByLabelText('Confirm the number on the slip'), '000003')
     await user.click(screen.getByRole('button', { name: 'Submit' }))
     await waitFor(() => {
-      expect(fetch.mock.calls.some(([u, init]) => init?.method === 'POST' && String(u).endsWith('/selections/x1/confirm') && init.body === JSON.stringify({ number: '000003' }))).toBe(true)
+      expect(fetch.mock.calls.some(([u, init]) => init?.method === 'POST' && href(u).endsWith('/selections/x1/confirm') && init.body === JSON.stringify({ number: '000003' }))).toBe(true)
     })
   })
 
