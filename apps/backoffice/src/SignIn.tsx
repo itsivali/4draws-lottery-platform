@@ -5,6 +5,7 @@ import { AuthShell } from './components/AuthShell'
 import { rememberCredential } from './credentials'
 import type { Config } from './config'
 import { cancelled, renderGoogle, signInWithDevRealm, type IDToken } from './providers'
+import { BOT_CHECK_HEADER, renderTurnstile, type BotCheckWidget } from './turnstile'
 import type { Me } from './types'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -17,9 +18,11 @@ export interface StaffSession { token: string; expires_at: string; member: Me }
 export interface Providers {
   google: (clientId: string, el: HTMLElement, onToken: (t: IDToken) => void) => Promise<void> | void
   dev: (dev: NonNullable<Config['dev']>) => Promise<IDToken>
+  /** Cloudflare Turnstile, the security check before a password sign-in or a reset link */
+  turnstile?: (siteKey: string, el: HTMLElement, onToken: (t: string | null) => void) => Promise<BotCheckWidget>
 }
 
-const realProviders: Providers = { google: renderGoogle, dev: signInWithDevRealm }
+const realProviders: Providers = { google: renderGoogle, dev: signInWithDevRealm, turnstile: renderTurnstile }
 
 /**
  * The sign-in page: email address and password (ADR 0019), with Google and the local staff realm offered when
@@ -41,12 +44,42 @@ export function SignIn({ config, api, onSignedIn, providers = realProviders, not
   // a forgotten password: the member asks for an emailed link (answered the same whether or not the address is known)
   const [forgot, setForgot] = useState(false)
   const [forgotSent, setForgotSent] = useState(false)
+
+  // the security check (when the build has a site key): a token is good for one request, so each use asks for a new one
+  const check = useRef<HTMLDivElement>(null)
+  const widget = useRef<BotCheckWidget | null>(null)
+  const [botToken, setBotToken] = useState<string | null>(null)
+  const siteKey = config.turnstile?.siteKey
+  useEffect(() => {
+    const el = check.current
+    if (!siteKey || !el || !providers.turnstile) return
+    let gone = false
+    providers.turnstile(siteKey, el, (t) => { if (!gone) setBotToken(t) })
+      .then((w) => { if (gone) w.remove(); else widget.current = w })
+      .catch(() => { if (!gone) setProblem({ title: 'The security check could not load. Check the connection and reload.' }) })
+    return () => { gone = true; widget.current?.remove(); widget.current = null }
+  }, [siteKey, providers])
+  /** The token as a header, used up; or null when the check is on and has not finished (the problem says so). */
+  const spendBotToken = (): Record<string, string> | null => {
+    if (!siteKey) return {}
+    if (!botToken) {
+      setProblem({ title: 'Wait for the security check to finish, then try again.' })
+      return null
+    }
+    const h = { [BOT_CHECK_HEADER]: botToken }
+    setBotToken(null)
+    widget.current?.reset()
+    return h
+  }
+
   const askForLink = async () => {
     if (busy || !email.trim()) return
+    const bot = spendBotToken()
+    if (!bot) return
     setBusy(true)
     setProblem(null)
     try {
-      await api.post('/v1/staff/password/forgot', { email: email.trim() })
+      await api.post('/v1/staff/password/forgot', { email: email.trim() }, undefined, bot)
       setForgotSent(true)
     } catch (e) {
       if (e instanceof ProblemError && e.status === 503) setProblem({ title: 'Password reset by email is not set up.', detail: 'An administrator can give you a temporary password.' })
@@ -60,6 +93,9 @@ export function SignIn({ config, api, onSignedIn, providers = realProviders, not
   const running = useRef(false)
   const exchange = async (provider: string, body: () => Promise<Record<string, string>>) => {
     if (running.current) return
+    // only a password sign-in is checked: Google's own sign-in already proves a person
+    const bot = provider === 'password' ? spendBotToken() : {}
+    if (!bot) return
     running.current = true
     setBusy(true)
     setProblem(null)
@@ -72,7 +108,7 @@ export function SignIn({ config, api, onSignedIn, providers = realProviders, not
         return
       }
       try {
-        const s = await api.post<StaffSession>('/v1/staff/session', { provider, ...b })
+        const s = await api.post<StaffSession>('/v1/staff/session', { provider, ...b }, undefined, bot)
         if (provider === 'password') rememberCredential(b.email ?? '', b.password ?? '', s.member.name || undefined)
         onSignedIn(s)
       } catch (e) {
@@ -150,6 +186,7 @@ export function SignIn({ config, api, onSignedIn, providers = realProviders, not
                 </div>
               )
             ) : null}
+            {siteKey ? <div ref={check} className="min-h-[65px]" aria-label="Security check" /> : null}
             <Button type="submit" size="lg" className="mt-1 h-12 w-full rounded-full text-base" disabled={busy || !email.trim() || !password}>
               <KeyRound aria-hidden="true" /> {busy ? 'Signing in…' : 'Sign in'}
             </Button>

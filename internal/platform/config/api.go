@@ -47,6 +47,38 @@ type API struct {
 
 	// Attestation configures server-side device attestation.
 	Attestation Attestation
+
+	// Turnstile is the bot check on sign-up, sign-in and password resets (off when unset).
+	Turnstile Turnstile
+}
+
+// Turnstile is Cloudflare Turnstile: TURNSTILE_SECRET_KEY (a secret), TURNSTILE_MODE (off, record or require; record
+// when only the secret is set, so the apps can ship before it is required) and TURNSTILE_HOSTNAMES (the pages the
+// widget may run on; empty accepts any of the widget's own hostnames).
+type Turnstile struct {
+	Secret    string
+	Mode      string
+	Hostnames []string
+}
+
+func loadTurnstile() (Turnstile, error) {
+	t := Turnstile{Secret: strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")), Mode: strings.TrimSpace(os.Getenv("TURNSTILE_MODE"))}
+	for h := range strings.SplitSeq(os.Getenv("TURNSTILE_HOSTNAMES"), ",") {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			t.Hostnames = append(t.Hostnames, h)
+		}
+	}
+	switch {
+	case t.Mode == "" && t.Secret == "":
+		t.Mode = "off"
+	case t.Mode == "":
+		t.Mode = "record"
+	case !slices.Contains([]string{"off", "record", "require"}, t.Mode):
+		return Turnstile{}, errors.New("config: TURNSTILE_MODE must be off, record or require")
+	case t.Mode != "off" && t.Secret == "":
+		return Turnstile{}, errors.New("config: TURNSTILE_MODE " + t.Mode + " needs TURNSTILE_SECRET_KEY")
+	}
+	return t, nil
 }
 
 // SignIn holds the client ids the player apps request Google and Apple ID tokens for, which are the audiences the API
@@ -324,6 +356,9 @@ func loadAPI() (API, error) {
 		return API{}, err
 	}
 	if a.Attestation, err = loadAttestation(); err != nil {
+		return API{}, err
+	}
+	if a.Turnstile, err = loadTurnstile(); err != nil {
 		return API{}, err
 	}
 	for _, g := range []struct{ name, val string }{{"KYC_API_URL", a.KYCURL}} {

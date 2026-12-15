@@ -197,7 +197,8 @@ func (h *handlers) signup(w http.ResponseWriter, r *http.Request) {
 	if n, err := identity.NormalizeMSISDN(in.MSISDN); err == nil {
 		key = n
 	}
-	if !h.limit(w, r, "signup:ip:"+h.clientIP(r), 10, time.Hour) || !h.limit(w, r, "signup:msisdn:"+key, 5, 24*time.Hour) {
+	if !h.limit(w, r, "signup:ip:"+h.clientIP(r), 10, time.Hour) || !h.limit(w, r, "signup:msisdn:"+key, 5, 24*time.Hour) ||
+		!h.botCheck(w, r, "signup") {
 		return
 	}
 	created, ok := h.signupRecords(w, r, in.declaredJSON, in.ageJSON)
@@ -224,7 +225,7 @@ func (h *handlers) login(w http.ResponseWriter, r *http.Request) {
 	// the per-number budgets are what stop password guessing against one account (10 an hour, and no more than 30 a
 	// day, so a patient guesser gets ~11,000 tries a year rather than ~88,000); the per-IP one stops sweeping many
 	if !h.limit(w, r, "login:msisdn:"+key, 10, time.Hour) || !h.limit(w, r, "login:msisdn:day:"+key, 30, 24*time.Hour) ||
-		!h.limit(w, r, "login:ip:"+h.clientIP(r), 60, time.Hour) {
+		!h.limit(w, r, "login:ip:"+h.clientIP(r), 60, time.Hour) || !h.botCheck(w, r, "login") {
 		return
 	}
 	t, err := h.Identity.Login(r.Context(), in.MSISDN, in.Password, h.device(r.Context(), in.Device))
@@ -299,7 +300,7 @@ func (h *handlers) forgotPassword(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, http.StatusBadRequest, "invalid-email", "An email address is required", "")
 		return
 	}
-	if !h.limit(w, r, "forgot:email:"+email, 3, time.Hour) {
+	if !h.limit(w, r, "forgot:email:"+email, 3, time.Hour) || !h.botCheck(w, r, "password-forgot") {
 		return
 	}
 	if err := h.Identity.RequestPasswordReset(r.Context(), email); err != nil {
@@ -427,7 +428,8 @@ func (h *handlers) ssoSignup(w http.ResponseWriter, r *http.Request) {
 	if n, err := identity.NormalizeMSISDN(in.MSISDN); err == nil {
 		key = n
 	}
-	if !h.limit(w, r, "signup:ip:"+h.clientIP(r), 10, time.Hour) || !h.limit(w, r, "signup:msisdn:"+key, 5, 24*time.Hour) {
+	if !h.limit(w, r, "signup:ip:"+h.clientIP(r), 10, time.Hour) || !h.limit(w, r, "signup:msisdn:"+key, 5, 24*time.Hour) ||
+		!h.botCheck(w, r, "signup") {
 		return
 	}
 	created, ok := h.signupRecords(w, r, in.declaredJSON, in.ageJSON)

@@ -3,6 +3,8 @@
 export interface Config {
   apiBaseUrl: string
   google?: { clientId: string }
+  /** Cloudflare Turnstile's site key (public): with it, password sign-in and reset links need the security check */
+  turnstile?: { siteKey: string }
   /** the local staff realm (Keycloak in compose); never set in a deployed build */
   dev?: { authority: string; clientId: string }
 }
@@ -22,6 +24,7 @@ export function loadConfig(env: Record<string, string | undefined> = import.meta
   if (!apiBaseUrl || !secure(apiBaseUrl)) return null
   const c: Config = { apiBaseUrl }
   if (env.VITE_GOOGLE_CLIENT_ID) c.google = { clientId: env.VITE_GOOGLE_CLIENT_ID }
+  if (env.VITE_TURNSTILE_SITE_KEY) c.turnstile = { siteKey: env.VITE_TURNSTILE_SITE_KEY }
   if (env.VITE_DEV_OIDC_AUTHORITY && env.VITE_DEV_OIDC_CLIENT_ID) {
     if (!secure(env.VITE_DEV_OIDC_AUTHORITY)) return null
     c.dev = { authority: env.VITE_DEV_OIDC_AUTHORITY, clientId: env.VITE_DEV_OIDC_CLIENT_ID }

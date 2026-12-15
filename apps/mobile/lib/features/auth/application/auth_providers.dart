@@ -1,12 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/security/bot_check.dart';
 import '../data/auth_repository.dart';
 import '../data/provider_sign_in.dart';
 import '../data/sign_in_providers.dart';
 
 final authRepositoryProvider = Provider<AuthRepository>(
-  (ref) => AuthRepository(ref.watch(apiClientProvider), ref.watch(deviceIdentityProvider)),
+  (ref) => AuthRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(deviceIdentityProvider),
+    botCheck: ref.watch(botCheckProvider),
+  ),
 );
 
 /// Which of Google and Apple the API offers. When the API cannot be asked, none: the phone-and-password form is

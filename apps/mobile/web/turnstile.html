@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Security check · 4draws</title>
+  <!-- Cloudflare Turnstile for the apps (sign-up, sign-in, password reset). The web app shows this page in a frame and
+       the Android and iOS apps in a web view; it hands the token back with postMessage or the TurnstileChannel. -->
+  <link rel="stylesheet" href="turnstile.css">
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=fourDrawsTurnstileReady" async defer></script>
+  <script src="turnstile.js"></script>
+</head>
+<body>
+  <div id="w"></div>
+</body>
+</html>

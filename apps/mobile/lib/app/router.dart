@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/auth/session_manager.dart';
+import '../core/security/bot_check.dart';
 import '../core/widgets/inline_banner.dart';
 import '../features/account/presentation/account_screen.dart';
 import '../features/account/presentation/closure_screen.dart';
@@ -108,6 +109,7 @@ GoRouterPageBuilder _page(GoRouterWidgetBuilder build) =>
 final routerProvider = Provider<GoRouter>((ref) {
   final session = ref.watch(sessionManagerProvider);
   final router = GoRouter(
+    navigatorKey: ref.watch(rootNavigatorKeyProvider),
     initialLocation: '/home',
     refreshListenable: Listenable.merge([session.status, session.mustChangePassword]),
     redirect: (context, state) =>

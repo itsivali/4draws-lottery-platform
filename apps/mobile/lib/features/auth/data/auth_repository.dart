@@ -4,15 +4,24 @@ import '../../../core/api/idempotency.dart';
 import '../../../core/api/parse.dart';
 import '../../../core/auth/session_manager.dart';
 import '../../../core/platform/device_attestation.dart';
+import '../../../core/security/bot_check.dart';
 import 'provider_sign_in.dart';
 import 'sign_in_providers.dart';
 
 class AuthRepository {
-  const AuthRepository(this._api, this._device, {this._attestation = const NoDeviceAttestation()});
+  const AuthRepository(
+    this._api,
+    this._device, {
+    this._attestation = const NoDeviceAttestation(),
+    this._botCheck = const NoBotCheck(),
+  });
 
   final ApiClient _api;
   final DeviceIdentity _device;
   final DeviceAttestation _attestation;
+
+  /// The security check shown before sign-up, sign-in and password-reset requests (Cloudflare Turnstile).
+  final BotCheck _botCheck;
 
   /// Creates an account. A new account gives its names and national ID number (owner, 2026-10-30): stored, and verified
   /// before the first withdrawal.
@@ -25,12 +34,15 @@ class AuthRepository {
   }) => _credentials('/v1/auth/signup', msisdn, password, idempotencyKey, email: email, identity: identity);
 
   /// Asks for a password-reset link to be emailed. The API answers the same whether or not the address has an account.
-  Future<void> forgotPassword({required String email, required String idempotencyKey}) => _api.post(
-    '/v1/auth/password/forgot',
-    idempotencyKey: idempotencyKey,
-    authenticated: false,
-    body: {'email': email},
-  );
+  Future<void> forgotPassword({required String email, required String idempotencyKey}) async {
+    await _api.post(
+      '/v1/auth/password/forgot',
+      idempotencyKey: idempotencyKey,
+      authenticated: false,
+      headers: await _botHeaders(),
+      body: {'email': email},
+    );
+  }
 
   /// Sets a new password from the token in an emailed link.
   Future<void> resetPassword({required String token, required String password, required String idempotencyKey}) =>
@@ -72,6 +84,8 @@ class AuthRepository {
       path,
       idempotencyKey: key,
       authenticated: false,
+      // creating an account is checked; signing in with a Google or Apple identity already proves a person
+      headers: msisdn != null ? await _botHeaders() : null,
       body: {
         'id_token': t.idToken,
         'nonce': t.nonce,
@@ -95,6 +109,7 @@ class AuthRepository {
       path,
       idempotencyKey: key,
       authenticated: false,
+      headers: await _botHeaders(),
       body: {
         'msisdn': msisdn,
         'email': ?email,
@@ -122,6 +137,12 @@ class AuthRepository {
     } on ApiFailure {
       return const {};
     }
+  }
+
+  /// The security check's token as a header, or none (no check in this build, or the person closed it).
+  Future<Map<String, String>?> _botHeaders() async {
+    final token = await _botCheck.token();
+    return token == null ? null : {botCheckHeader: token};
   }
 }
 

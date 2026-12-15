@@ -139,7 +139,7 @@ paths:
         `adult_declaration: true` (ADR 0029): 400 `age-required` without them, 400 `invalid-date-of-birth` for a date
         that is not one, 403 `underage` under 18 on today's date in Nairobi. No account is created when refused.
       security: []
-      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TurnstileToken" }]
       requestBody:
         required: true
         content:
@@ -164,7 +164,7 @@ paths:
       summary: Sign in with phone number and password
       description: Every failure to authenticate is the same 401, so responses do not reveal which numbers have accounts.
       security: []
-      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TurnstileToken" }]
       requestBody:
         required: true
         content:
@@ -236,7 +236,7 @@ paths:
         private. The link opens the web app's reset page (`/reset-password?token=…`) and works for 30 minutes. 503
         when the api has no web-app address configured (staff set a temporary password instead).
       security: []
-      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TurnstileToken" }]
       requestBody:
         required: true
         content:
@@ -248,6 +248,7 @@ paths:
               properties:
                 email: { type: string, format: email }
       responses:
+        "403": { $ref: "#/components/responses/BotCheck" }
         "202": { description: "If the address has an account, an email is on its way" }
         "400": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
@@ -468,6 +469,7 @@ paths:
         rate limits as a password sign-up apply.
       security: []
       parameters:
+        - { $ref: "#/components/parameters/TurnstileToken" }
         - { $ref: "#/components/parameters/IdempotencyKey" }
         - { $ref: "#/components/parameters/Provider" }
       requestBody:
@@ -1457,7 +1459,7 @@ paths:
         client and carry the nonce given here (Apple: its SHA-256). The first sign-in binds the provider identity to
         the member invited with the token's verified email address; later ones use that binding. Sessions end 12 hours
         after sign-in or after 30 idle minutes.
-      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TurnstileToken" }]
       requestBody:
         required: true
         content:
@@ -1540,7 +1542,7 @@ paths:
         No session needed. Always answers 202, whether or not the address belongs to a member, so the staff list stays
         private. The link opens the back office's /reset-password page and works for 30 minutes. 503 when the api has
         no SMTP server or back-office address configured (an administrator sets a temporary password instead).
-      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TurnstileToken" }]
       requestBody:
         required: true
         content:
@@ -1551,6 +1553,7 @@ paths:
               properties:
                 email: { type: string, format: email }
       responses:
+        "403": { $ref: "#/components/responses/BotCheck" }
         "202": { description: "If the address is a member's, an email is on its way" }
         "400": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
@@ -6054,6 +6057,14 @@ components:
       scheme: bearer
       description: A back-office session token (`stf_…`) from `POST /v1/staff/session`, opened with a Google or Apple ID token of an invited member (ADR 0018). Roles are read from the member on every request.
   parameters:
+    TurnstileToken:
+      name: X-Turnstile-Token
+      in: header
+      required: false
+      description: >-
+        The token of Cloudflare's Turnstile widget, shown just before this request. Required when the API's
+        TURNSTILE_MODE is require (otherwise checked and logged, or ignored); a token is good for one request.
+      schema: { type: string, maxLength: 2048 }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -6083,6 +6094,11 @@ components:
       required: true
       schema: { type: string, enum: [google, apple] }
   responses:
+    BotCheck:
+      description: The Turnstile check failed or was missing (problem type bot-check), or another refusal of this operation.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     Problem:
       description: RFC 7807 problem details
       content:

@@ -49,8 +49,13 @@ class ApiClient {
   Future<ApiResponse> get(String path, {Map<String, String>? query, bool authenticated = true}) =>
       _send('GET', path, query: query, authenticated: authenticated);
 
-  Future<ApiResponse> post(String path, {required String idempotencyKey, Object? body, bool authenticated = true}) =>
-      _send('POST', path, body: body, idempotencyKey: idempotencyKey, authenticated: authenticated);
+  Future<ApiResponse> post(
+    String path, {
+    required String idempotencyKey,
+    Object? body,
+    bool authenticated = true,
+    Map<String, String>? headers,
+  }) => _send('POST', path, body: body, idempotencyKey: idempotencyKey, authenticated: authenticated, headers: headers);
 
   Future<ApiResponse> put(String path, {required String idempotencyKey, Object? body}) =>
       _send('PUT', path, body: body, idempotencyKey: idempotencyKey, authenticated: true);
@@ -109,14 +114,15 @@ class ApiClient {
     Object? body,
     String? idempotencyKey,
     required bool authenticated,
+    Map<String, String>? headers,
   }) async {
     var token = authenticated ? await _tokens.accessToken() : null;
     if (authenticated && token == null) throw const SessionEndedFailure();
-    var res = await _once(method, path, query, body, idempotencyKey, token);
+    var res = await _once(method, path, query, body, idempotencyKey, token, headers);
     if (res.statusCode == 401 && token != null) {
       token = await _tokens.refreshAfterRejection(token);
       if (token == null) throw const SessionEndedFailure();
-      res = await _once(method, path, query, body, idempotencyKey, token);
+      res = await _once(method, path, query, body, idempotencyKey, token, headers);
       if (res.statusCode == 401) throw const SessionEndedFailure();
     }
     return _decode(res);
@@ -128,12 +134,14 @@ class ApiClient {
     Map<String, String>? query,
     Object? body,
     String? idempotencyKey,
-    String? token,
-  ) async {
+    String? token, [
+    Map<String, String>? headers,
+  ]) async {
     // the base URL may carry a path (a reverse proxy's prefix): the route is appended to it, never swapped for it
     final prefix = baseUrl.path.endsWith('/') ? baseUrl.path.substring(0, baseUrl.path.length - 1) : baseUrl.path;
     final req = http.Request(method, baseUrl.replace(path: '$prefix$path', queryParameters: query));
     req.headers['Accept'] = 'application/json, application/problem+json';
+    if (headers != null) req.headers.addAll(headers);
     if (token != null) req.headers['Authorization'] = 'Bearer $token';
     if (idempotencyKey != null) req.headers['Idempotency-Key'] = idempotencyKey;
     if (body != null) {

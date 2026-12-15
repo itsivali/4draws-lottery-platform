@@ -9,6 +9,8 @@ permissions:
 env:
   # Unset (the default) builds an app that refuses to start without a server: no URL is ever guessed.
   API_BASE_URL: ${{ vars.MOBILE_API_BASE_URL }}
+  # Cloudflare Turnstile's site key (public). Unset builds an app that sends no token (fine while the API only records).
+  TURNSTILE_SITE_KEY: ${{ vars.MOBILE_TURNSTILE_SITE_KEY }}
 concurrency:
   group: mobile-${{ github.ref }}
   cancel-in-progress: true
@@ -76,9 +78,9 @@ jobs:
           name=()
           if [ "$IS_TAG" = "true" ]; then name=(--build-name="${TAG#v}"); fi
           flutter pub get
-          flutter build appbundle --release --build-number="$BUILD_NUMBER" "${name[@]}" --dart-define=API_BASE_URL="$API_BASE_URL"
+          flutter build appbundle --release --build-number="$BUILD_NUMBER" "${name[@]}" --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY"
           if [ "$IS_TAG" != "true" ]; then
-            flutter build apk --release --build-number="$BUILD_NUMBER" --dart-define=API_BASE_URL="$API_BASE_URL"
+            flutter build apk --release --build-number="$BUILD_NUMBER" --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY"
           fi
       - name: Forget the key
         if: always()
@@ -106,6 +108,6 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           flutter pub get
-          flutter build ios --release --no-codesign --build-number="$BUILD_NUMBER" --build-name="${TAG#v}" --dart-define=API_BASE_URL="$API_BASE_URL"
+          flutter build ios --release --no-codesign --build-number="$BUILD_NUMBER" --build-name="${TAG#v}" --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: ios, path: apps/mobile/build/ios/iphoneos/Runner.app }

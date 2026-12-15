@@ -25,6 +25,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/idempotency"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/ratelimit"
+	"github.com/itsivali/4draws-lottery-platform/internal/platform/turnstile"
 	"github.com/itsivali/4draws-lottery-platform/internal/rg"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
 	"github.com/itsivali/4draws-lottery-platform/internal/tickets"
@@ -84,6 +85,10 @@ type Deps struct {
 	DataExport *dataexport.Service
 	// Health is the public health report behind the status page; nil answers 503.
 	Health *Health
+	// Turnstile checks the bot-check tokens of sign-ups, sign-ins and password resets; TurnstileMode is
+	// TURNSTILE_MODE (off, record or require; nil or off checks nothing).
+	Turnstile     *turnstile.Verifier
+	TurnstileMode string
 }
 
 // The limit every client address has on everything this API serves, before any route's own: a flood from one
