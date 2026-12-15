@@ -72,6 +72,9 @@ var (
 	ErrAlreadySigned = errors.New("draws: this official has already signed this step")
 	ErrOfficial      = errors.New("draws: an official's name is required")
 	ErrNoPoolRule    = errors.New("draws: no pool rule in force")
+	// ErrMethod: the step belongs to the other selection method (a physical draw is never drawn from drand, and a drand
+	// draw has no slips).
+	ErrMethod = errors.New("draws: this step is not part of the draw's selection method")
 )
 
 // Beacon fetches verified drand rounds, and verifies stored ones again (offline) for the reconciliation.
@@ -93,6 +96,7 @@ type Service struct {
 	keys   *crypto.Keyring
 	beacon Beacon
 	ledger Ledger
+	env    Environment // sandbox or live, for physical draws (nil: sandbox)
 }
 
 // NewService returns a Service.
@@ -202,14 +206,14 @@ func (s *Service) Schedule(ctx context.Context) error {
 		return err
 	})
 	each("frozen", func(d store.DrawsDraw) error {
-		if now.Before(s.roundTime(d)) {
+		if d.SelectionMethod == MethodPhysical || now.Before(s.roundTime(d)) { // a physical draw waits for its ceremony
 			return nil
 		}
 		_, err := s.voidAndRerun(ctx, d.ID, "", "not signed by two officials before the drand round")
 		return err
 	})
 	each("signed", func(d store.DrawsDraw) error {
-		if now.Before(s.roundTime(d)) {
+		if d.SelectionMethod == MethodPhysical || now.Before(s.roundTime(d)) {
 			return nil
 		}
 		_, err := s.Conduct(ctx, d.ID)
@@ -291,6 +295,9 @@ func (s *Service) freezeTx(ctx context.Context, tx pgx.Tx, d store.DrawsDraw, no
 	if err := LockPeriod(ctx, tx, d.DrawType, d.PeriodStart, true); err != nil {
 		return false, err
 	}
+	if d.SelectionMethod == MethodPhysical {
+		return s.freezePhysical(ctx, tx, d, now)
+	}
 	tickets, err := q.PeriodTickets(ctx, store.PeriodTicketsParams{DrawType: d.DrawType, PeriodStart: d.PeriodStart})
 	if err != nil {
 		return false, err
@@ -308,32 +315,9 @@ func (s *Service) freezeTx(ctx context.Context, tx pgx.Tx, d store.DrawsDraw, no
 	if _, err := q.InsertEntries(ctx, rows); err != nil {
 		return false, err
 	}
-	cutoff := Cutoff(d.PeriodEnd)
-	rule, err := q.PoolRuleAt(ctx, store.PoolRuleAtParams{DrawType: d.DrawType, At: cutoff})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, ErrNoPoolRule
-	} else if err != nil {
-		return false, err
-	}
-	// the jackpot as it stands, less what tickets and funding added after the cut-off (they belong to the next
-	// period); money another draw has reserved is already out of it
-	current, err := q.AccountBalance(ctx, ledger.PoolAccount(d.DrawType))
+	rule, f, err := s.reserve(ctx, tx, d)
 	if err != nil {
 		return false, err
-	}
-	late, err := q.CreditsSince(ctx, store.CreditsSinceParams{DrawType: d.DrawType, Since: cutoff})
-	if err != nil {
-		return false, err
-	}
-	f := Figures(max(current-late, 0), rule.PayoutBps, rule.CompanyBps)
-	if reserve := f.PrizeFund + f.CompanyShare; reserve > 0 {
-		j, err := ledger.PrizeReservation(d.ID, d.DrawType, reserve)
-		if err != nil {
-			return false, err
-		}
-		if _, err := s.ledger.Post(ctx, tx, j); err != nil {
-			return false, err
-		}
 	}
 	seed := make([]byte, 32)
 	if _, err := rand.Read(seed); err != nil {
@@ -353,6 +337,39 @@ func (s *Service) freezeTx(ctx context.Context, tx pgx.Tx, d store.DrawsDraw, no
 		CompanyShareKes: &f.CompanyShare, ID: d.ID})
 }
 
+// reserve fixes the draw's jackpot figures under the pool rule in force at its cut-off and reserves the prize fund and
+// the company share: the jackpot as it stands, less what tickets and funding added after the cut-off (they belong to
+// the next period); money another draw has reserved is already out of it.
+func (s *Service) reserve(ctx context.Context, tx pgx.Tx, d store.DrawsDraw) (store.DrawsPoolRule, PoolFigures, error) {
+	q := store.New(tx)
+	cutoff := Cutoff(d.PeriodEnd)
+	rule, err := q.PoolRuleAt(ctx, store.PoolRuleAtParams{DrawType: d.DrawType, At: cutoff})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return rule, PoolFigures{}, ErrNoPoolRule
+	} else if err != nil {
+		return rule, PoolFigures{}, err
+	}
+	current, err := q.AccountBalance(ctx, ledger.PoolAccount(d.DrawType))
+	if err != nil {
+		return rule, PoolFigures{}, err
+	}
+	late, err := q.CreditsSince(ctx, store.CreditsSinceParams{DrawType: d.DrawType, Since: cutoff})
+	if err != nil {
+		return rule, PoolFigures{}, err
+	}
+	f := Figures(max(current-late, 0), rule.PayoutBps, rule.CompanyBps)
+	if reserve := f.PrizeFund + f.CompanyShare; reserve > 0 {
+		j, err := ledger.PrizeReservation(d.ID, d.DrawType, reserve)
+		if err != nil {
+			return rule, PoolFigures{}, err
+		}
+		if _, err := s.ledger.Post(ctx, tx, j); err != nil {
+			return rule, PoolFigures{}, err
+		}
+	}
+	return rule, f, nil
+}
+
 func seedAAD(drawID string) []byte { return []byte("draws.seed:" + drawID) }
 
 func strPtr(s string) *string { return &s }
@@ -367,10 +384,12 @@ func lock(ctx context.Context, q *store.Queries, id string) (store.DrawsDraw, er
 }
 
 // attestation is what an official's sign-off commits to: the step, the draw and everything fixed about it so far.
-func attestation(step, official string, d store.DrawsDraw) string {
+// A physical draw's authorisation also commits to the manifest and the print batch in the drum (extra).
+func attestation(step, official string, d store.DrawsDraw, extra ...string) string {
 	fields := []string{step, d.ID, d.DrawType, d.PeriodStart.Format(time.DateOnly), d.PeriodEnd.Format(time.DateOnly), deref(d.EntryListHash),
 		deref(d.SeedCommit), strconv.FormatInt(derefInt(d.BeaconRound), 10), deref(d.CertificateHash), official,
 		strconv.FormatInt(derefInt(d.PoolBaseKes), 10), strconv.FormatInt(derefInt(d.PrizeFundKes), 10), strconv.FormatInt(derefInt(d.CompanyShareKes), 10)}
+	fields = append(fields, extra...)
 	sum := sha256.Sum256([]byte(strings.Join(fields, "|")))
 	return hex.EncodeToString(sum[:])
 }
@@ -390,8 +409,8 @@ func derefInt(p *int64) int64 {
 }
 
 // signoff records one official's step and reports how many different officials have signed it.
-func signoff(ctx context.Context, q *store.Queries, step, official string, d store.DrawsDraw, now time.Time) (int, error) {
-	err := q.InsertSignoff(ctx, store.InsertSignoffParams{DrawID: d.ID, Step: step, Official: official, Signature: attestation(step, official, d), SignedAt: now})
+func signoff(ctx context.Context, q *store.Queries, step, official string, d store.DrawsDraw, now time.Time, extra ...string) (int, error) {
+	err := q.InsertSignoff(ctx, store.InsertSignoffParams{DrawID: d.ID, Step: step, Official: official, Signature: attestation(step, official, d, extra...), SignedAt: now})
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
 		return 0, ErrAlreadySigned
@@ -414,6 +433,9 @@ func (s *Service) Sign(ctx context.Context, drawID, official string) (Draw, erro
 		d, err := lock(ctx, q, drawID)
 		if err != nil {
 			return err
+		}
+		if d.SelectionMethod != MethodDrand {
+			return ErrMethod
 		}
 		if d.Status != "frozen" {
 			return ErrState
@@ -442,6 +464,9 @@ func (s *Service) Void(ctx context.Context, drawID, official, reason string) (Dr
 	if strings.TrimSpace(official) == "" || strings.TrimSpace(reason) == "" {
 		return Draw{}, ErrOfficial
 	}
+	if d, err := store.New(s.pool).GetDraw(ctx, drawID); err == nil && d.SelectionMethod != MethodDrand {
+		return Draw{}, ErrMethod // a physical draw is cancelled by two officials (CancelPhysical)
+	}
 	return s.voidAndRerun(ctx, drawID, official, reason)
 }
 
@@ -460,7 +485,7 @@ func (s *Service) voidAndRerun(ctx context.Context, drawID, official, reason str
 		if err != nil {
 			return err
 		}
-		if official != "" {
+		if official != "" && d.SelectionMethod == MethodDrand {
 			if !now.Before(s.roundTime(d)) {
 				return ErrTooLate
 			}
@@ -468,27 +493,7 @@ func (s *Service) voidAndRerun(ctx context.Context, drawID, official, reason str
 				return err
 			}
 		}
-		if err := q.VoidDraw(ctx, store.VoidDrawParams{Reason: &reason, At: now, ID: d.ID}); err != nil {
-			return err
-		}
-		if reserved := derefInt(d.PrizeFundKes) + derefInt(d.CompanyShareKes); reserved > 0 {
-			j, err := ledger.PrizeReservationRelease(d.ID, d.DrawType, reserved)
-			if err != nil {
-				return err
-			}
-			if _, err := s.ledger.Post(ctx, tx, j); err != nil {
-				return err
-			}
-		}
-		if rerun, err = q.InsertRerun(ctx, store.InsertRerunParams{DrawType: d.DrawType, PeriodStart: d.PeriodStart,
-			PeriodEnd: d.PeriodEnd, RerunOf: &d.ID, At: now}); err != nil {
-			return err
-		}
-		r, err := q.LockDraw(ctx, rerun)
-		if err != nil {
-			return err
-		}
-		_, err = s.freezeTx(ctx, tx, r, now, 0)
+		rerun, err = s.voidTx(ctx, tx, d, now, reason)
 		return err
 	})
 	if err != nil {
@@ -496,6 +501,35 @@ func (s *Service) voidAndRerun(ctx context.Context, drawID, official, reason str
 	}
 	slog.WarnContext(ctx, "draw voided and re-run", "draw", drawID, "rerun", rerun, "reason", reason, "official", official)
 	return s.Get(ctx, rerun)
+}
+
+// voidTx voids a frozen or signed draw, releases what it reserved and re-runs it as a new draw of the same period and
+// method, frozen at once. It returns the re-run's id.
+func (s *Service) voidTx(ctx context.Context, tx pgx.Tx, d store.DrawsDraw, now time.Time, reason string) (string, error) {
+	q := store.New(tx)
+	if err := q.VoidDraw(ctx, store.VoidDrawParams{Reason: &reason, At: now, ID: d.ID}); err != nil {
+		return "", err
+	}
+	if reserved := derefInt(d.PrizeFundKes) + derefInt(d.CompanyShareKes); reserved > 0 {
+		j, err := ledger.PrizeReservationRelease(d.ID, d.DrawType, reserved)
+		if err != nil {
+			return "", err
+		}
+		if _, err := s.ledger.Post(ctx, tx, j); err != nil {
+			return "", err
+		}
+	}
+	rerun, err := q.InsertRerun(ctx, store.InsertRerunParams{DrawType: d.DrawType, PeriodStart: d.PeriodStart,
+		PeriodEnd: d.PeriodEnd, RerunOf: &d.ID, SelectionMethod: d.SelectionMethod, At: now})
+	if err != nil {
+		return "", err
+	}
+	r, err := q.LockDraw(ctx, rerun)
+	if err != nil {
+		return "", err
+	}
+	_, err = s.freezeTx(ctx, tx, r, now, 0)
+	return rerun, err
 }
 
 // Certificate is the public record of a conducted draw: everything needed to recompute the winning tickets. It names
@@ -660,6 +694,9 @@ func (s *Service) Conduct(ctx context.Context, drawID string) (Draw, error) {
 	} else if err != nil {
 		return Draw{}, err
 	}
+	if d.SelectionMethod != MethodDrand {
+		return Draw{}, ErrMethod
+	}
 	if d.Status != "signed" || d.BeaconRound == nil {
 		return Draw{}, ErrState
 	}
@@ -755,6 +792,10 @@ func (s *Service) certify(ctx context.Context, q *store.Queries, d store.DrawsDr
 // Approve records an official's approval of a conducted draw. The second different official approves it: the awarded
 // prizes become owed to the winners, the company takes its share, and what could not be awarded returns to the jackpot.
 func (s *Service) Approve(ctx context.Context, drawID, official string) (Draw, error) {
+	return s.approve(ctx, drawID, official, MethodDrand)
+}
+
+func (s *Service) approve(ctx context.Context, drawID, official, method string) (Draw, error) {
 	if strings.TrimSpace(official) == "" {
 		return Draw{}, ErrOfficial
 	}
@@ -764,6 +805,9 @@ func (s *Service) Approve(ctx context.Context, drawID, official string) (Draw, e
 		if err != nil {
 			return err
 		}
+		if d.SelectionMethod != method {
+			return ErrMethod
+		}
 		if d.Status != "conducted" {
 			return ErrState
 		}
@@ -772,8 +816,17 @@ func (s *Service) Approve(ctx context.Context, drawID, official string) (Draw, e
 			return err
 		}
 		n, err := signoff(ctx, q, "approve", official, d, now)
-		if err != nil || n < Officials {
+		if err != nil {
 			return err
+		}
+		if method == MethodPhysical {
+			if err := record(ctx, tx, official, "draws.physical_approved", "draw", d.ID, map[string]any{"certificate_hash": deref(d.CertificateHash),
+				"approvals": n}); err != nil {
+				return err
+			}
+		}
+		if n < Officials {
+			return nil
 		}
 		results, err := q.Results(ctx, d.ID)
 		if err != nil {

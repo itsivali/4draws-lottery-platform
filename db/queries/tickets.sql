@@ -34,18 +34,32 @@ ON CONFLICT (ticket_number) DO NOTHING
 RETURNING id;
 
 -- name: InsertTicketDraw :exec
-INSERT INTO tickets.ticket_draws (ticket_id, draw_type, period_start, period_end) VALUES ($1, $2, $3, $4);
+-- entry_no is the draw-entry number of a physical draw (ADR 0060), NULL for a drand draw (numbered at its freeze)
+INSERT INTO tickets.ticket_draws (ticket_id, draw_type, period_start, period_end, entry_no)
+VALUES (sqlc.arg(ticket_id), sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(period_end), sqlc.narg(entry_no));
+
+-- name: AllocateEntryNos :one
+-- takes n draw-entry numbers of a period atomically (the counter's row lock orders concurrent purchases): the
+-- numbers are last_no - n + 1 .. last_no, never handed out again
+INSERT INTO draws.entry_counters AS c (draw_type, period_start, last_no)
+VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(n)::int)
+ON CONFLICT (draw_type, period_start) DO UPDATE SET last_no = c.last_no + EXCLUDED.last_no
+RETURNING last_no;
 
 -- name: TicketsBoughtOn :one
 SELECT count(*)::int FROM tickets.tickets WHERE user_id = $1 AND purchase_date = $2 AND status = 'paid';
 
 -- name: EnsureOpenDraw :exec
-INSERT INTO draws.draws (draw_type, period_start, period_end, created_at, updated_at)
-VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(period_end), sqlc.arg(at), sqlc.arg(at))
+-- the draw takes the selection method in force for its type (ADR 0060); it never changes afterwards
+INSERT INTO draws.draws (draw_type, period_start, period_end, selection_method, created_at, updated_at)
+VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(period_end),
+        coalesce((SELECT m.method FROM draws.method_rules m WHERE m.draw_type = sqlc.arg(draw_type)
+                  ORDER BY m.created_at DESC, m.id DESC LIMIT 1), 'drand'),
+        sqlc.arg(at), sqlc.arg(at))
 ON CONFLICT (draw_type, period_start) WHERE status <> 'voided' DO NOTHING;
 
 -- name: LiveDrawStatus :one
-SELECT id, status, period_end, frozen_at FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided';
+SELECT id, status, period_end, frozen_at, selection_method FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided';
 
 -- name: TicketRow :one
 SELECT t.id, t.user_id, t.ticket_number, t.purchase_id, t.price_kes, t.status, t.created_at, t.purchase_date,
@@ -84,17 +98,21 @@ UPDATE tickets.tickets SET status = 'refunded', refunded_at = sqlc.arg(at), refu
 WHERE id = sqlc.arg(id) AND status = 'paid';
 
 -- name: TicketParticipation :many
--- a ticket's four draws: the live (or, if every one was voided, the latest) draw of each period, and its prize there
+-- a ticket's four draws: the live (or, if every one was voided, the latest) draw of each period, its entry number
+-- there (a physical draw's from payment, a drand draw's from its freeze) and its prize. A physical draw's prizes show
+-- only once two officials have approved them (ADR 0060).
 SELECT p.draw_type, p.period_start, p.period_end,
        coalesce(d.id::text, '')::text AS draw_id, coalesce(d.status, 'scheduled')::text AS draw_status,
-       coalesce(e.entry_no, 0)::int AS entry_no, coalesce(r.prize_rank, 0)::int AS prize_rank,
-       coalesce(r.amount_kes, 0)::bigint AS prize_kes
+       coalesce(d.selection_method, 'drand')::text AS selection_method,
+       coalesce(e.entry_no, p.entry_no, 0)::int AS entry_no, coalesce(m.number_width, 0)::int AS number_width,
+       coalesce(r.prize_rank, 0)::int AS prize_rank, coalesce(r.amount_kes, 0)::bigint AS prize_kes
 FROM tickets.ticket_draws p
-LEFT JOIN LATERAL (SELECT x.id, x.status FROM draws.draws x
+LEFT JOIN LATERAL (SELECT x.id, x.status, x.selection_method FROM draws.draws x
                    WHERE x.draw_type = p.draw_type AND x.period_start = p.period_start
                    ORDER BY (x.status = 'voided'), x.created_at DESC LIMIT 1) d ON true
 LEFT JOIN draws.draw_entries e ON e.draw_id = d.id AND e.ticket_id = p.ticket_id
-LEFT JOIN draws.draw_results r ON r.entry_id = e.id
+LEFT JOIN draws.manifests m ON m.draw_id = d.id
+LEFT JOIN draws.draw_results r ON r.entry_id = e.id AND (d.selection_method = 'drand' OR d.status IN ('approved','paid'))
 WHERE p.ticket_id = $1
 ORDER BY array_position(ARRAY['daily','weekly','monthly','quarterly'], p.draw_type);
 

@@ -6,6 +6,12 @@
 // prize fund and each prize, and that every winning ticket is the algorithm's pick.
 //
 //	go run ./tools/verifier draw -certificate cert.json -hash HEX [-entries entries.jsonl]
+//
+// A physical draw's certificate (ADR 0060) is recognised by its selection_method: the verifier then checks that its
+// records agree (manifest, print batch, two-official confirmations, prizes, one prize per player); give it the
+// manifest file and the slip PDF to check those too. It cannot check the paper itself.
+//
+//	go run ./tools/verifier draw -certificate cert.json -hash HEX [-manifest manifest.txt] [-pdf batch.pdf]
 package main
 
 import (
@@ -26,5 +32,5 @@ func run(args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "draw" {
 		return runDraw(args[1:], out)
 	}
-	return errors.New("usage: verifier draw -certificate cert.json [-hash HEX] [-entries entries.jsonl]")
+	return errors.New("usage: verifier draw -certificate cert.json [-hash HEX] [-entries entries.jsonl] [-manifest manifest.txt] [-pdf batch.pdf]")
 }

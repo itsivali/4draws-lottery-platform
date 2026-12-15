@@ -34,6 +34,8 @@ type drawJSON struct {
 	PeriodStart     string          `json:"period_start"`
 	PeriodEnd       string          `json:"period_end"`
 	Status          string          `json:"status"`
+	SelectionMethod string          `json:"selection_method"`
+	Reference       string          `json:"reference"`
 	FreezeAt        time.Time       `json:"freeze_at"`
 	Entries         int             `json:"entries"`
 	EntryListHash   *string         `json:"entry_list_hash"`
@@ -60,7 +62,7 @@ func optStr(s string) *string {
 }
 
 func toDrawJSON(d draws.Draw) drawJSON {
-	out := drawJSON{ID: d.ID, Type: d.Type, PeriodStart: d.PeriodStart, PeriodEnd: d.PeriodEnd, Status: d.Status, FreezeAt: d.FreezeAt,
+	out := drawJSON{ID: d.ID, Type: d.Type, PeriodStart: d.PeriodStart, PeriodEnd: d.PeriodEnd, Status: d.Status, SelectionMethod: d.SelectionMethod, Reference: d.Reference, FreezeAt: d.FreezeAt,
 		Entries: d.Entries, EntryListHash: optStr(d.EntryListHash), SeedCommit: optStr(d.SeedCommit), DrandRoundAt: d.RoundAt,
 		RevealedSeed: optStr(d.RevealedSeed), Beacon: json.RawMessage("null"), CertificateHash: optStr(d.CertificateHash),
 		VoidedReason: optStr(d.VoidedReason), RerunOf: optStr(d.RerunOf),
@@ -126,6 +128,9 @@ func (h *handlers) listDraws(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+	for i := range page.Draws {
+		page.Draws[i] = page.Draws[i].Public() // a physical draw's results wait for its approval (ADR 0060)
+	}
 	httpx.WriteJSON(w, http.StatusOK, drawPageJSON(page))
 }
 
@@ -153,7 +158,7 @@ func (h *handlers) getDraw(w http.ResponseWriter, r *http.Request) {
 	d, err := h.Draws.Get(r.Context(), chi.URLParam(r, "id"))
 	switch {
 	case err == nil:
-		httpx.WriteJSON(w, http.StatusOK, toDrawJSON(d))
+		httpx.WriteJSON(w, http.StatusOK, toDrawJSON(d.Public()))
 	case errors.Is(err, draws.ErrNotFound):
 		drawNotFound(w)
 	default:

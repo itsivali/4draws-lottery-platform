@@ -44,10 +44,17 @@ const (
 	// JackpotManager records and reverses manual jackpot funding (ADR 0044). It is granted on its own: admins do not
 	// hold it implicitly, and nobody grants it to themselves.
 	JackpotManager Role = "jackpot_manager"
+	// DrawOfficial runs physical draws (ADR 0060): verifies manifests, prints and reconciles slips, prepares the drum,
+	// authorises, records and confirms selections, resolves exceptions and approves results. Every step that needs two
+	// people takes two different draw officials. Granted on its own: admins do not hold it implicitly.
+	DrawOfficial Role = "draw_official"
+	// Auditor reads physical draws' records (manifests, print batches, selections, approvals, verification) and changes
+	// nothing.
+	Auditor Role = "auditor"
 )
 
 // AllRoles lists every role, in the order the back office shows them.
-var AllRoles = []Role{Admin, Staff, JackpotManager}
+var AllRoles = []Role{Admin, Staff, JackpotManager, DrawOfficial, Auditor}
 
 // Password rules for staff, on top of the common-password list in package password: longer than players' (the back
 // office moves money), never the member's own email address.
