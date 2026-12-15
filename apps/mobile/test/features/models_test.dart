@@ -43,6 +43,24 @@ void main() {
     expect(js.last.jackpotKes, 420000);
   });
 
+  test('the jackpot board says how a ticket is shared out, and an older server that does not is still read', () {
+    final board = JackpotBoard.fromJson(JsonObject(jackpotBoardJson()));
+    expect(board.explainsSplit, isTrue);
+    expect(board.jackpots.map((j) => j.perTicketKes), [5, 3, 2, 1]);
+    final t = board.ticket!;
+    expect((t.priceKes, t.charityKes, t.companyKes), (50, 15, 24));
+    expect(t.charityKes + t.companyKes + board.jackpots.fold<int>(0, (a, j) => a + j.perTicketKes!), t.priceKes);
+    final old = JackpotBoard.fromJson(
+      JsonObject({
+        'jackpots': [
+          for (final j in jackpotsJson()) {...j}..removeWhere((k, _) => k.endsWith('_bps') || k == 'per_ticket_kes'),
+        ],
+      }),
+    );
+    expect(old.explainsSplit, isFalse);
+    expect(old.jackpots.first.perTicketKes, isNull);
+  });
+
   test('a won draw counts toward what the ticket has won', () {
     final json = ticketJson();
     (json['draws']! as List<Map<String, Object?>>)[0] = {

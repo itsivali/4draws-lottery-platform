@@ -210,6 +210,21 @@ func (c Config) Split() ledger.Split {
 	return ledger.Split{Daily: c.DailyKES, Weekly: c.WeeklyKES, Monthly: c.MonthlyKES, Quarterly: c.QuarterlyKES, Operator: c.OperatorKES, Charity: c.CharityKES}
 }
 
+// PoolKES is what one ticket adds to a draw type's jackpot (0 for an unknown type).
+func (c Config) PoolKES(drawType string) int64 {
+	switch drawType {
+	case "daily":
+		return c.DailyKES
+	case "weekly":
+		return c.WeeklyKES
+	case "monthly":
+		return c.MonthlyKES
+	case "quarterly":
+		return c.QuarterlyKES
+	}
+	return 0
+}
+
 // MaxNumberAttempts is how many numbers a ticket may draw before giving up. Each hour has 2^35 (about 34 billion)
 // numbers, so even with ten thousand tickets in one hour a collision is a one-in-three-million event, and eight in a
 // row are impossible in practice (ADR 0059).

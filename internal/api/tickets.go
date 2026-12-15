@@ -265,12 +265,41 @@ func (h *handlers) publicJackpots(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+	rules, err := h.Draws.PoolRulesInForce(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	// How a ticket is shared out, so players can see where the jackpots come from. Absent only before a ticket
+	// configuration exists.
+	var cfg *tickets.Config
+	if h.Tickets != nil {
+		c, _, err := h.Tickets.Current(r.Context(), "")
+		if err != nil && !errors.Is(err, tickets.ErrNoConfig) {
+			internalError(w, err)
+			return
+		} else if err == nil {
+			cfg = &c
+		}
+	}
 	out := make([]map[string]any, 0, len(up))
 	for _, u := range up {
-		out = append(out, map[string]any{"draw_type": u.DrawType, "jackpot_kes": bal[u.DrawType], "draw_id": nullable(u.DrawID),
-			"period_start": u.PeriodStart, "period_end": u.PeriodEnd, "closes_at": u.ClosesAt, "drawn_at": u.DrawnAt, "entries": u.Entries})
+		j := map[string]any{"draw_type": u.DrawType, "jackpot_kes": bal[u.DrawType], "draw_id": nullable(u.DrawID),
+			"period_start": u.PeriodStart, "period_end": u.PeriodEnd, "closes_at": u.ClosesAt, "drawn_at": u.DrawnAt, "entries": u.Entries}
+		if cfg != nil {
+			j["per_ticket_kes"] = cfg.PoolKES(u.DrawType)
+		}
+		if rule, ok := rules[u.DrawType]; ok {
+			j["payout_bps"], j["company_bps"] = rule.PayoutBps, rule.CompanyBps
+		}
+		out = append(out, j)
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"jackpots": out})
+	body := map[string]any{"jackpots": out}
+	if cfg != nil {
+		body["ticket"] = map[string]any{"price_kes": cfg.PriceKES, "charity_kes": cfg.CharityKES, "company_kes": cfg.OperatorKES,
+			"config_version": cfg.Version}
+	}
+	httpx.WriteJSON(w, http.StatusOK, body)
 }
 
 // POST /v1/plays: the wheel is gone; old app builds are told to update.

@@ -32,6 +32,7 @@ import '../application/tickets_providers.dart';
 import '../domain/purchase_eligibility.dart';
 import '../domain/ticket_models.dart';
 import 'purchase_status_panel.dart';
+import 'jackpot_split.dart';
 import 'ticket_copy.dart';
 import 'widgets/ticket_stub.dart';
 
@@ -291,7 +292,7 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
                       value: jackpots,
                       what: 'the jackpots',
                       onRetry: () => ref.invalidate(jackpotsProvider),
-                      data: (list) => _Jackpots(jackpots: list),
+                      data: (board) => _Jackpots(board: board),
                     ),
                     const SizedBox(height: Space.lg),
                     PurchaseStatusPanel(
@@ -439,9 +440,9 @@ class _MpesaPurchaseStatus extends StatelessWidget {
 
 /// The four jackpots, each with when its current draw closes.
 class _Jackpots extends StatelessWidget {
-  const _Jackpots({required this.jackpots});
+  const _Jackpots({required this.board});
 
-  final List<Jackpot> jackpots;
+  final JackpotBoard board;
 
   @override
   Widget build(BuildContext context) {
@@ -457,7 +458,7 @@ class _Jackpots extends StatelessWidget {
             spacing: Space.lg,
             runSpacing: Space.md,
             children: [
-              for (final j in jackpots)
+              for (final j in board.jackpots)
                 SizedBox(
                   width: 140,
                   child: MergeSemantics(
@@ -469,13 +470,17 @@ class _Jackpots extends StatelessWidget {
                           formatKes(j.jackpotKes),
                           style: t.titleLarge?.copyWith(color: c.onHero, fontWeight: FontWeight.w700),
                         ),
-                        Text('closes ${formatEat(j.closesAt)}', style: t.bodySmall?.copyWith(color: c.onHeroMuted)),
+                        Text(
+                          jackpotSubline(j, formatEat(j.closesAt)),
+                          style: t.bodySmall?.copyWith(color: c.onHeroMuted),
+                        ),
                       ],
                     ),
                   ),
                 ),
             ],
           ),
+          if (board.explainsSplit) ...[const SizedBox(height: Space.sm), JackpotSplitLink(board: board, onHero: true)],
         ],
       ),
     );

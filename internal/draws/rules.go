@@ -112,3 +112,23 @@ func InsertPoolRule(ctx context.Context, tx pgx.Tx, now time.Time, r PoolRule, o
 			"company_bps": out.CompanyBps, "weights": out.Weights, "effective_from": out.EffectiveFrom, "reason": reason}})
 	return out, err
 }
+
+// PoolRulesInForce is the pool rule version in force now for each draw type that has one.
+func (s *Service) PoolRulesInForce(ctx context.Context) (map[string]PoolRule, error) {
+	now, err := s.clk.Now(ctx, s.pool)
+	if err != nil {
+		return nil, err
+	}
+	q := store.New(s.pool)
+	out := make(map[string]PoolRule, len(Types))
+	for _, t := range Types {
+		r, err := q.PoolRuleAt(ctx, store.PoolRuleAtParams{DrawType: t, At: now})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		out[t] = toRule(r)
+	}
+	return out, nil
+}

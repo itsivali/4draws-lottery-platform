@@ -23,6 +23,7 @@ import '../../draws/application/draws_providers.dart';
 import '../../draws/presentation/draws_screen.dart';
 import '../../status/operating_status.dart';
 import '../../tickets/application/tickets_providers.dart';
+import '../../tickets/presentation/jackpot_split.dart';
 import '../../tickets/presentation/ticket_copy.dart';
 import '../../wallet/application/wallet_providers.dart';
 
@@ -269,10 +270,10 @@ class _TicketsCard extends ConsumerWidget {
         value: jackpots,
         what: 'the jackpots',
         onRetry: () => ref.invalidate(jackpotsProvider),
-        data: (list) => Column(
+        data: (board) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final j in list)
+            for (final j in board.jackpots)
               MergeSemantics(
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: Space.sm),
@@ -289,12 +290,13 @@ class _TicketsCard extends ConsumerWidget {
                           Text(formatKes(j.jackpotKes), style: t.titleMedium),
                         ],
                       ),
-                      Text('closes ${formatEat(j.closesAt)}', style: t.bodySmall?.copyWith(color: c.inkMuted)),
+                      Text(jackpotSubline(j, formatEat(j.closesAt)), style: t.bodySmall?.copyWith(color: c.inkMuted)),
                     ],
                   ),
                 ),
               ),
-            const SizedBox(height: Space.md),
+            JackpotSplitLink(board: board),
+            const SizedBox(height: Space.sm),
             FilledButton.icon(
               onPressed: () => context.go('/tickets'),
               icon: const Icon(Icons.confirmation_number_rounded),
