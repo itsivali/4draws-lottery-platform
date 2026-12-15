@@ -17,7 +17,7 @@ void main() {
       expect(html, contains('not yet licensed'), reason: 'the service status is stated on every page');
       expect(html, contains('4 DRAWS TICKET LTD'), reason: "the operator's legal name");
       expect(html, isNot(contains('TO CONFIRM')), reason: 'no open items');
-      expect(html, contains('Effective 11 November 2026'));
+      expect(html, matches(RegExp(r'Version \d+\.\d+ · Effective \d{1,2} [A-Z][a-z]+ 20\d\d')), reason: 'a version and the date it took effect');
       expect(html, isNot(contains('<script')), reason: 'readable without JavaScript');
       for (final other in slugs) {
         expect(html, contains('href="/$other/"'), reason: 'links to /$other/');

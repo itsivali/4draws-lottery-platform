@@ -18,8 +18,9 @@ Everything below happens in the back office under **Raffle → Live draw**, on t
 
 ## Before the first physical draw (once)
 1. Grant `draw_official` to the officials and `auditor` to the display account (Staff page).
-2. Have the draw rules, including how each exception is resolved (below), approved by the owner and, where the
-   licence requires it, the regulator. Publish the player-facing rules.
+2. The draw rules, including how each exception is resolved (below), were approved by the owner on 2026-12-15
+   (ADR 0060). Where the licence requires it, submit them to the regulator before the first physical draw. The
+   player-facing rules are in the Terms (clause 8).
 3. Prepare: an A4 printer under the officials' control, a guillotine or scissors, a transparent lockable drum (or a
    bag) big enough to mix the largest draw's slips, tamper-evident envelopes and seals, a camera recording the
    room, a shredder, and a locked place to keep evidence.
@@ -98,7 +99,7 @@ Raise one in the draw room (*Raise an exception*) for anything that is not a cle
 held at once: **keep the slip, do not draw another**. Record what happened, who was present and where the evidence is
 kept. A different official resolves it with one of:
 
-| Case | Usual resolution (subject to the approved draw rules) |
+| Case | Resolution (draw rules approved by the owner, 2026-12-15) |
 |---|---|
 | Illegible or damaged number, no matching entry, slip of another draw, misprinted | *Selection invalidated* (if a record was made) or *Repeat the selection*: the slip goes in the evidence envelope; draw again for the same prize. |
 | A number already drawn, or two slips with the same number | *Hold the draw*, inspect the remaining slips on camera; if a duplicate is confirmed, *Cancel the draw*: the batch was not what was approved. |
