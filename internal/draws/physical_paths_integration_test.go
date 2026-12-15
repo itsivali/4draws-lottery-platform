@@ -201,6 +201,10 @@ func TestPhysical_ALiveCertificateTheOverdueReportAndTheRegisterOfAnOpenDraw(t *
 	if st := must(e.svc.PhysicalState(ctx, open.ID))(t); st.Manifest != nil || len(st.Positions) != 0 {
 		t.Fatal("an open draw has no manifest or positions yet")
 	}
+	up := must(e.svc.Upcoming(ctx))(t)
+	if up[0].SelectionMethod != draws.MethodPhysical || up[1].SelectionMethod != draws.MethodDrand {
+		t.Fatalf("upcoming %+v", up)
+	}
 
 	e.clk.Set(nairobi(2026, 12, 15, 0, 6))
 	e.schedule(t)
