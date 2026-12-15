@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.4.0...v1.5.0) (2026-12-15)
+
+
+### Features
+
+* **backoffice:** the split calculator takes percentages and works out the shillings ([#49](https://github.com/itsivali/4draws-lottery-platform/issues/49)) ([c58f161](https://github.com/itsivali/4draws-lottery-platform/commit/c58f161f3852f0105cc3208970f5cd6f2d8edb5d))
+* **mobile:** players see what each ticket adds to each jackpot ([#48](https://github.com/itsivali/4draws-lottery-platform/issues/48)) ([e74b1be](https://github.com/itsivali/4draws-lottery-platform/commit/e74b1be272cd5eab34d8fa1b73f008081a6fc54d))
+
+
+### Bug Fixes
+
+* **deps:** semver 6.3.2 in the back office's build tools ([#50](https://github.com/itsivali/4draws-lottery-platform/issues/50)) ([27a9fd8](https://github.com/itsivali/4draws-lottery-platform/commit/27a9fd8563e23f24b3389abae77c77e2dc0bae6b))
+
 ## [1.4.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.3.0...v1.4.0) (2026-12-15)
 
 
