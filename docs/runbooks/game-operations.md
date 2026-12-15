@@ -100,3 +100,8 @@ own back office:
 
 In sandbox mode admins also have **Practice draw** (picks winners from the tickets, pays nothing) and **Draw now** for
 the daily draw (closes it early; sign within ten minutes; later tickets enter tomorrow's daily draw).
+
+The steps above are for **drand** draws. A draw type an admin has set to **physical** (ADR 0060) shows its own panel
+instead: manifest, print batches, drum preparation, authorisation, the full-screen draw room where a presenter's
+slips are recorded and confirmed by two draw officials, and approval. Follow [physical-draws.md](physical-draws.md).
+The practice draw is not offered for physical draws: rehearse them with paper in sandbox.

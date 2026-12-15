@@ -24,6 +24,11 @@ The *Staff* page shows who has set it up. **A lost or replaced phone:** another 
 again at their next sign-in. Nobody can reset their own. The keys are encrypted with `DATA_KEYS`, so losing those
 keys means every member sets up two-step again (an admin resets each, or the lockout steps below).
 
+**Roles granted on their own** (no other role implies them, admin included; nobody changes their own roles): *Jackpot
+manager* (ADR 0044) records jackpot funding; *Draw official* (ADR 0060) runs physical draws; *Auditor* reads physical
+draws' records and verifies them, and suits the venue's public display. A member may hold only these (choose "Only
+the roles ticked below"). Grant draw official to at least two people: every two-person step needs two of them.
+
 The back office shows each member by **name**, never by email address: an invite needs a name, a member without one
 (the bootstrap admin, say) is asked for it right after their first sign-in, anyone can change their own from the
 account menu (*Change name*), and an admin can rename a member on the *Staff* page. Every change is audited

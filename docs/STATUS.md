@@ -18,6 +18,12 @@ company-heavy split (ADR 0058); ticket numbers that carry the hour they were iss
 each ticket's four draws (ADR 0059). Mail is sent from `noreply@4draws.co.ke` (verified in Resend); `support@`,
 `privacy@` and `admin@4draws.co.ke` are mailboxes on Safaricom's mail server, each forwarded to the owner.
 
+**Physical draws (ADR 0060, branch `feat/physical-draw`, not yet merged):** a draw type can be set to presenter-led
+physical draws: entry numbers at payment, a hashed manifest, slip PDFs, print batches with two-official counts and
+replacements, drum preparation, two-official authorisation, a draw room where one official records each announced
+slip and another confirms it, exceptions, a physical certificate and verifier, roles `draw_official` and `auditor`.
+Every draw type stays **drand** until an admin switches it; see docs/runbooks/physical-draws.md before doing so.
+
 **Live on Render** (`main`, deployed on every merge; operating mode **sandbox**, Daraja **sandbox**, KES 50 minimum
 top-up): the API at https://api.4draws.co.ke, the player web app at https://4draws.co.ke and the back office at
 https://backoffice.4draws.co.ke.

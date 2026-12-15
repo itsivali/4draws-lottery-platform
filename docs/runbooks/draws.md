@@ -1,7 +1,12 @@
 # Runbook: draws
 
 Daily, weekly, monthly and quarterly draws (phase 4, `docs/checkpoints/phase-4.md`). The worker runs the schedule every
-5 minutes; officials sign and approve with `lotteryctl` (back office later).
+5 minutes; officials sign and approve with `lotteryctl` or the back office (Raffle → Live draw).
+
+Each draw has a **selection method**, fixed when it opens (ADR 0060). This runbook is for **drand** draws, where the
+server picks the winners from a sealed seed and a public drand round. **Physical** draws, where a presenter draws
+printed slips and two officials record each, follow [physical-draws.md](physical-draws.md): the steps below (sign,
+the drand round, conduct, void) refuse a physical draw.
 
 ## Every morning
 
