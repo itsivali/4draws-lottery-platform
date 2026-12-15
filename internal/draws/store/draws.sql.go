@@ -1621,6 +1621,18 @@ func (q *Queries) ManifestOf(ctx context.Context, drawID string) (DrawsManifest,
 	return i, err
 }
 
+const methodInForce = `-- name: MethodInForce :one
+SELECT coalesce((SELECT m.method FROM draws.method_rules m WHERE m.draw_type = $1 ORDER BY m.created_at DESC, m.id DESC LIMIT 1), 'drand')::text
+`
+
+// the selection method a draw of this type takes when it opens now (ADR 0060): the latest rule, or drand
+func (q *Queries) MethodInForce(ctx context.Context, drawType string) (string, error) {
+	row := q.db.QueryRow(ctx, methodInForce, drawType)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const methodRules = `-- name: MethodRules :many
 SELECT id, draw_type, method, reason, created_by, created_at FROM draws.method_rules ORDER BY created_at DESC, id DESC
 `

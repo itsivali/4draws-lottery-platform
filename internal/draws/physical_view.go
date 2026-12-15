@@ -126,6 +126,9 @@ func (s *Service) PhysicalState(ctx context.Context, drawID string) (Physical, e
 		pending := false
 		for _, x := range out.Selections {
 			pending = pending || x.Status == "pending"
+			if x.Status == "pending" && x.Rank != nil {
+				out.CurrentRank = *x.Rank // the prize whose slip is being confirmed is still the one being drawn
+			}
 		}
 		out.CanComplete = row.Status == "signed" && out.Session != nil && out.Session.Status == "live" && !pending &&
 			(winners >= len(ranks) || winners >= out.Players)

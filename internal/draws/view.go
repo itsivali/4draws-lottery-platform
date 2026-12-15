@@ -270,12 +270,25 @@ func (s *Service) Upcoming(ctx context.Context) ([]Upcoming, error) {
 	out := make([]Upcoming, 0, len(Types))
 	for _, t := range Types {
 		start, end, _ := Period(t, today)
+		if t == "daily" {
+			// after an early daily draw (sandbox, ADR 0053) tickets enter the next day's: show that one, as purchases do
+			if start, end, err = DailyPeriodFrom(today, func(start time.Time) (*time.Time, time.Time, bool, error) {
+				d, err := q.LiveDraw(ctx, store.LiveDrawParams{DrawType: "daily", PeriodStart: start})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil, time.Time{}, false, nil
+				}
+				return d.FrozenAt, d.PeriodEnd, err == nil, err
+			}); err != nil {
+				return nil, err
+			}
+		}
 		u := Upcoming{DrawType: t, PeriodStart: start.Format(time.DateOnly), PeriodEnd: end.Format(time.DateOnly),
 			ClosesAt: Cutoff(end), DrawnAt: at(end.AddDate(0, 0, 1), roundAt)}
-		u.SelectionMethod = MethodDrand
 		if d, err := q.LiveDraw(ctx, store.LiveDrawParams{DrawType: t, PeriodStart: start}); err == nil {
 			u.DrawID, u.SelectionMethod = d.ID, d.SelectionMethod
 		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		} else if u.SelectionMethod, err = q.MethodInForce(ctx, t); err != nil { // not open yet: the method it will take
 			return nil, err
 		}
 		n, err := q.PeriodTicketCount(ctx, store.PeriodTicketCountParams{DrawType: t, PeriodStart: start})
