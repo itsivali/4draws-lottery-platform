@@ -6250,7 +6250,8 @@ components:
         period_start: { type: string, format: date }
         period_end: { type: string, format: date }
         closes_at: { type: string, format: date-time }
-        drawn_at: { type: string, format: date-time }
+        drawn_at: { type: string, format: date-time, description: "The planned 09:00 drand round (drand draws). A physical draw is drawn at its ceremony." }
+        selection_method: { type: string, enum: [drand, physical] }
         entries: { type: integer }
     DrawPage:
       type: object

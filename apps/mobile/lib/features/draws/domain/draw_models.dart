@@ -56,6 +56,8 @@ class Draw {
     required this.status,
     required this.freezeAt,
     required this.entries,
+    this.selectionMethod = 'drand',
+    this.reference,
     this.entryListHash,
     this.seedCommit,
     this.drandRound,
@@ -80,6 +82,8 @@ class Draw {
     status: DrawStatus.values.byName(j.str('status')),
     freezeAt: j.instant('freeze_at'),
     entries: j.integer('entries'),
+    selectionMethod: j.strOrNull('selection_method') ?? 'drand',
+    reference: j.strOrNull('reference'),
     entryListHash: j.strOrNull('entry_list_hash'),
     seedCommit: j.strOrNull('seed_commit'),
     drandRound: j.intOrNull('drand_round'),
@@ -108,6 +112,15 @@ class Draw {
   final int entries;
   final String? entryListHash;
   final String? seedCommit;
+
+  /// drand (the server picks the winners from a sealed seed and a public beacon) or physical (a presenter draws
+  /// printed slips; two officials record each). Older servers send none: drand.
+  final String selectionMethod;
+
+  /// The official reference printed on slips and certificates: DLY-20261215.
+  final String? reference;
+
+  bool get physical => selectionMethod == 'physical';
   final int? drandRound;
   final DateTime? drandRoundAt;
   final String? revealedSeed;
