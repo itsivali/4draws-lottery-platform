@@ -10,7 +10,7 @@ final ticketsRepositoryProvider = Provider<TicketsRepository>((ref) => TicketsRe
 final ticketConfigProvider = FutureProvider<TicketConfig>((ref) => ref.watch(ticketsRepositoryProvider).config());
 
 /// The four jackpots and their current draws (public).
-final jackpotsProvider = FutureProvider<JackpotBoard>((ref) => ref.watch(ticketsRepositoryProvider).jackpots());
+final jackpotsProvider = FutureProvider<List<Jackpot>>((ref) => ref.watch(ticketsRepositoryProvider).jackpots());
 
 /// The player's latest tickets (the first page).
 final myTicketsProvider = FutureProvider<TicketPage>((ref) => ref.watch(ticketsRepositoryProvider).mine());

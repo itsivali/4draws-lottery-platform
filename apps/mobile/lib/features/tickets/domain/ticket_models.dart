@@ -208,8 +208,6 @@ class Jackpot {
     required this.entries,
     this.drawId,
     this.perTicketKes,
-    this.payoutBps,
-    this.companyBps,
   });
 
   factory Jackpot.fromJson(JsonObject j) => Jackpot(
@@ -222,8 +220,6 @@ class Jackpot {
     entries: j.integer('entries'),
     drawId: j.strOrNull('draw_id'),
     perTicketKes: j.intOrNull('per_ticket_kes'),
-    payoutBps: j.intOrNull('payout_bps'),
-    companyBps: j.intOrNull('company_bps'),
   );
 
   final DrawType type;
@@ -237,44 +233,6 @@ class Jackpot {
 
   /// What one ticket sold now adds to this jackpot; null from a server that does not say.
   final int? perTicketKes;
-
-  /// The shares of the jackpot a draw pays to its winners and gives the company, in basis points; what neither takes
-  /// stays in the jackpot for the next draw.
-  final int? payoutBps;
-  final int? companyBps;
-}
-
-/// How the price of a ticket sold now is shared out.
-class TicketSplit {
-  const TicketSplit({required this.priceKes, required this.charityKes, required this.companyKes});
-
-  factory TicketSplit.fromJson(JsonObject j) => TicketSplit(
-    priceKes: j.integer('price_kes'),
-    charityKes: j.integer('charity_kes'),
-    companyKes: j.integer('company_kes'),
-  );
-
-  final int priceKes;
-  final int charityKes;
-  final int companyKes;
-}
-
-/// The four jackpots and how a ticket feeds them.
-class JackpotBoard {
-  const JackpotBoard({required this.jackpots, this.ticket});
-
-  factory JackpotBoard.fromJson(JsonObject j) => JackpotBoard(
-    jackpots: j.list('jackpots', Jackpot.fromJson),
-    ticket: j.objectOrNull('ticket') == null ? null : TicketSplit.fromJson(j.object('ticket')),
-  );
-
-  final List<Jackpot> jackpots;
-
-  /// Null from a server that does not say, or before any ticket configuration exists.
-  final TicketSplit? ticket;
-
-  /// Whether there is enough to explain the split: the ticket's parts and each jackpot's part.
-  bool get explainsSplit => ticket != null && jackpots.isNotEmpty && jackpots.every((j) => j.perTicketKes != null);
 }
 
 /// A page of the player's tickets, newest first.

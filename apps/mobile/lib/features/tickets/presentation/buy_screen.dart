@@ -32,7 +32,7 @@ import '../application/tickets_providers.dart';
 import '../domain/purchase_eligibility.dart';
 import '../domain/ticket_models.dart';
 import 'purchase_status_panel.dart';
-import 'jackpot_split.dart';
+import 'jackpot_growth.dart';
 import 'ticket_copy.dart';
 import 'widgets/ticket_stub.dart';
 
@@ -292,7 +292,7 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
                       value: jackpots,
                       what: 'the jackpots',
                       onRetry: () => ref.invalidate(jackpotsProvider),
-                      data: (board) => _Jackpots(board: board),
+                      data: (list) => _Jackpots(jackpots: list),
                     ),
                     const SizedBox(height: Space.lg),
                     PurchaseStatusPanel(
@@ -440,9 +440,9 @@ class _MpesaPurchaseStatus extends StatelessWidget {
 
 /// The four jackpots, each with when its current draw closes.
 class _Jackpots extends StatelessWidget {
-  const _Jackpots({required this.board});
+  const _Jackpots({required this.jackpots});
 
-  final JackpotBoard board;
+  final List<Jackpot> jackpots;
 
   @override
   Widget build(BuildContext context) {
@@ -458,7 +458,7 @@ class _Jackpots extends StatelessWidget {
             spacing: Space.lg,
             runSpacing: Space.md,
             children: [
-              for (final j in board.jackpots)
+              for (final j in jackpots)
                 SizedBox(
                   width: 140,
                   child: MergeSemantics(
@@ -480,7 +480,10 @@ class _Jackpots extends StatelessWidget {
                 ),
             ],
           ),
-          if (board.explainsSplit) ...[const SizedBox(height: Space.sm), JackpotSplitLink(board: board, onHero: true)],
+          if (addsToAll(jackpots)) ...[
+            const SizedBox(height: Space.md),
+            Text(everyTicketAdds, style: t.bodySmall?.copyWith(color: c.onHeroMuted)),
+          ],
         ],
       ),
     );

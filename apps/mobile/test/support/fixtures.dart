@@ -46,12 +46,6 @@ Map<String, Object?> ticketConfigJson({int remaining = 50}) => {
   'remaining_today': remaining,
 };
 
-/// The public jackpots response: the four jackpots and how a ticket is shared out (split version 2, ADR 0058).
-Map<String, Object?> jackpotBoardJson() => {
-  'jackpots': jackpotsJson(),
-  'ticket': {'price_kes': 50, 'charity_kes': 15, 'company_kes': 24, 'config_version': 2},
-};
-
 List<Map<String, Object?>> jackpotsJson() => [
   for (final (type, kes, perTicket, start, end, closes) in [
     ('daily', 12500, 5, '2026-10-26', '2026-10-26', '2026-10-27T00:00:00+03:00'),
@@ -63,8 +57,6 @@ List<Map<String, Object?>> jackpotsJson() => [
       'draw_type': type,
       'jackpot_kes': kes,
       'per_ticket_kes': perTicket,
-      'payout_bps': 7500,
-      'company_bps': 2500,
       'period_start': start,
       'period_end': end,
       'closes_at': closes,

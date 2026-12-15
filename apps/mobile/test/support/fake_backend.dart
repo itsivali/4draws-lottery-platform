@@ -572,7 +572,7 @@ class FakeBackend {
       case ('GET', '/v1/tickets'):
         return _ok({'tickets': tickets.reversed.toList(), 'next_before': null});
       case ('GET', '/v1/jackpots'):
-        return _ok(jackpotBoardJson());
+        return _ok({'jackpots': jackpotsJson()});
       case ('GET', '/v1/wallet'):
         return _ok({
           'balance_kes': balance,

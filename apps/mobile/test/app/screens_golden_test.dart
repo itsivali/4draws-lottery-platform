@@ -67,14 +67,6 @@ void main() {
     await shot(t, 'tickets_phone_ready');
   });
 
-  testWidgets('where the jackpot money comes from', (t) async {
-    await pumpApp(t, FakeBackend());
-    await t.tap(find.text('Tickets').last);
-    await t.pumpAndSettle();
-    await tapVisible(t, find.text('Where the money comes from'));
-    await shot(t, 'jackpot_split_phone');
-  });
-
   testWidgets('tickets bought', (t) async {
     await pumpApp(t, FakeBackend());
     await t.tap(find.text('Tickets').last);

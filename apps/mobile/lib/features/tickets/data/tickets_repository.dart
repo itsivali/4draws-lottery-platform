@@ -31,6 +31,6 @@ class TicketsRepository {
   Future<Ticket> ticket(String idOrNumber) async =>
       parse(await _api.get('/v1/tickets/${Uri.encodeComponent(idOrNumber)}'), Ticket.fromJson);
 
-  Future<JackpotBoard> jackpots() async =>
-      parse(await _api.get('/v1/jackpots', authenticated: false), JackpotBoard.fromJson);
+  Future<List<Jackpot>> jackpots() async =>
+      parse(await _api.get('/v1/jackpots', authenticated: false), (j) => j.list('jackpots', Jackpot.fromJson));
 }

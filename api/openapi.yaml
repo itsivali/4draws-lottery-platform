@@ -1110,22 +1110,9 @@ paths:
                             jackpot_kes: { type: integer, description: The jackpot's available balance in the ledger. }
                             per_ticket_kes:
                               type: integer
-                              description: What one ticket sold now adds to this jackpot (the ticket configuration in force).
-                            payout_bps:
-                              type: integer
-                              description: The share of the jackpot a draw pays to its winners, in basis points (the pool rule in force).
-                            company_bps:
-                              type: integer
-                              description: The share of the jackpot a draw gives the company, in basis points; the rest stays in the jackpot.
-                  ticket:
-                    type: object
-                    description: How the price of a ticket sold now is shared out; absent before any ticket configuration exists.
-                    required: [price_kes, charity_kes, company_kes, config_version]
-                    properties:
-                      price_kes: { type: integer }
-                      charity_kes: { type: integer, description: Set aside for charity (ADR 0058). }
-                      company_kes: { type: integer, description: The company's part of the price. }
-                      config_version: { type: integer }
+                              description: |
+                                What one ticket sold now adds to this jackpot (the ticket configuration in force); absent
+                                before any configuration exists. The rest of the split is not published.
         "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /v1/draws/{id}/certificate:
