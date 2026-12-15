@@ -160,13 +160,49 @@ func (s SMTP) Send(ctx context.Context, m Message) error {
 	return c.Quit()
 }
 
-// Render builds the RFC 5322 message: a plain-text UTF-8 body with CRLF line endings.
+// headerBreaks are what would end a header line early, letting a value add headers of its own.
+const headerBreaks = "\r\n\x00"
+
+// oneLine keeps a header value on its line: line breaks and NULs are dropped.
+func oneLine(v string) string {
+	if !strings.ContainsAny(v, headerBreaks) {
+		return v
+	}
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune(headerBreaks, r) {
+			return -1
+		}
+		return r
+	}, v)
+}
+
+// headersSafe refuses a sender, recipient or subject that would break out of its header line.
+func headersSafe(from string, to []string, subject string) error {
+	for _, v := range append([]string{from, subject}, to...) {
+		if strings.ContainsAny(v, headerBreaks) {
+			return errBadHeader
+		}
+	}
+	return nil
+}
+
+// writeHeaders writes the addressing headers, each value kept on its own line whatever the caller passed.
+func writeHeaders(b *strings.Builder, from string, to []string, subject string, at time.Time) {
+	rcpts := make([]string, len(to))
+	for i, r := range to {
+		rcpts[i] = oneLine(r)
+	}
+	b.WriteString("From: " + oneLine(from) + "\r\n")
+	b.WriteString("To: " + strings.Join(rcpts, ", ") + "\r\n")
+	b.WriteString("Subject: " + oneLine(subject) + "\r\n")
+	b.WriteString("Date: " + at.UTC().Format(time.RFC1123Z) + "\r\n")
+}
+
+// Render builds the RFC 5322 message: a plain-text UTF-8 body with CRLF line endings. A line break in the sender, a
+// recipient or the subject is dropped (Send and RenderMessage refuse them outright), so no value adds a header.
 func Render(from string, to []string, subject, text string, at time.Time) string {
 	var b strings.Builder
-	b.WriteString("From: " + from + "\r\n")
-	b.WriteString("To: " + strings.Join(to, ", ") + "\r\n")
-	b.WriteString("Subject: " + subject + "\r\n")
-	b.WriteString("Date: " + at.UTC().Format(time.RFC1123Z) + "\r\n")
+	writeHeaders(&b, from, to, subject, at)
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
 	b.WriteString("Content-Transfer-Encoding: 8bit\r\n")
@@ -187,8 +223,11 @@ var (
 
 // RenderMessage renders m as Render does when it is plain text alone. Otherwise it nests the parts as mail programs
 // expect: the text and its HTML version as alternatives, the images the HTML shows related to them, and files mixed
-// in after. It refuses a file name or media type that could break out of its header.
+// in after. It refuses a sender, recipient, subject, file name or media type that could break out of its header.
 func RenderMessage(from string, to []string, m Message, at time.Time) (string, error) {
+	if err := headersSafe(from, to, m.Subject); err != nil {
+		return "", err
+	}
 	if len(m.Attachments) == 0 && m.HTML == "" {
 		return Render(from, to, m.Subject, m.Text, at), nil
 	}
@@ -232,10 +271,7 @@ func RenderMessage(from string, to []string, m Message, at time.Time) (string, e
 		body = multipart("mixed", "b"+id, parts...)
 	}
 	var b strings.Builder
-	b.WriteString("From: " + from + "\r\n")
-	b.WriteString("To: " + strings.Join(to, ", ") + "\r\n")
-	b.WriteString("Subject: " + m.Subject + "\r\n")
-	b.WriteString("Date: " + at.UTC().Format(time.RFC1123Z) + "\r\n")
+	writeHeaders(&b, from, to, m.Subject, at)
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString(body.header + "\r\n" + body.content)
 	return b.String(), nil
