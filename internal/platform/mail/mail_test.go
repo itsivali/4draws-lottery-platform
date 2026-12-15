@@ -47,6 +47,36 @@ func TestSMTP_RefusesHeaderInjectionBeforeConnecting(t *testing.T) {
 	}
 }
 
+// No caller can add a header through a value: RenderMessage refuses a line break in the sender, a recipient or the
+// subject, and Render (which returns no error) drops it.
+func TestRender_KeepsEveryHeaderValueOnItsLine(t *testing.T) {
+	at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		from, to, subject string
+	}{
+		{"a@b.c\r\nBcc: x@y.z", "d@e.f", "S"},
+		{"a@b.c", "d@e.f\nBcc: x@y.z", "S"},
+		{"a@b.c", "d@e.f", "S\r\nBcc: x@y.z"},
+		{"a@b.c", "d@e.f", "S\x00"},
+	} {
+		if _, err := mail.RenderMessage(c.from, []string{c.to}, mail.Message{Subject: c.subject, Text: "T"}, at); err == nil {
+			t.Errorf("RenderMessage accepted %q / %q / %q", c.from, c.to, c.subject)
+		}
+		if _, err := mail.RenderMessage(c.from, []string{c.to}, mail.Message{Subject: c.subject, Text: "T", HTML: "<p>T</p>"}, at); err == nil {
+			t.Errorf("RenderMessage (HTML) accepted %q / %q / %q", c.from, c.to, c.subject)
+		}
+		head, _, _ := strings.Cut(mail.Render(c.from, []string{c.to}, c.subject, "T", at), "\r\n\r\n")
+		for _, line := range strings.Split(head, "\r\n") {
+			if strings.HasPrefix(line, "Bcc:") {
+				t.Errorf("Render let a value add a header: %q", head)
+			}
+		}
+		if strings.ContainsRune(head, 0) || len(strings.Split(head, "\r\n")) != 7 {
+			t.Errorf("Render header %q", head)
+		}
+	}
+}
+
 func TestLog_SendsNothingAndSucceeds(t *testing.T) {
 	if err := (mail.Log{}).Send(context.Background(), mail.Message{To: []string{"ops@example.com"}, Subject: "x", Text: "hi"}); err != nil {
 		t.Fatal(err)
