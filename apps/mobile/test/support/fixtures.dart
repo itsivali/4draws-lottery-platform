@@ -47,15 +47,16 @@ Map<String, Object?> ticketConfigJson({int remaining = 50}) => {
 };
 
 List<Map<String, Object?>> jackpotsJson() => [
-  for (final (type, kes, start, end, closes) in [
-    ('daily', 12500, '2026-10-26', '2026-10-26', '2026-10-27T00:00:00+03:00'),
-    ('weekly', 48000, '2026-10-26', '2026-11-01', '2026-11-02T00:00:00+03:00'),
-    ('monthly', 150000, '2026-10-01', '2026-10-31', '2026-11-01T00:00:00+03:00'),
-    ('quarterly', 420000, '2026-10-01', '2026-12-31', '2027-01-01T00:00:00+03:00'),
+  for (final (type, kes, perTicket, start, end, closes) in [
+    ('daily', 12500, 5, '2026-10-26', '2026-10-26', '2026-10-27T00:00:00+03:00'),
+    ('weekly', 48000, 3, '2026-10-26', '2026-11-01', '2026-11-02T00:00:00+03:00'),
+    ('monthly', 150000, 2, '2026-10-01', '2026-10-31', '2026-11-01T00:00:00+03:00'),
+    ('quarterly', 420000, 1, '2026-10-01', '2026-12-31', '2027-01-01T00:00:00+03:00'),
   ])
     {
       'draw_type': type,
       'jackpot_kes': kes,
+      'per_ticket_kes': perTicket,
       'period_start': start,
       'period_end': end,
       'closes_at': closes,

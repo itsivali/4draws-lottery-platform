@@ -207,6 +207,7 @@ class Jackpot {
     required this.drawnAt,
     required this.entries,
     this.drawId,
+    this.perTicketKes,
   });
 
   factory Jackpot.fromJson(JsonObject j) => Jackpot(
@@ -218,6 +219,7 @@ class Jackpot {
     drawnAt: j.instant('drawn_at'),
     entries: j.integer('entries'),
     drawId: j.strOrNull('draw_id'),
+    perTicketKes: j.intOrNull('per_ticket_kes'),
   );
 
   final DrawType type;
@@ -228,6 +230,9 @@ class Jackpot {
   final DateTime drawnAt;
   final int entries;
   final String? drawId;
+
+  /// What one ticket sold now adds to this jackpot; null from a server that does not say.
+  final int? perTicketKes;
 }
 
 /// A page of the player's tickets, newest first.

@@ -23,6 +23,7 @@ import '../../draws/application/draws_providers.dart';
 import '../../draws/presentation/draws_screen.dart';
 import '../../status/operating_status.dart';
 import '../../tickets/application/tickets_providers.dart';
+import '../../tickets/presentation/jackpot_growth.dart';
 import '../../tickets/presentation/ticket_copy.dart';
 import '../../wallet/application/wallet_providers.dart';
 
@@ -289,11 +290,12 @@ class _TicketsCard extends ConsumerWidget {
                           Text(formatKes(j.jackpotKes), style: t.titleMedium),
                         ],
                       ),
-                      Text('closes ${formatEat(j.closesAt)}', style: t.bodySmall?.copyWith(color: c.inkMuted)),
+                      Text(jackpotSubline(j, formatEat(j.closesAt)), style: t.bodySmall?.copyWith(color: c.inkMuted)),
                     ],
                   ),
                 ),
               ),
+            if (addsToAll(list)) Text(everyTicketAdds, style: t.bodySmall?.copyWith(color: c.inkMuted)),
             const SizedBox(height: Space.md),
             FilledButton.icon(
               onPressed: () => context.go('/tickets'),

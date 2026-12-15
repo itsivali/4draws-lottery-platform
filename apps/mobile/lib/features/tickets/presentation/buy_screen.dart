@@ -31,6 +31,7 @@ import '../application/purchase_controller.dart';
 import '../application/tickets_providers.dart';
 import '../domain/purchase_eligibility.dart';
 import '../domain/ticket_models.dart';
+import 'jackpot_growth.dart';
 import 'purchase_status_panel.dart';
 import 'ticket_copy.dart';
 import 'widgets/ticket_stub.dart';
@@ -469,13 +470,20 @@ class _Jackpots extends StatelessWidget {
                           formatKes(j.jackpotKes),
                           style: t.titleLarge?.copyWith(color: c.onHero, fontWeight: FontWeight.w700),
                         ),
-                        Text('closes ${formatEat(j.closesAt)}', style: t.bodySmall?.copyWith(color: c.onHeroMuted)),
+                        Text(
+                          jackpotSubline(j, formatEat(j.closesAt)),
+                          style: t.bodySmall?.copyWith(color: c.onHeroMuted),
+                        ),
                       ],
                     ),
                   ),
                 ),
             ],
           ),
+          if (addsToAll(jackpots)) ...[
+            const SizedBox(height: Space.md),
+            Text(everyTicketAdds, style: t.bodySmall?.copyWith(color: c.onHeroMuted)),
+          ],
         ],
       ),
     );

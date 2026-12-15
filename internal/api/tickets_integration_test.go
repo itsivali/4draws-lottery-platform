@@ -114,6 +114,12 @@ func TestAPI_TicketsAreThePlayersOwnAndTheWheelIsGone(t *testing.T) {
 		pools[0].(map[string]any)["entries"] != float64(2) {
 		t.Fatalf("jackpots: %d %s", jp.Code, jp.Raw)
 	}
+	// what one ticket adds to each jackpot, and nothing else of the split
+	daily := pools[0].(map[string]any)
+	_, payout := daily["payout_bps"]
+	if daily["per_ticket_kes"] != float64(14) || pools[3].(map[string]any)["per_ticket_kes"] != float64(7) || jp.Body["ticket"] != nil || payout {
+		t.Fatalf("jackpots per ticket: %s", jp.Raw)
+	}
 	if up := e.do(t, http.MethodGet, "/v1/draws/upcoming", "", nil); up.Code != http.StatusOK || len(up.Body["draws"].([]any)) != 4 {
 		t.Fatalf("upcoming: %d %s", up.Code, up.Raw)
 	}

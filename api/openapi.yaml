@@ -1108,6 +1108,11 @@ paths:
                           required: [jackpot_kes]
                           properties:
                             jackpot_kes: { type: integer, description: The jackpot's available balance in the ledger. }
+                            per_ticket_kes:
+                              type: integer
+                              description: |
+                                What one ticket sold now adds to this jackpot (the ticket configuration in force); absent
+                                before any configuration exists. The rest of the split is not published.
         "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /v1/draws/{id}/certificate:

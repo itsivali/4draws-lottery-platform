@@ -43,6 +43,13 @@ void main() {
     expect(js.last.jackpotKes, 420000);
   });
 
+  test('each jackpot says what one ticket adds to it, and an older server that does not is still read', () {
+    final js = [for (final j in jackpotsJson()) Jackpot.fromJson(JsonObject(j))];
+    expect(js.map((j) => j.perTicketKes), [5, 3, 2, 1]);
+    final old = Jackpot.fromJson(JsonObject({...jackpotsJson().first}..remove('per_ticket_kes')));
+    expect(old.perTicketKes, isNull);
+  });
+
   test('a won draw counts toward what the ticket has won', () {
     final json = ticketJson();
     (json['draws']! as List<Map<String, Object?>>)[0] = {

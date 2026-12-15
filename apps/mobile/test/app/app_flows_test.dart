@@ -54,6 +54,8 @@ void main() {
     await goToTickets(t);
     expect(find.text('KES 50 a ticket'), findsOneWidget);
     expect(find.text('KES 420,000'), findsOneWidget, reason: 'the four jackpots are shown as the server reports them');
+    expect(find.textContaining('+KES 5 a ticket'), findsOneWidget, reason: 'what each ticket adds to a jackpot');
+    expect(find.textContaining('Charity'), findsNothing, reason: 'players see only what goes into the jackpots');
     await buyOne(t);
     await pumpUntilFound(t, find.text('Your ticket is in the draws'));
     final number = FakeBackend.numberFor(1);

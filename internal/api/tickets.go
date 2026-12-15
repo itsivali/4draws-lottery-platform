@@ -265,10 +265,26 @@ func (h *handlers) publicJackpots(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+	// What one ticket adds to each jackpot, so players can see how the jackpots grow. Absent only before a ticket
+	// configuration exists. (The rest of the split is not published.)
+	var cfg *tickets.Config
+	if h.Tickets != nil {
+		c, _, err := h.Tickets.Current(r.Context(), "")
+		if err != nil && !errors.Is(err, tickets.ErrNoConfig) {
+			internalError(w, err)
+			return
+		} else if err == nil {
+			cfg = &c
+		}
+	}
 	out := make([]map[string]any, 0, len(up))
 	for _, u := range up {
-		out = append(out, map[string]any{"draw_type": u.DrawType, "jackpot_kes": bal[u.DrawType], "draw_id": nullable(u.DrawID),
-			"period_start": u.PeriodStart, "period_end": u.PeriodEnd, "closes_at": u.ClosesAt, "drawn_at": u.DrawnAt, "entries": u.Entries})
+		j := map[string]any{"draw_type": u.DrawType, "jackpot_kes": bal[u.DrawType], "draw_id": nullable(u.DrawID),
+			"period_start": u.PeriodStart, "period_end": u.PeriodEnd, "closes_at": u.ClosesAt, "drawn_at": u.DrawnAt, "entries": u.Entries}
+		if cfg != nil {
+			j["per_ticket_kes"] = cfg.PoolKES(u.DrawType)
+		}
+		out = append(out, j)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"jackpots": out})
 }
