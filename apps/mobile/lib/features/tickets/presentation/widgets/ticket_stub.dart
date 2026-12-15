@@ -59,6 +59,9 @@ class TicketStub extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              ExcludeSemantics(
+                child: Text('TICKET NUMBER', style: t.labelSmall?.copyWith(color: c.inkMuted, letterSpacing: 1.4)),
+              ),
               Semantics(
                 label: 'Ticket number $spoken',
                 excludeSemantics: true,
@@ -206,6 +209,21 @@ class _DrawTile extends StatelessWidget {
           children: [
             Text(drawTypeShort(p.type), style: t.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
             Text(drawPeriodShort(p), style: t.bodySmall?.copyWith(color: c.inkMuted), maxLines: 1),
+            if (p.entryRef != null)
+              Semantics(
+                label: 'Draw-entry number ${p.entryRef!.split('').join(' ')}',
+                excludeSemantics: true,
+                child: Text(
+                  entryLabel(p)!,
+                  style: t.labelMedium?.copyWith(
+                    fontFamily: AppType.body,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    letterSpacing: 1.2,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  maxLines: 1,
+                ),
+              ),
             const SizedBox(height: Space.xs),
             Row(
               children: [

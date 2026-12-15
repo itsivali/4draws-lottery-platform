@@ -42,6 +42,14 @@ class TicketDetailScreen extends ConsumerWidget {
                   children: [
                     TicketStub(ticket: t),
                     const SizedBox(height: Space.lg),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Space.md),
+                      child: Text(
+                        'The ticket number above is yours for good. In each draw the ticket also has a draw-entry number: '
+                        'in a physical draw, that number is printed on a slip and called out if it is drawn.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
                     AppCard(
                       title: 'The four draws this ticket is in',
                       icon: Icons.emoji_events_outlined,
@@ -125,6 +133,13 @@ class _DrawRow extends StatelessWidget {
                 children: [
                   Text(drawTypeLabel(p.type), style: t.titleSmall),
                   Text(formatPeriod(p.periodStart, p.periodEnd), style: t.bodySmall?.copyWith(color: c.inkMuted)),
+                  if (p.entryRef != null)
+                    Text(
+                      p.physical
+                          ? 'Draw-entry number ${p.entryRef} · on its printed slip in this draw'
+                          : 'Draw-entry number ${p.entryRef}',
+                      style: t.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
                   if (!refunded) Text(when, style: t.bodySmall?.copyWith(color: c.inkMuted)),
                   const SizedBox(height: Space.xs),
                   Text(

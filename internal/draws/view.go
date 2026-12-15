@@ -253,8 +253,10 @@ type Upcoming struct {
 	PeriodStart string    `json:"period_start"`
 	PeriodEnd   string    `json:"period_end"`
 	ClosesAt    time.Time `json:"closes_at"`
-	DrawnAt     time.Time `json:"drawn_at"` // the 09:00 drand round after the period, as planned
+	DrawnAt     time.Time `json:"drawn_at"` // the 09:00 drand round after the period, as planned (a drand draw's)
 	Entries     int       `json:"entries"`
+	// SelectionMethod is the draw's (ADR 0060): a physical draw is drawn at its ceremony, not at drawn_at.
+	SelectionMethod string `json:"selection_method"`
 }
 
 // Upcoming returns the current period of each draw type, with its entries so far.
@@ -270,8 +272,9 @@ func (s *Service) Upcoming(ctx context.Context) ([]Upcoming, error) {
 		start, end, _ := Period(t, today)
 		u := Upcoming{DrawType: t, PeriodStart: start.Format(time.DateOnly), PeriodEnd: end.Format(time.DateOnly),
 			ClosesAt: Cutoff(end), DrawnAt: at(end.AddDate(0, 0, 1), roundAt)}
+		u.SelectionMethod = MethodDrand
 		if d, err := q.LiveDraw(ctx, store.LiveDrawParams{DrawType: t, PeriodStart: start}); err == nil {
-			u.DrawID = d.ID
+			u.DrawID, u.SelectionMethod = d.ID, d.SelectionMethod
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}

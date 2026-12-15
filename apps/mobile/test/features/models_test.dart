@@ -86,6 +86,28 @@ void main() {
     expect(() => Draw.fromJson(JsonObject(drawJson(status: 'mystery'))), throwsArgumentError);
   });
 
+  test('a physical draw: entry number at payment, results hidden until approved (ADR 0060)', () {
+    final json = ticketJson();
+    (json['draws']! as List<Map<String, Object?>>)[0] = {
+      'draw_type': 'daily',
+      'period_start': '2026-10-26',
+      'period_end': '2026-10-26',
+      'draw_status': 'conducted',
+      'selection_method': 'physical',
+      'won': false,
+      'draw_id': 'd1',
+      'entry_no': 12,
+      'entry_ref': '000012',
+    };
+    final p = Ticket.fromJson(JsonObject(json)).draws.first;
+    expect((p.physical, p.entryRef, p.drawn), (true, '000012', false));
+    expect(
+      Ticket.fromJson(JsonObject(ticketJson())).draws.first.selectionMethod,
+      'drand',
+      reason: 'older servers send none',
+    );
+  });
+
   test('my entries and prizes', () {
     final m = MyDrawEntries.fromJson(
       j('''{"draw_id":"d1","user_id":"u1",
