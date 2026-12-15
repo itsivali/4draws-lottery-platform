@@ -20,7 +20,7 @@ Signing in with Google or Apple is not checked (the provider already proves a pe
 | lottery-api | `TURNSTILE_HOSTNAMES` | `4draws.co.ke,backoffice.4draws.co.ke` (render.yaml) |
 | lottery-web | `TURNSTILE_SITE_KEY` | the widget's site key (public) |
 | lottery-backoffice | `VITE_TURNSTILE_SITE_KEY` | the same site key |
-| mobile release builds | `--dart-define=TURNSTILE_SITE_KEY=…` | the same site key |
+| mobile release builds (`.github/workflows/mobile.yml`) | GitHub variable `MOBILE_TURNSTILE_SITE_KEY`, passed as `--dart-define=TURNSTILE_SITE_KEY` | the same site key |
 
 ## Turning it on
 
