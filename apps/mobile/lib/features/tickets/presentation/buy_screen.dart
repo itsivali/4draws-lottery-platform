@@ -31,8 +31,8 @@ import '../application/purchase_controller.dart';
 import '../application/tickets_providers.dart';
 import '../domain/purchase_eligibility.dart';
 import '../domain/ticket_models.dart';
-import 'purchase_status_panel.dart';
 import 'jackpot_growth.dart';
+import 'purchase_status_panel.dart';
 import 'ticket_copy.dart';
 import 'widgets/ticket_stub.dart';
 
