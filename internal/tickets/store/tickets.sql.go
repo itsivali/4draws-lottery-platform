@@ -8,7 +8,31 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const allocateEntryNos = `-- name: AllocateEntryNos :one
+INSERT INTO draws.entry_counters AS c (draw_type, period_start, last_no)
+VALUES ($1, $2, $3::int)
+ON CONFLICT (draw_type, period_start) DO UPDATE SET last_no = c.last_no + EXCLUDED.last_no
+RETURNING last_no
+`
+
+type AllocateEntryNosParams struct {
+	DrawType    string
+	PeriodStart time.Time
+	N           int32
+}
+
+// takes n draw-entry numbers of a period atomically (the counter's row lock orders concurrent purchases): the
+// numbers are last_no - n + 1 .. last_no, never handed out again
+func (q *Queries) AllocateEntryNos(ctx context.Context, arg AllocateEntryNosParams) (int32, error) {
+	row := q.db.QueryRow(ctx, allocateEntryNos, arg.DrawType, arg.PeriodStart, arg.N)
+	var last_no int32
+	err := row.Scan(&last_no)
+	return last_no, err
+}
 
 const clearingBalance = `-- name: ClearingBalance :one
 SELECT coalesce(sum(CASE e.direction WHEN 'C' THEN e.amount_kes ELSE -e.amount_kes END), 0)::bigint
@@ -80,8 +104,11 @@ func (q *Queries) ConfigByID(ctx context.Context, id string) (TicketsTicketConfi
 }
 
 const ensureOpenDraw = `-- name: EnsureOpenDraw :exec
-INSERT INTO draws.draws (draw_type, period_start, period_end, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $4)
+INSERT INTO draws.draws (draw_type, period_start, period_end, selection_method, created_at, updated_at)
+VALUES ($1, $2, $3,
+        coalesce((SELECT m.method FROM draws.method_rules m WHERE m.draw_type = $1
+                  ORDER BY m.created_at DESC, m.id DESC LIMIT 1), 'drand'),
+        $4, $4)
 ON CONFLICT (draw_type, period_start) WHERE status <> 'voided' DO NOTHING
 `
 
@@ -92,6 +119,7 @@ type EnsureOpenDrawParams struct {
 	At          time.Time
 }
 
+// the draw takes the selection method in force for its type (ADR 0060); it never changes afterwards
 func (q *Queries) EnsureOpenDraw(ctx context.Context, arg EnsureOpenDrawParams) error {
 	_, err := q.db.Exec(ctx, ensureOpenDraw,
 		arg.DrawType,
@@ -270,7 +298,8 @@ func (q *Queries) InsertReconciliationRun(ctx context.Context, arg InsertReconci
 }
 
 const insertTicketDraw = `-- name: InsertTicketDraw :exec
-INSERT INTO tickets.ticket_draws (ticket_id, draw_type, period_start, period_end) VALUES ($1, $2, $3, $4)
+INSERT INTO tickets.ticket_draws (ticket_id, draw_type, period_start, period_end, entry_no)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type InsertTicketDrawParams struct {
@@ -278,14 +307,17 @@ type InsertTicketDrawParams struct {
 	DrawType    string
 	PeriodStart time.Time
 	PeriodEnd   time.Time
+	EntryNo     pgtype.Int4
 }
 
+// entry_no is the draw-entry number of a physical draw (ADR 0060), NULL for a drand draw (numbered at its freeze)
 func (q *Queries) InsertTicketDraw(ctx context.Context, arg InsertTicketDrawParams) error {
 	_, err := q.db.Exec(ctx, insertTicketDraw,
 		arg.TicketID,
 		arg.DrawType,
 		arg.PeriodStart,
 		arg.PeriodEnd,
+		arg.EntryNo,
 	)
 	return err
 }
@@ -367,7 +399,7 @@ func (q *Queries) ListUserTickets(ctx context.Context, arg ListUserTicketsParams
 }
 
 const liveDrawStatus = `-- name: LiveDrawStatus :one
-SELECT id, status, period_end, frozen_at FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided'
+SELECT id, status, period_end, frozen_at, selection_method FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided'
 `
 
 type LiveDrawStatusParams struct {
@@ -376,10 +408,11 @@ type LiveDrawStatusParams struct {
 }
 
 type LiveDrawStatusRow struct {
-	ID        string
-	Status    string
-	PeriodEnd time.Time
-	FrozenAt  *time.Time
+	ID              string
+	Status          string
+	PeriodEnd       time.Time
+	FrozenAt        *time.Time
+	SelectionMethod string
 }
 
 func (q *Queries) LiveDrawStatus(ctx context.Context, arg LiveDrawStatusParams) (LiveDrawStatusRow, error) {
@@ -390,6 +423,7 @@ func (q *Queries) LiveDrawStatus(ctx context.Context, arg LiveDrawStatusParams) 
 		&i.Status,
 		&i.PeriodEnd,
 		&i.FrozenAt,
+		&i.SelectionMethod,
 	)
 	return i, err
 }
@@ -769,30 +803,36 @@ func (q *Queries) SpentSince(ctx context.Context, arg SpentSinceParams) (int64, 
 const ticketParticipation = `-- name: TicketParticipation :many
 SELECT p.draw_type, p.period_start, p.period_end,
        coalesce(d.id::text, '')::text AS draw_id, coalesce(d.status, 'scheduled')::text AS draw_status,
-       coalesce(e.entry_no, 0)::int AS entry_no, coalesce(r.prize_rank, 0)::int AS prize_rank,
-       coalesce(r.amount_kes, 0)::bigint AS prize_kes
+       coalesce(d.selection_method, 'drand')::text AS selection_method,
+       coalesce(e.entry_no, p.entry_no, 0)::int AS entry_no, coalesce(m.number_width, 0)::int AS number_width,
+       coalesce(r.prize_rank, 0)::int AS prize_rank, coalesce(r.amount_kes, 0)::bigint AS prize_kes
 FROM tickets.ticket_draws p
-LEFT JOIN LATERAL (SELECT x.id, x.status FROM draws.draws x
+LEFT JOIN LATERAL (SELECT x.id, x.status, x.selection_method FROM draws.draws x
                    WHERE x.draw_type = p.draw_type AND x.period_start = p.period_start
                    ORDER BY (x.status = 'voided'), x.created_at DESC LIMIT 1) d ON true
 LEFT JOIN draws.draw_entries e ON e.draw_id = d.id AND e.ticket_id = p.ticket_id
-LEFT JOIN draws.draw_results r ON r.entry_id = e.id
+LEFT JOIN draws.manifests m ON m.draw_id = d.id
+LEFT JOIN draws.draw_results r ON r.entry_id = e.id AND (d.selection_method = 'drand' OR d.status IN ('approved','paid'))
 WHERE p.ticket_id = $1
 ORDER BY array_position(ARRAY['daily','weekly','monthly','quarterly'], p.draw_type)
 `
 
 type TicketParticipationRow struct {
-	DrawType    string
-	PeriodStart time.Time
-	PeriodEnd   time.Time
-	DrawID      string
-	DrawStatus  string
-	EntryNo     int32
-	PrizeRank   int32
-	PrizeKes    int64
+	DrawType        string
+	PeriodStart     time.Time
+	PeriodEnd       time.Time
+	DrawID          string
+	DrawStatus      string
+	SelectionMethod string
+	EntryNo         int32
+	NumberWidth     int32
+	PrizeRank       int32
+	PrizeKes        int64
 }
 
-// a ticket's four draws: the live (or, if every one was voided, the latest) draw of each period, and its prize there
+// a ticket's four draws: the live (or, if every one was voided, the latest) draw of each period, its entry number
+// there (a physical draw's from payment, a drand draw's from its freeze) and its prize. A physical draw's prizes show
+// only once two officials have approved them (ADR 0060).
 func (q *Queries) TicketParticipation(ctx context.Context, ticketID string) ([]TicketParticipationRow, error) {
 	rows, err := q.db.Query(ctx, ticketParticipation, ticketID)
 	if err != nil {
@@ -808,7 +848,9 @@ func (q *Queries) TicketParticipation(ctx context.Context, ticketID string) ([]T
 			&i.PeriodEnd,
 			&i.DrawID,
 			&i.DrawStatus,
+			&i.SelectionMethod,
 			&i.EntryNo,
+			&i.NumberWidth,
 			&i.PrizeRank,
 			&i.PrizeKes,
 		); err != nil {

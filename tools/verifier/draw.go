@@ -68,6 +68,8 @@ func runDraw(args []string, out io.Writer) error {
 	certPath := fs.String("certificate", "", "the certificate as downloaded from GET /v1/draws/{id}/certificate")
 	wantHash := fs.String("hash", "", "the draw's certificate_hash (optional)")
 	entriesPath := fs.String("entries", "", "the full entry list, one JSON object per line (optional; lotteryctl draws entries)")
+	manifestPath := fs.String("manifest", "", "a physical draw's manifest file (optional; GET /v1/staff/physical/draws/{id}/manifest)")
+	pdfPath := fs.String("pdf", "", "a physical draw's slip PDF (optional)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -81,6 +83,16 @@ func runDraw(args []string, out io.Writer) error {
 			return mismatch("the certificate does not hash to %s", *wantHash)
 		}
 		say("certificate hash ok")
+	}
+	// a physical draw's certificate says so; one without a selection method is a drand draw (every draw before ADR 0060)
+	var method struct {
+		SelectionMethod string `json:"selection_method"`
+	}
+	if err := json.Unmarshal(raw, &method); err != nil {
+		return fmt.Errorf("certificate: %w", err)
+	}
+	if method.SelectionMethod == "physical_presenter" {
+		return runPhysical(raw, *manifestPath, *pdfPath, out)
 	}
 	var c certificate
 	if err := json.Unmarshal(raw, &c); err != nil {

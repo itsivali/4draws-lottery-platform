@@ -298,6 +298,7 @@ func (h *handlers) mountStaff(r chi.Router) {
 	h.mountRegulator(r, admin)
 	h.mountTestCredit(r, admin)
 	h.mountRaffle(r, anyStaff, admin)
+	h.mountPhysical(r, admin)
 	r.With(anyStaff).Get("/players/{user}", h.needs(h.StaffServices.Oversight != nil, "Players", h.staffPlayer))
 	r.With(anyStaff).Get("/players/{user}/export", h.needs(h.StaffServices.Oversight != nil, "Players", h.staffPlayerExport))
 	r.With(anyStaff).Post("/players/{user}/suspend", h.staffSuspend(true))
@@ -401,6 +402,7 @@ func staffError(w http.ResponseWriter, err error) {
 		{draws.ErrAlreadySigned, m{http.StatusConflict, "already-signed", "You have already signed this step; a second official must"}},
 		{draws.ErrNoPoolRule, m{http.StatusConflict, "no-pool-rule", "No pool rule in force"}},
 		{draws.ErrTooEarly, m{http.StatusConflict, "too-early", "The period has not ended yet"}},
+		{draws.ErrMethod, m{http.StatusConflict, "wrong-method", "A physical draw is run from the physical draw room, not with this step"}},
 		{payouts.ErrNotFound, m{http.StatusNotFound, "not-found", "No such payout"}},
 		{payouts.ErrState, m{http.StatusConflict, "state", "The payout is not in a state that allows this"}},
 		{payouts.ErrOperator, m{http.StatusBadRequest, "reason-required", "A reason is required"}},

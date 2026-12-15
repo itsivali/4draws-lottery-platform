@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/itsivali/4draws-lottery-platform/internal/audit"
@@ -141,9 +142,13 @@ type Participation struct {
 	DrawID      string `json:"draw_id,omitempty"`
 	DrawStatus  string `json:"draw_status"`
 	EntryNo     int    `json:"entry_no,omitempty"`
-	Won         bool   `json:"won"`
-	PrizeRank   int    `json:"prize_rank,omitempty"`
-	PrizeKES    int64  `json:"prize_kes,omitempty"`
+	// EntryRef is the draw-entry number as printed on the slip (zero-padded): a physical draw's from payment, a drand
+	// draw's from its freeze. Not the ticket number.
+	EntryRef        string `json:"entry_ref,omitempty"`
+	SelectionMethod string `json:"selection_method"` // drand, or physical (ADR 0060)
+	Won             bool   `json:"won"`
+	PrizeRank       int    `json:"prize_rank,omitempty"`
+	PrizeKES        int64  `json:"prize_kes,omitempty"`
 }
 
 // Ticket is one numbered ticket.
@@ -326,6 +331,7 @@ func (s *Service) buyTx(ctx context.Context, tx pgx.Tx, userID string, quantity 
 		type period struct {
 			typ        string
 			start, end time.Time
+			physical   bool // the draw is drawn from printed slips: each ticket takes its entry number now (ADR 0060)
 		}
 		periods := make([]period, 0, len(draws.Types))
 		for _, t := range draws.Types {
@@ -358,12 +364,24 @@ func (s *Service) buyTx(ctx context.Context, tx pgx.Tx, userID string, quantity 
 			if d.Status != "open" {
 				return ErrDrawClosed
 			}
-			periods = append(periods, period{t, start, end})
+			periods = append(periods, period{t, start, end, d.SelectionMethod == draws.MethodPhysical})
 		}
 		purchaseID, err := q.InsertPurchase(ctx, store.InsertPurchaseParams{UserID: userID, IdempotencyKey: key, Quantity: int16(quantity), //nolint:gosec // at most 100
 			UnitPriceKes: cfg.PriceKES, TotalKes: total, ConfigID: cfg.ID, CreatedAt: now})
 		if err != nil {
 			return err
+		}
+		// a physical draw's entry numbers, taken atomically for the whole purchase: never reused, never reassigned
+		entryNos := map[string]int32{}
+		for _, p := range periods {
+			if !p.physical {
+				continue
+			}
+			last, err := q.AllocateEntryNos(ctx, store.AllocateEntryNosParams{DrawType: p.typ, PeriodStart: p.start, N: int32(quantity)}) //nolint:gosec // at most 100
+			if err != nil {
+				return err
+			}
+			entryNos[p.typ] = last - int32(quantity) + 1 //nolint:gosec // at most 100
 		}
 		numbers := make([]string, 0, quantity)
 		for range quantity {
@@ -374,7 +392,13 @@ func (s *Service) buyTx(ctx context.Context, tx pgx.Tx, userID string, quantity 
 			}
 			numbers = append(numbers, number)
 			for _, p := range periods {
-				if err := q.InsertTicketDraw(ctx, store.InsertTicketDrawParams{TicketID: id, DrawType: p.typ, PeriodStart: p.start, PeriodEnd: p.end}); err != nil {
+				var entryNo pgtype.Int4
+				if p.physical {
+					entryNo = pgtype.Int4{Int32: entryNos[p.typ], Valid: true}
+					entryNos[p.typ]++
+				}
+				if err := q.InsertTicketDraw(ctx, store.InsertTicketDrawParams{TicketID: id, DrawType: p.typ, PeriodStart: p.start, PeriodEnd: p.end,
+					EntryNo: entryNo}); err != nil {
 					return err
 				}
 			}
@@ -474,9 +498,17 @@ func (s *Service) load(ctx context.Context, q *store.Queries, key string) (Ticke
 		return Ticket{}, err
 	}
 	for _, p := range rows {
-		t.Draws = append(t.Draws, Participation{DrawType: p.DrawType, PeriodStart: p.PeriodStart.Format(time.DateOnly),
+		part := Participation{DrawType: p.DrawType, PeriodStart: p.PeriodStart.Format(time.DateOnly),
 			PeriodEnd: p.PeriodEnd.Format(time.DateOnly), DrawID: p.DrawID, DrawStatus: p.DrawStatus, EntryNo: int(p.EntryNo),
-			Won: p.PrizeRank > 0, PrizeRank: int(p.PrizeRank), PrizeKES: p.PrizeKes})
+			SelectionMethod: p.SelectionMethod, Won: p.PrizeRank > 0, PrizeRank: int(p.PrizeRank), PrizeKES: p.PrizeKes}
+		if p.EntryNo > 0 {
+			width := int(p.NumberWidth)
+			if width == 0 {
+				width, _ = draws.EntryWidth(int(p.EntryNo))
+			}
+			part.EntryRef = draws.FormatEntryNo(int(p.EntryNo), width)
+		}
+		t.Draws = append(t.Draws, part)
 	}
 	return t, nil
 }

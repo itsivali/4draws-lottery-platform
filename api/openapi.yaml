@@ -4913,6 +4913,642 @@ paths:
         "401": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/methods:
+    get:
+      operationId: staffPhysicalMethods
+      tags: [back-office]
+      summary: "Each draw type's selection method (ADR 0060)"
+      description: "Roles: `staff`, `draw_official` or `auditor`. The method new draws of each type take (drand when never set) and every change made."
+      security: [{ staffBearer: [] }]
+      parameters: []
+      responses:
+        "200": { description: "OK" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/methods/{type}:
+    put:
+      operationId: staffPhysicalSetMethod
+      tags: [back-office]
+      summary: "Set the selection method for new draws of a type (ADR 0060)"
+      description: "Role: `admin`. Draws already open keep their method: a draw's method never changes once it opens (the database refuses it). Audited (draws.method_set)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: type, in: path, required: true, schema: { type: string, enum: [daily, weekly, monthly, quarterly] } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [method, reason], properties: { method: { type: string, enum: [drand, physical] }, reason: { type: string, minLength: 1, maxLength: 500 } } }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}:
+    get:
+      operationId: staffPhysicalState
+      tags: [back-office]
+      summary: "A physical draw's whole state (ADR 0060)"
+      description: "Roles: `staff`, `draw_official` or `auditor`. The draw, its manifest and checks, print batches with their events, the session, the authorisation checklist, prize positions, selections and exceptions. The player behind a confirmed winner is shown to draw officials only."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: "OK" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/display:
+    get:
+      operationId: staffPhysicalDisplay
+      tags: [back-office]
+      summary: "The public screen of a physical draw (ADR 0060)"
+      description: "Roles: `staff`, `draw_official` or `auditor`. Confirmed results only: prize, amount and entry number once a second official has confirmed it. No players, no ticket numbers, no controls."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: "OK" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/register:
+    get:
+      operationId: staffPhysicalRegister
+      tags: [back-office]
+      summary: "A physical draw's entry register (ADR 0060)"
+      description: "Roles: `staff`, `draw_official` or `auditor`. Before the freeze, the period's tickets with the numbers given at payment; after, the manifest's entries. Players masked. Search by entry_no or ticket_number, filter by status (open draws: paid, refunded); page with after (an entry number) and limit (at most 500)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { name: entry_no, in: query, schema: { type: string } }, { name: ticket_number, in: query, schema: { type: string } }, { name: status, in: query, schema: { type: string, enum: [paid, refunded] } }, { name: after, in: query, schema: { type: integer } }, { name: limit, in: query, schema: { type: integer, maximum: 500 } }]
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/verify:
+    get:
+      operationId: staffPhysicalVerify
+      tags: [back-office]
+      summary: "Verify a physical draw's digital records (ADR 0060)"
+      description: "Roles: `draw_official` or `auditor`. Recomputes the manifest, writes the slip PDF again and checks its hash, checks every selection, the two-person rules, the results and the certificate. It cannot prove how the paper was handled. 30 an hour per member."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: "OK" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/manifest:
+    get:
+      operationId: staffPhysicalManifest
+      tags: [back-office]
+      summary: "Download a frozen physical draw's manifest (ADR 0060)"
+      description: "Roles: `draw_official` or `auditor`. text/plain, exactly the bytes that hash to the manifest hash (format pm1). Private: it names players' ids. Every download is audited (draws.manifest_downloaded)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: "The manifest" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/manifest/verify:
+    post:
+      operationId: staffPhysicalVerifyManifest
+      tags: [back-office]
+      summary: "Recompute and verify the manifest (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Recorded as a manifest check; a mismatch blocks printing and authorisation. Audited (draws.manifest_verified)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/batches:
+    post:
+      operationId: staffPhysicalGenerateBatch
+      tags: [back-office]
+      summary: "Generate the slip PDF of a frozen physical draw (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). One slip per manifest entry, checked against the manifest before it is recorded; 409 `manifest-unverified` before a manifest check, `batch-in-use` while another batch is in use. Audited (draws.batch_generated)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { slips_per_page: { type: integer, enum: [8, 10, 12] } } }
+      responses:
+        "201": { description: "The batch" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/batches/{id}/pdf:
+    get:
+      operationId: staffPhysicalBatchPDF
+      tags: [back-office]
+      summary: "Download a batch's slips (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). application/pdf, written again and checked against the recorded hash before a byte is sent (409 `batch-integrity` otherwise); X-Content-SHA256 carries it. Only before printing is recorded. Every download is audited (draws.batch_downloaded)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: "The PDF" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/batches/{id}/printed:
+    post:
+      operationId: staffPhysicalBatchPrinted
+      tags: [back-office]
+      summary: "Record that a downloaded batch was printed (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). How many slips came out of the printer. After this the PDF is never downloaded again. Audited (draws.batch_*)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [printed_count], properties: { printed_count: { type: integer, minimum: 0 } } }
+      responses:
+        "200": { description: "The batch" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/batches/{id}/count:
+    post:
+      operationId: staffPhysicalBatchCount
+      tags: [back-office]
+      summary: "Record the count of the cut slips (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Reconciled when every slip is there exactly once and undamaged; otherwise a discrepancy, which needs a note. A recount may settle it. Audited (draws.batch_*)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [counted, missing, damaged, extra], properties: { counted: { type: integer, minimum: 0 }, missing: { type: integer, minimum: 0 }, damaged: { type: integer, minimum: 0 }, extra: { type: integer, minimum: 0 }, note: { type: string, maxLength: 1000 } } }
+      responses:
+        "200": { description: "The batch" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/batches/{id}/approve:
+    post:
+      operationId: staffPhysicalBatchApprove
+      tags: [back-office]
+      summary: "Approve a reconciled batch for the draw (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). A different official from the one who counted (409 `two-person-rule`). Audited (draws.batch_*)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: "The batch" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/batches/{id}/revoke:
+    post:
+      operationId: staffPhysicalBatchRevoke
+      tags: [back-office]
+      summary: "Ask for a batch to be revoked (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Only while the draw is frozen (or voided); a second official confirms. Audited (draws.batch_*)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 1, maxLength: 1000 } } }
+      responses:
+        "200": { description: "The batch" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/batches/{id}/revoke-confirm:
+    post:
+      operationId: staffPhysicalBatchRevokeConfirm
+      tags: [back-office]
+      summary: "Confirm a batch's revocation (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). A different official from the one who asked. A preparation made with the batch is cancelled; its paper must then be destroyed. Audited (draws.batch_*)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: "The batch" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/batches/{id}/destruction:
+    post:
+      operationId: staffPhysicalBatchDestruction
+      tags: [back-office]
+      summary: "Record how a revoked batch's paper was destroyed (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). A second official witnesses it. Audited (draws.batch_*)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [note], properties: { note: { type: string, minLength: 1, maxLength: 1000 } } }
+      responses:
+        "200": { description: "The batch" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/batches/{id}/destruction-witness:
+    post:
+      operationId: staffPhysicalBatchDestructionWitness
+      tags: [back-office]
+      summary: "Witness a revoked batch's destruction (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). A different official from the one who recorded it. Audited (draws.batch_*)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: "The batch" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/prepare:
+    post:
+      operationId: staffPhysicalPrepare
+      tags: [back-office]
+      summary: "Record the drum's preparation (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Where, which drum, how many slips: exactly the active batch's (409 `slip-count`). A declaration of what people did; a second official witnesses it."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [location, drum_ref, slips_in_drum], properties: { location: { type: string, maxLength: 200 }, drum_ref: { type: string, maxLength: 100 }, slips_in_drum: { type: integer, minimum: 1 }, note: { type: string, maxLength: 1000 } } }
+      responses:
+        "200": { description: "The session" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/prepare-witness:
+    post:
+      operationId: staffPhysicalPrepareWitness
+      tags: [back-office]
+      summary: "Witness the drum's preparation (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). A different official from the one who prepared it. Audited."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/authorise:
+    post:
+      operationId: staffPhysicalAuthorise
+      tags: [back-office]
+      summary: "Authorise a prepared physical draw (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Each of two different officials; the checklist must be complete (409 `not-ready`). The authorisation commits to the manifest, the active batch and its PDF hash. The second makes the draw signed. Audited."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/start:
+    post:
+      operationId: staffPhysicalStart
+      tags: [back-office]
+      summary: "Start the live session (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Only once two officials have authorised the draw. Audited."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/pause:
+    post:
+      operationId: staffPhysicalPause
+      tags: [back-office]
+      summary: "Pause the live session (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). A reason is required; nothing is recorded or confirmed while paused. Audited."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string, maxLength: 1000 } } }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/resume:
+    post:
+      operationId: staffPhysicalResume
+      tags: [back-office]
+      summary: "Resume a paused session (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Audited."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/release:
+    post:
+      operationId: staffPhysicalRelease
+      tags: [back-office]
+      summary: "Lift a hold once every exception is resolved (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). A reason is required; the session becomes paused. Audited."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string, maxLength: 1000 } } }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/complete:
+    post:
+      operationId: staffPhysicalComplete
+      tags: [back-office]
+      summary: "Complete the ceremony (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Once every prize is confirmed (or every player holds one): the results and the certificate are written; the draw is conducted, awaiting approval. Audited."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/approve:
+    post:
+      operationId: staffPhysicalApprove
+      tags: [back-office]
+      summary: "Approve a completed physical draw (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Each of two different officials; the second makes the prizes owed and the result public (results and certificate are withheld from the public API until then). Audited."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/cancel:
+    post:
+      operationId: staffPhysicalCancel
+      tags: [back-office]
+      summary: "Cancel a physical draw before its ceremony (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Each of two different officials gives a reason; the second voids it and it is re-run (new manifest, same entry numbers). During the ceremony, raise an exception instead. Audited."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string, maxLength: 1000 } } }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/selections:
+    post:
+      operationId: staffPhysicalRecord
+      tags: [back-office]
+      summary: "Record the number the presenter announced (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). The number exactly as printed, with its leading zeros. Checked against the frozen manifest by an indexed lookup; it wins the next open prize, or is set aside if its player already holds one (one prize per player per draw). A different official must confirm it. The Idempotency-Key makes a retry return the original selection (200) rather than record it twice. 422 `no-such-entry` (audited as draws.selection_refused, without naming anyone), 409 `already-drawn`, `pending-selection`, `session-state`. 120 an hour per member."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [number], properties: { number: { type: string, pattern: "^[0-9]{6,8}$" } } }
+      responses:
+        "201": { description: "The pending selection" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/selections/{id}/confirm:
+    post:
+      operationId: staffPhysicalConfirm
+      tags: [back-office]
+      summary: "Confirm a drawn slip as the second official (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Re-enter the number from the slip; it must match (409 `mismatch`). Not the official who recorded it (409 `two-person-rule`); only while the session is live."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [number], properties: { number: { type: string } } }
+      responses:
+        "200": { description: "The selection" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/selections/{id}/reject:
+    post:
+      operationId: staffPhysicalReject
+      tags: [back-office]
+      summary: "Reject a pending selection (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). A mistyped number, typically: a different official from the one who recorded it, with a reason. It stays on record as rejected."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 1, maxLength: 1000 } } }
+      responses:
+        "200": { description: "The selection" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/exceptions:
+    post:
+      operationId: staffPhysicalRaiseException
+      tags: [back-office]
+      summary: "Raise a draw exception (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). Holds the session until a different official resolves it. Kinds: illegible, damaged, no_matching_entry, other_draw, already_selected, ineligible, duplicate_slip, tampered, misprinted, other. Evidence is a reference (where it is kept), not a file."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [kind, description, witnesses], properties: { kind: { type: string }, announced_no: { type: string }, selection_id: { type: string }, description: { type: string, maxLength: 2000 }, witnesses: { type: string, maxLength: 500 }, evidence: { type: string, maxLength: 1000 } } }
+      responses:
+        "201": { description: "The exception" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/exceptions/{id}/resolve:
+    post:
+      operationId: staffPhysicalResolveException
+      tags: [back-office]
+      summary: "Resolve a draw exception (ADR 0060)"
+      description: "Role: `draw_official` (never implied by admin or staff). A different official from the one who raised it. selection_accepted, selection_invalidated, procedure_repeated, draw_held, or draw_cancelled (voids the draw and re-runs it)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [resolution, note], properties: { resolution: { type: string, enum: [selection_accepted, selection_invalidated, procedure_repeated, draw_held, draw_cancelled] }, note: { type: string, minLength: 1, maxLength: 2000 } } }
+      responses:
+        "200": { description: "The draw (its re-run, if cancelled)" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/register/requirements:
     get:
       operationId: staffRequirements
@@ -5477,8 +6113,12 @@ components:
         period_end: { type: string, format: date }
         draw_id: { type: string }
         draw_status: { type: string, enum: [scheduled, open, frozen, signed, conducted, approved, paid, voided] }
+        selection_method: { type: string, enum: [drand, physical], description: "physical: winners are drawn by hand from printed slips (ADR 0060)." }
         entry_no: { type: integer }
-        won: { type: boolean }
+        entry_ref:
+          type: string
+          description: "The draw-entry number as printed on the slip, zero-padded (000123). Not the ticket number. A physical draw's is given at payment; a drand draw's at its freeze."
+        won: { type: boolean, description: "A physical draw's prizes show only once two officials have approved them." }
         prize_rank: { type: integer }
         prize_kes: { type: integer }
     Ticket:
@@ -5727,11 +6367,16 @@ components:
         period_start: { type: string, format: date }
         period_end: { type: string, format: date }
         status: { type: string, enum: [open, frozen, signed, conducted, approved, paid, voided] }
+        selection_method:
+          type: string
+          enum: [drand, physical]
+          description: "drand: the server picks the winners from a sealed seed and a public drand round (ADR 0043). physical: a presenter draws printed slips and two officials record each (ADR 0060); its results and certificate are public only once approved."
+        reference: { type: string, description: "The draw's official reference, e.g. DLY-20261215 (a re-run adds -R1)." }
         freeze_at: { type: string, format: date-time }
         entries: { type: integer }
         entry_list_hash:
           type: [string, "null"]
-          description: 'Hex SHA-256 over the lines "entry_no|ticket_number|ticket_id|user_id\n" in entry order (ADR 0043).'
+          description: 'Hex SHA-256 over the lines "entry_no|ticket_number|ticket_id|user_id\n" in entry order (ADR 0043); for a physical draw, of its canonical pm1 manifest (ADR 0060).'
         seed_commit: { type: [string, "null"], description: "Hex SHA-256 of the company seed, fixed at freeze." }
         drand_round: { type: [integer, "null"], description: "The quicknet round fixed at freeze (the first at or after 09:00 Nairobi)." }
         drand_round_at: { type: [string, "null"], format: date-time }

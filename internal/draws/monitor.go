@@ -47,6 +47,16 @@ func (s *Service) Overdue(ctx context.Context) ([]Late, error) {
 				return nil, err
 			}
 			l := Late{DrawID: d.ID, DrawType: d.DrawType, PeriodStart: d.PeriodStart.Format(time.DateOnly), Status: d.Status}
+			if d.SelectionMethod == MethodPhysical && status != "open" {
+				// a physical draw has no drand round: its ceremony is scheduled by people; only a finished draw that
+				// waits too long for approval is late
+				if status != "conducted" || now.Before(d.UpdatedAt.Add(approvalGrace)) {
+					continue
+				}
+				l.Due, l.Problem = d.UpdatedAt.Add(approvalGrace), "the physical draw's results await approval by two officials"
+				out = append(out, l)
+				continue
+			}
 			switch status {
 			case "open":
 				l.Due = FreezeTime(d.PeriodEnd)

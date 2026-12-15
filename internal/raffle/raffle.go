@@ -73,6 +73,8 @@ type Board struct {
 	JackpotKES  int64   `json:"jackpot_kes"`
 	Prizes      []Prize `json:"prizes"` // ranks worth nothing now are listed at 0
 	Sandbox     bool    `json:"sandbox"`
+	// SelectionMethod is the draw's: drand, or physical (ADR 0060), whose entries carry the numbers on their slips.
+	SelectionMethod string `json:"selection_method"`
 }
 
 // Win is one winning ticket of a practice draw.
@@ -132,30 +134,33 @@ func (s *Service) board(ctx context.Context, tx pgx.Tx, drawType string, trim bo
 		}
 	}
 	b := Board{DrawType: drawType, PeriodStart: start.Format(time.DateOnly), PeriodEnd: end.Format(time.DateOnly), Entries: []Entry{}, Prizes: []Prize{}}
+	b.SelectionMethod = draws.MethodDrand
 	if d, err := q.LiveDraw(ctx, store.LiveDrawParams{DrawType: drawType, PeriodStart: start}); err == nil {
-		b.DrawID = d.ID
+		b.DrawID, b.SelectionMethod = d.ID, d.SelectionMethod
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return Board{}, nil, err
 	}
 	if b.Sandbox, err = s.sandbox(ctx, tx); err != nil {
 		return Board{}, nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT t.ticket_number, t.user_id::text, coalesce(u.msisdn, ''), t.created_at
+	rows, err := tx.Query(ctx, `SELECT t.ticket_number, t.user_id::text, coalesce(u.msisdn, ''), t.created_at, coalesce(p.entry_no, 0)
 		FROM tickets.ticket_draws p JOIN tickets.tickets t ON t.id = p.ticket_id JOIN identity.users u ON u.id = t.user_id
-		WHERE p.draw_type = $1 AND p.period_start = $2 AND t.status = 'paid' ORDER BY t.created_at, t.id`, drawType, start)
+		WHERE p.draw_type = $1 AND p.period_start = $2 AND t.status = 'paid' ORDER BY p.entry_no NULLS LAST, t.created_at, t.id`, drawType, start)
 	if err != nil {
 		return Board{}, nil, err
 	}
 	all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Entry, error) {
 		var e Entry
-		return e, r.Scan(&e.TicketNumber, &e.UserID, &e.MSISDN, &e.BoughtAt)
+		return e, r.Scan(&e.TicketNumber, &e.UserID, &e.MSISDN, &e.BoughtAt, &e.EntryNo)
 	})
 	if err != nil {
 		return Board{}, nil, err
 	}
 	players := map[string]bool{}
 	for i := range all {
-		all[i].EntryNo = i + 1
+		if all[i].EntryNo == 0 { // a drand draw numbers its entries at the freeze, in this order
+			all[i].EntryNo = i + 1
+		}
 		players[all[i].UserID] = true
 	}
 	b.Tickets, b.Players = len(all), len(players)
@@ -198,6 +203,9 @@ func (s *Service) Practice(ctx context.Context, drawType, operator string) (Prac
 		}
 		if !b.Sandbox {
 			return ErrNotSandbox
+		}
+		if b.SelectionMethod == draws.MethodPhysical {
+			return draws.ErrMethod // a physical draw is practised in its own room, with paper, in sandbox
 		}
 		key := make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {

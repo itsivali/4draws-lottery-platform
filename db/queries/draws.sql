@@ -1,13 +1,24 @@
 -- name: EnsureOpenDraw :exec
--- the current period's draw, so the schedule can be shown; nothing when a live draw for the period exists
-INSERT INTO draws.draws (draw_type, period_start, period_end, created_at, updated_at)
-VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(period_end), sqlc.arg(at), sqlc.arg(at))
+-- the current period's draw, so the schedule can be shown; nothing when a live draw for the period exists. It takes
+-- the selection method in force for its type (ADR 0060), which never changes afterwards.
+INSERT INTO draws.draws (draw_type, period_start, period_end, selection_method, created_at, updated_at)
+VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(period_end),
+        coalesce((SELECT m.method FROM draws.method_rules m WHERE m.draw_type = sqlc.arg(draw_type)
+                  ORDER BY m.created_at DESC, m.id DESC LIMIT 1), 'drand'),
+        sqlc.arg(at), sqlc.arg(at))
 ON CONFLICT (draw_type, period_start) WHERE status <> 'voided' DO NOTHING;
 
 -- name: InsertRerun :one
-INSERT INTO draws.draws (draw_type, period_start, period_end, rerun_of, created_at, updated_at)
-VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(period_end), sqlc.arg(rerun_of), sqlc.arg(at), sqlc.arg(at))
+-- a re-run keeps the voided draw's selection method
+INSERT INTO draws.draws (draw_type, period_start, period_end, rerun_of, selection_method, created_at, updated_at)
+VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(period_end), sqlc.arg(rerun_of), sqlc.arg(selection_method),
+        sqlc.arg(at), sqlc.arg(at))
 RETURNING id;
+
+-- name: RerunIndex :one
+-- how many draws of the same period came before this one (0 for the first): a re-run's reference ends -R<n>
+SELECT count(*)::int FROM draws.draws x, draws.draws d
+WHERE d.id = sqlc.arg(id) AND x.draw_type = d.draw_type AND x.period_start = d.period_start AND x.id < d.id;
 
 -- name: DrawsInStatus :many
 SELECT id FROM draws.draws WHERE status = $1 ORDER BY period_end, array_position(ARRAY['daily','weekly','monthly','quarterly'], draw_type);
@@ -179,3 +190,241 @@ SELECT coalesce(sum(r.amount_kes), 0)::bigint FROM draws.draw_results r
 JOIN draws.draw_entries e ON e.id = r.entry_id
 JOIN draws.draws d ON d.id = r.draw_id
 WHERE e.user_id = sqlc.arg(user_id) AND d.status IN ('approved', 'paid') AND r.created_at >= sqlc.arg(since)::timestamptz;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Physical draws (ADR 0060)
+
+-- name: PeriodTicketsPhysical :many
+-- the tickets entered in a period, still paid, with the draw-entry numbers they were given at payment, in number order
+SELECT t.id AS ticket_id, t.ticket_number, t.user_id, p.entry_no, t.created_at
+FROM tickets.ticket_draws p JOIN tickets.tickets t ON t.id = p.ticket_id
+WHERE p.draw_type = sqlc.arg(draw_type) AND p.period_start = sqlc.arg(period_start) AND t.status = 'paid'
+ORDER BY p.entry_no NULLS FIRST, t.id;
+
+-- name: FreezePhysical :exec
+UPDATE draws.draws
+   SET status = 'frozen', entry_list_hash = sqlc.arg(entry_list_hash), frozen_at = sqlc.arg(at), updated_at = sqlc.arg(at),
+       pool_rule_id = sqlc.arg(pool_rule_id), pool_base_kes = sqlc.arg(pool_base_kes), prize_fund_kes = sqlc.arg(prize_fund_kes),
+       company_share_kes = sqlc.arg(company_share_kes)
+ WHERE id = sqlc.arg(id) AND status = 'open' AND selection_method = 'physical';
+
+-- name: ManifestEntries :many
+-- a frozen draw's entries with what the manifest hashes, in entry order
+SELECT e.id, e.entry_no, e.user_id, e.ticket_id, t.ticket_number, t.created_at
+FROM draws.draw_entries e JOIN tickets.tickets t ON t.id = e.ticket_id
+WHERE e.draw_id = $1 ORDER BY e.entry_no;
+
+-- name: InsertManifest :one
+INSERT INTO draws.manifests (draw_id, format, entry_count, first_no, last_no, number_width, hash_alg, manifest_hash, generator, frozen_at)
+VALUES (sqlc.arg(draw_id), sqlc.arg(format), sqlc.arg(entry_count), sqlc.arg(first_no), sqlc.arg(last_no), sqlc.arg(number_width),
+        'sha256', sqlc.arg(manifest_hash), sqlc.arg(generator), sqlc.arg(frozen_at))
+RETURNING *;
+
+-- name: ManifestOf :one
+SELECT * FROM draws.manifests WHERE draw_id = $1;
+
+-- name: InsertManifestCheck :exec
+INSERT INTO draws.manifest_checks (manifest_id, checked_by, ok, computed_hash, entry_count, checked_at)
+VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: ManifestChecks :many
+SELECT * FROM draws.manifest_checks WHERE manifest_id = $1 ORDER BY checked_at, id;
+
+-- name: EntryByNo :one
+-- one entry of a draw by its number: the indexed lookup a selection makes (draw_entries_draw_no_key)
+SELECT e.id, e.entry_no, e.user_id, e.ticket_id, t.ticket_number
+FROM draws.draw_entries e JOIN tickets.tickets t ON t.id = e.ticket_id
+WHERE e.draw_id = sqlc.arg(draw_id) AND e.entry_no = sqlc.arg(entry_no);
+
+-- name: PlayerCount :one
+SELECT count(DISTINCT user_id)::int FROM draws.draw_entries WHERE draw_id = $1;
+
+-- name: InsertPrintBatch :one
+INSERT INTO draws.print_batches (draw_id, manifest_id, manifest_hash, version, reference, slip_count, first_no, last_no,
+  slips_per_page, sandbox, pdf_sha256, pdf_bytes, pdf_pages, filename, generated_by, generated_at)
+VALUES (sqlc.arg(draw_id), sqlc.arg(manifest_id), sqlc.arg(manifest_hash), sqlc.arg(version), sqlc.arg(reference), sqlc.arg(slip_count),
+  sqlc.arg(first_no), sqlc.arg(last_no), sqlc.arg(slips_per_page), sqlc.arg(sandbox), sqlc.arg(pdf_sha256), sqlc.arg(pdf_bytes),
+  sqlc.arg(pdf_pages), sqlc.arg(filename), sqlc.arg(generated_by), sqlc.arg(generated_at))
+RETURNING *;
+
+-- name: NextBatchVersion :one
+SELECT coalesce(max(version), 0)::int + 1 FROM draws.print_batches WHERE draw_id = $1;
+
+-- name: PrintBatch :one
+SELECT * FROM draws.print_batches WHERE id = $1;
+
+-- name: LockPrintBatch :one
+SELECT * FROM draws.print_batches WHERE id = $1 FOR UPDATE;
+
+-- name: PrintBatches :many
+SELECT * FROM draws.print_batches WHERE draw_id = $1 ORDER BY version;
+
+-- name: PeriodBatchesUnsettled :one
+-- batches of any draw of this draw's period, other than this draw's active one, whose paper is not yet destroyed
+SELECT count(*)::int FROM draws.print_batches b JOIN draws.draws x ON x.id = b.draw_id, draws.draws d
+WHERE d.id = sqlc.arg(draw_id) AND x.draw_type = d.draw_type AND x.period_start = d.period_start
+  AND b.status <> 'destroyed' AND NOT (b.draw_id = d.id AND b.status = 'active');
+
+-- name: ActiveBatch :one
+SELECT * FROM draws.print_batches WHERE draw_id = $1 AND status = 'active';
+
+-- name: SetBatchDownloaded :exec
+UPDATE draws.print_batches SET status = 'downloaded', first_downloaded_at = sqlc.arg(at) WHERE id = sqlc.arg(id) AND status = 'generated';
+
+-- name: SetBatchPrinted :exec
+UPDATE draws.print_batches SET status = 'printed', printed_by = sqlc.arg(by), printed_at = sqlc.arg(at), printed_count = sqlc.arg(printed_count)
+WHERE id = sqlc.arg(id);
+
+-- name: SetBatchCount :exec
+UPDATE draws.print_batches SET status = sqlc.arg(status), counted_by = sqlc.arg(by), counted_at = sqlc.arg(at), counted = sqlc.arg(counted),
+  missing = sqlc.arg(missing), damaged = sqlc.arg(damaged), extra = sqlc.arg(extra), count_note = sqlc.narg(note)
+WHERE id = sqlc.arg(id);
+
+-- name: SetBatchApproved :exec
+UPDATE draws.print_batches SET status = 'active', approved_by = sqlc.arg(by), approved_at = sqlc.arg(at) WHERE id = sqlc.arg(id);
+
+-- name: SetBatchRevokeRequested :exec
+UPDATE draws.print_batches SET revoke_requested_by = sqlc.arg(by), revoke_requested_at = sqlc.arg(at), revoke_reason = sqlc.arg(reason)
+WHERE id = sqlc.arg(id);
+
+-- name: SetBatchRevoked :exec
+UPDATE draws.print_batches SET status = 'revoked', revoked_by = sqlc.arg(by), revoked_at = sqlc.arg(at) WHERE id = sqlc.arg(id);
+
+-- name: SetBatchDestruction :exec
+UPDATE draws.print_batches SET destruction_by = sqlc.arg(by), destruction_at = sqlc.arg(at), destruction_note = sqlc.arg(note)
+WHERE id = sqlc.arg(id);
+
+-- name: SetBatchDestroyed :exec
+UPDATE draws.print_batches SET status = 'destroyed', destruction_witness = sqlc.arg(by), destroyed_at = sqlc.arg(at) WHERE id = sqlc.arg(id);
+
+-- name: InsertBatchEvent :exec
+INSERT INTO draws.print_batch_events (batch_id, action, actor, details, at) VALUES ($1, $2, $3, $4, $5);
+
+-- name: BatchEvents :many
+SELECT * FROM draws.print_batch_events WHERE batch_id = $1 ORDER BY at, id;
+
+-- name: InsertSession :one
+INSERT INTO draws.physical_sessions (draw_id, batch_id, location, drum_ref, slips_in_drum, prep_note, prepared_by, prepared_at, updated_at)
+VALUES (sqlc.arg(draw_id), sqlc.arg(batch_id), sqlc.arg(location), sqlc.arg(drum_ref), sqlc.arg(slips_in_drum), sqlc.narg(prep_note),
+        sqlc.arg(prepared_by), sqlc.arg(at), sqlc.arg(at))
+RETURNING *;
+
+-- name: SessionOf :one
+-- a draw's session (the one not cancelled)
+SELECT * FROM draws.physical_sessions WHERE draw_id = $1 AND status <> 'cancelled';
+
+-- name: LockSessionOf :one
+SELECT * FROM draws.physical_sessions WHERE draw_id = $1 AND status <> 'cancelled' FOR UPDATE;
+
+-- name: SessionByID :one
+SELECT * FROM draws.physical_sessions WHERE id = $1;
+
+-- name: SetSessionWitnessed :exec
+UPDATE draws.physical_sessions SET status = 'ready', witnessed_by = sqlc.arg(by), witnessed_at = sqlc.arg(at), updated_at = sqlc.arg(at)
+WHERE id = sqlc.arg(id);
+
+-- name: SetSessionStatus :exec
+UPDATE draws.physical_sessions SET status = sqlc.arg(status), updated_at = sqlc.arg(at),
+  started_at = CASE WHEN sqlc.arg(status)::text = 'live' AND started_at IS NULL THEN sqlc.arg(at) ELSE started_at END,
+  completed_at = CASE WHEN sqlc.arg(status)::text = 'completed' THEN sqlc.arg(at) ELSE completed_at END
+WHERE id = sqlc.arg(id);
+
+-- name: InsertSessionEvent :exec
+INSERT INTO draws.physical_session_events (session_id, action, actor, reason, at) VALUES ($1, $2, $3, $4, $5);
+
+-- name: SessionEvents :many
+SELECT * FROM draws.physical_session_events WHERE session_id = $1 ORDER BY at, id;
+
+-- name: SelectionByKey :one
+SELECT * FROM draws.physical_selections WHERE draw_id = sqlc.arg(draw_id) AND idempotency_key = sqlc.arg(idempotency_key);
+
+-- name: LockSelection :one
+SELECT * FROM draws.physical_selections WHERE id = $1 FOR UPDATE;
+
+-- name: Selections :many
+SELECT s.*, e.user_id, t.ticket_number FROM draws.physical_selections s
+JOIN draws.draw_entries e ON e.id = s.entry_id JOIN tickets.tickets t ON t.id = e.ticket_id
+WHERE s.draw_id = $1 ORDER BY s.seq;
+
+-- name: NextSelectionSeq :one
+SELECT coalesce(max(seq), 0)::int + 1 FROM draws.physical_selections WHERE draw_id = $1;
+
+-- name: EntrySelected :one
+-- whether an entry is already drawn in this draw (a selection that was not rejected)
+SELECT EXISTS (SELECT 1 FROM draws.physical_selections WHERE draw_id = sqlc.arg(draw_id) AND entry_id = sqlc.arg(entry_id) AND status <> 'rejected');
+
+-- name: PlayerHasWon :one
+-- whether a player already holds a prize in this draw (a winning selection that was not rejected)
+SELECT EXISTS (SELECT 1 FROM draws.physical_selections s JOIN draws.draw_entries e ON e.id = s.entry_id
+               WHERE s.draw_id = sqlc.arg(draw_id) AND e.user_id = sqlc.arg(user_id) AND s.outcome = 'winner' AND s.status <> 'rejected');
+
+-- name: InsertSelection :one
+INSERT INTO draws.physical_selections (draw_id, session_id, seq, entry_id, entry_no, outcome, prize_rank, amount_kes,
+  recorded_by, recorded_at, idempotency_key)
+VALUES (sqlc.arg(draw_id), sqlc.arg(session_id), sqlc.arg(seq), sqlc.arg(entry_id), sqlc.arg(entry_no), sqlc.arg(outcome),
+  sqlc.narg(prize_rank), sqlc.narg(amount_kes), sqlc.arg(recorded_by), sqlc.arg(recorded_at), sqlc.arg(idempotency_key))
+RETURNING *;
+
+-- name: ConfirmSelection :exec
+UPDATE draws.physical_selections SET status = 'confirmed', confirmed_by = sqlc.arg(by), confirmed_at = sqlc.arg(at)
+WHERE id = sqlc.arg(id) AND status = 'pending';
+
+-- name: RejectSelection :exec
+UPDATE draws.physical_selections SET status = 'rejected', rejected_by = sqlc.arg(by), rejected_at = sqlc.arg(at), reject_reason = sqlc.arg(reason)
+WHERE id = sqlc.arg(id) AND status = 'pending';
+
+-- name: InsertException :one
+INSERT INTO draws.draw_exceptions (draw_id, session_id, selection_id, kind, announced_no, description, witnesses, evidence, reported_by, reported_at)
+VALUES (sqlc.arg(draw_id), sqlc.arg(session_id), sqlc.narg(selection_id), sqlc.arg(kind), sqlc.narg(announced_no), sqlc.arg(description),
+  sqlc.arg(witnesses), sqlc.narg(evidence), sqlc.arg(reported_by), sqlc.arg(reported_at))
+RETURNING *;
+
+-- name: LockException :one
+SELECT * FROM draws.draw_exceptions WHERE id = $1 FOR UPDATE;
+
+-- name: ResolveException :exec
+UPDATE draws.draw_exceptions SET status = 'resolved', resolution = sqlc.arg(resolution), resolution_note = sqlc.arg(note),
+  resolved_by = sqlc.arg(by), resolved_at = sqlc.arg(at)
+WHERE id = sqlc.arg(id) AND status = 'open';
+
+-- name: Exceptions :many
+SELECT * FROM draws.draw_exceptions WHERE draw_id = $1 ORDER BY reported_at, id;
+
+-- name: OpenExceptionCount :one
+SELECT count(*)::int FROM draws.draw_exceptions WHERE session_id = $1 AND status = 'open';
+
+-- name: CompletePhysical :exec
+UPDATE draws.draws
+   SET status = 'conducted', certificate_json = sqlc.arg(certificate_json), certificate_hash = sqlc.arg(certificate_hash), updated_at = sqlc.arg(at)
+ WHERE id = sqlc.arg(id) AND status = 'signed' AND selection_method = 'physical';
+
+-- name: InsertMethodRule :one
+INSERT INTO draws.method_rules (draw_type, method, reason, created_by, created_at)
+VALUES (sqlc.arg(draw_type), sqlc.arg(method), sqlc.arg(reason), sqlc.arg(created_by), sqlc.arg(created_at))
+RETURNING *;
+
+-- name: MethodRules :many
+SELECT * FROM draws.method_rules ORDER BY created_at DESC, id DESC;
+
+-- name: RegisterOpen :many
+-- the entry register of an open physical draw: its period's paid tickets and their numbers; q matches an entry
+-- number or a ticket number; after continues after an entry number
+SELECT p.entry_no::int AS entry_no, t.ticket_number, t.id AS ticket_id, t.user_id, coalesce(u.msisdn, '')::text AS msisdn,
+       t.created_at, t.status
+FROM tickets.ticket_draws p JOIN tickets.tickets t ON t.id = p.ticket_id JOIN identity.users u ON u.id = t.user_id
+WHERE p.draw_type = sqlc.arg(draw_type) AND p.period_start = sqlc.arg(period_start) AND p.entry_no IS NOT NULL
+  AND (sqlc.narg(entry_no)::int IS NULL OR p.entry_no = sqlc.narg(entry_no)::int)
+  AND (sqlc.narg(ticket_number)::text IS NULL OR t.ticket_number = sqlc.narg(ticket_number)::text)
+  AND (sqlc.narg(status)::text IS NULL OR t.status = sqlc.narg(status)::text)
+  AND p.entry_no > sqlc.arg(after)::int
+ORDER BY p.entry_no LIMIT sqlc.arg(max_rows);
+
+-- name: RegisterFrozen :many
+-- the entry register of a frozen draw: its manifest's entries (all eligible at the freeze)
+SELECT e.entry_no, t.ticket_number, t.id AS ticket_id, e.user_id, coalesce(u.msisdn, '')::text AS msisdn, t.created_at, t.status
+FROM draws.draw_entries e JOIN tickets.tickets t ON t.id = e.ticket_id JOIN identity.users u ON u.id = e.user_id
+WHERE e.draw_id = sqlc.arg(draw_id)
+  AND (sqlc.narg(entry_no)::int IS NULL OR e.entry_no = sqlc.narg(entry_no)::int)
+  AND (sqlc.narg(ticket_number)::text IS NULL OR t.ticket_number = sqlc.narg(ticket_number)::text)
+  AND e.entry_no > sqlc.arg(after)::int
+ORDER BY e.entry_no LIMIT sqlc.arg(max_rows);
