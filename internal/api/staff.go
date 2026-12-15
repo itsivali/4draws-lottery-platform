@@ -221,7 +221,7 @@ func (h *handlers) mountStaff(r chi.Router) {
 	r.With(anyStaff).Post("/suspense/{receipt}/refund", h.staffSuspenseRefund)
 	r.With(anyStaff).Post("/paybill/{receipt}/recheck", h.staffRecheck)
 
-	r.With(anyStaff).Get("/draws", h.staffDraws)
+	r.With(requireRole(staff.Staff, staff.DrawOfficial, staff.Auditor)).Get("/draws", h.staffDraws) // draw officials and auditors list draws too (ADR 0060)
 	r.With(anyStaff).Get("/draws/overdue", h.staffOverdue)
 	r.With(anyStaff).Post("/draws/reconcile", h.staffReconcile(func(ctx context.Context) (any, error) { return h.StaffServices.Draws.Reconcile(ctx) }, h.StaffServices.Draws != nil))
 	r.With(anyStaff).Post("/draws/{id}/sign", h.staffDrawStep("sign"))

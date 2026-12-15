@@ -10,13 +10,15 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/draws/drand"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 	"github.com/itsivali/4draws-lottery-platform/internal/raffle"
+	"github.com/itsivali/4draws-lottery-platform/internal/staff"
 )
 
 // The raffle page (ADR 0053): the board and the live draw ceremony for any staff member (officials), the practice
 // draw and drawing early for admins in sandbox mode.
 func (h *handlers) mountRaffle(r chi.Router, anyStaff, admin func(http.Handler) http.Handler) {
 	has := h.StaffServices.Raffle != nil
-	r.With(anyStaff).Get("/raffle/{type}", h.needs(has, "The raffle", h.staffRaffleBoard))
+	// draw officials and auditors read the board too (ADR 0060); they see players' numbers masked
+	r.With(requireRole(staff.Staff, staff.DrawOfficial, staff.Auditor)).Get("/raffle/{type}", h.needs(has, "The raffle", h.staffRaffleBoard))
 	r.With(anyStaff).Post("/raffle/draws/{id}/close", h.needs(has, "The raffle", h.staffRaffleStep("close")))
 	r.With(anyStaff).Post("/raffle/draws/{id}/reveal", h.needs(has, "The raffle", h.staffRaffleStep("reveal")))
 	r.With(admin).Post("/raffle/{type}/practice", h.needs(has, "The raffle", h.staffRafflePractice))
@@ -43,6 +45,11 @@ func (h *handlers) staffRaffleBoard(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		raffleError(w, err)
 		return
+	}
+	if !member(r).Has(staff.Staff) {
+		for i := range b.Entries {
+			b.Entries[i].MSISDN = draws.MaskMSISDN(b.Entries[i].MSISDN)
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, b)
 }

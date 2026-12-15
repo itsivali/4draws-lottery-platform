@@ -16,7 +16,7 @@ export const sections: Section[] = [
   { path: '/topups', label: 'Top-ups', roles: ['staff'] },
   { path: '/kyc', label: 'Identity review', roles: ['staff'] },
   { path: '/draws', label: 'Draws', roles: ['staff'] },
-  { path: '/raffle', label: 'Live draw', roles: ['staff'] },
+  { path: '/raffle', label: 'Live draw', roles: ['staff', 'draw_official', 'auditor'] },
   { path: '/payouts', label: 'Payouts', roles: ['staff'] },
   { path: '/payments', label: 'Payments', roles: ['staff'] },
   { path: '/tax', label: 'KRA tax', roles: ['staff'] },
@@ -35,20 +35,27 @@ export const roleLabels: Record<Role, string> = {
   admin: 'Administrator',
   staff: 'Staff',
   jackpot_manager: 'Jackpot manager',
+  draw_official: 'Draw official',
+  auditor: 'Auditor',
 }
 
 export const roleDescriptions: Record<Role, string> = {
   admin: 'Everything staff can do, plus the Staff page (members, roles, passwords), App metrics and the Activity log.',
   staff: 'Identity review, tickets, top-ups, payments, draws, jackpots (to read), payouts, KRA tax, alerts, system status, account closures and the Finance dashboard.',
   jackpot_manager: 'Records manual funding of the four jackpots and reverses entries made by mistake (ADR 0044). Never implied by another role; nobody can grant it to themselves.',
+  draw_official: 'Runs physical draws (ADR 0060): verifies manifests, prints and counts slips, prepares the drum, authorises, records and confirms the numbers drawn, resolves exceptions and approves results. Every two-person step needs two different draw officials. Never implied by another role.',
+  auditor: 'Reads physical draws\u2019 records (manifests, print batches, selections, approvals) and verifies them; changes nothing. Never implied by another role.',
 }
+
+/** Roles granted on their own: no other role, admin included, implies them (ADR 0044, 0060). */
+const standalone: Role[] = ['jackpot_manager', 'draw_official', 'auditor']
 
 /**
  * Whether roles allow something needing one of `needed`. An administrator may do everything staff may; the jackpot
- * manager's funding is never implied, so check it with `holds`.
+ * manager, draw official and auditor are never implied, so check them with `holds`.
  */
 export function can(roles: Role[], ...needed: Role[]): boolean {
-  return (roles.includes('admin') && needed.some((r) => r !== 'jackpot_manager')) || needed.some((r) => roles.includes(r))
+  return (roles.includes('admin') && needed.some((r) => !standalone.includes(r))) || needed.some((r) => roles.includes(r))
 }
 
 /** Whether the member holds the role itself (no role implies another). */

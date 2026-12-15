@@ -3,6 +3,7 @@ import { Dices, FlaskConical, Lock, PenLine, Sparkles, Trophy } from 'lucide-rea
 import { useMemo, useState, type ReactNode } from 'react'
 import { ProblemError } from '../api'
 import { RaffleReveal } from '../components/RaffleReveal'
+import { PhysicalPanel } from '../components/physical/PhysicalPanel'
 import { DataTable } from '../components/DataTable'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { Empty, Loaded, Mono, PageHeader, Pill } from '../components/ui'
@@ -22,7 +23,10 @@ interface Entry { entry_no: number; ticket_number: string; user_id: string; msis
 interface Board {
   draw_type: DrawType; draw_id?: string; period_start: string; period_end: string; tickets: number; players: number
   entries: Entry[]; jackpot_kes: number; prizes: { rank: number; amount_kes: number }[]; sandbox: boolean
+  selection_method?: 'drand' | 'physical'
 }
+interface Methods { current: Record<DrawType, 'drand' | 'physical'>; history: { draw_type: DrawType; method: string; reason: string; created_by: string; created_at: string }[] }
+const methodLabel = { drand: 'Digital: drand and a sealed seed', physical: 'Physical: a presenter draws printed slips' } as const
 interface Practice { board: Board; key: string; wins: { rank: number; amount_kes: number; entry: Entry }[] }
 
 const period = (d: { period_start: string; period_end: string }) => d.period_start === d.period_end ? d.period_start : `${d.period_start} – ${d.period_end}`
@@ -57,7 +61,8 @@ export function RafflePage() {
   const [type, setType] = useState<DrawType>('daily')
   const board = useLoad((signal) => api.get<Board>(`/v1/staff/raffle/${type}`, undefined, { signal }), [type])
   const recent = useLoad((signal) => api.get<{ draws: Draw[] }>('/v1/staff/draws', { draw_type: type, limit: '10' }, { signal }), [type])
-  const reload = () => { board.reload(); recent.reload() }
+  const methods = useLoad((signal) => api.get<Methods>('/v1/staff/physical/methods', undefined, { signal }), [])
+  const reload = () => { board.reload(); recent.reload(); methods.reload() }
   const { ask, busy, view } = useConfirmedAction(reload)
   const [revealing, setRevealing] = useState<Draw | null>(null)
   const [practice, setPractice] = useState<Practice | null>(null)
@@ -67,6 +72,7 @@ export function RafflePage() {
   // the ceremony's draw: the oldest one in progress, else the one tickets are entering now
   const inProgress = (recent.data?.draws ?? []).filter((d) => d.status === 'frozen' || d.status === 'signed' || d.status === 'conducted')
   const current = inProgress.at(-1) ?? (recent.data?.draws ?? []).find((d) => d.id === board.data?.draw_id) ?? null
+  const physical = current?.selection_method === 'physical'
 
   const run = async (f: () => Promise<unknown>, after?: (r: unknown) => void) => {
     setProblem(null)
@@ -83,7 +89,7 @@ export function RafflePage() {
   }
 
   const columns = useMemo<ColumnDef<Entry>[]>(() => [
-    { id: 'no', header: 'Entry', accessorFn: (e) => e.entry_no, meta: { className: 'tabular-nums' } },
+    { id: 'no', header: 'Entry number', accessorFn: (e) => e.entry_no, cell: ({ row }) => <span className="font-mono tabular-nums">{String(row.original.entry_no).padStart(6, '0')}</span> },
     { id: 'ticket', header: 'Ticket', accessorFn: (e) => e.ticket_number, cell: ({ row }) => <Mono>{row.original.ticket_number}</Mono> },
     { id: 'player', header: 'Player', accessorFn: (e) => e.msisdn, cell: ({ row }) => <span className="tabular-nums">{msisdn(row.original.msisdn)}</span> },
     { id: 'bought', header: 'Bought', accessorFn: (e) => e.bought_at, cell: ({ row }) => <span className="text-muted-foreground">{eat(row.original.bought_at)}</span> },
@@ -156,8 +162,9 @@ export function RafflePage() {
   return (
     <section>
       <PageHeader title="Live draw">
-        Run a draw in front of two officials: close it when its period ends, sign it, reveal the winning tickets when the drand round is out, and
-        approve the results. The server picks the winners; this page runs the steps and plays the reveal.
+        Run each draw in front of two officials. A digital draw is closed, signed, revealed from its drand round and approved: the server picks the
+        winners. A physical draw is frozen, printed, prepared, authorised and drawn by a presenter from a drum: officials record each slip and the
+        server checks it. Each draw type’s method is set below and is fixed when a draw opens.
       </PageHeader>
       {view}
       <Tabs value={type} onValueChange={(v) => { setType(v as DrawType); setProblem(null) }}>
@@ -166,11 +173,27 @@ export function RafflePage() {
         </TabsList>
       </Tabs>
       {problem ? <p role="alert" className="mt-3 text-sm text-destructive">{problem}</p> : null}
-      <div className="mt-4 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      {methods.data ? (
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border bg-card p-3 text-sm">
+          <span className="text-muted-foreground">New {type} draws:</span>
+          <strong>{methodLabel[methods.data.current[type]]}</strong>
+          {current && current.selection_method !== methods.data.current[type] ? <span className="text-muted-foreground">(the draw in progress keeps its own: {methodLabel[current.selection_method ?? 'drand']})</span> : null}
+          {admin ? (
+            <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={busy} onClick={() => {
+              ask({ title: `Selection method for ${type} draws`, body: <><p>Applies to {type} draws that open from now on. A draw already open keeps its method to the end.</p><p>Do not choose physical until the procedure, the venue, the drum and the officials are ready (docs/runbooks/physical-draws.md).</p></>,
+                fields: [{ name: 'method', label: 'Method', type: 'radio', required: true, options: [{ value: 'drand', label: methodLabel.drand }, { value: 'physical', label: methodLabel.physical }] },
+                  { name: 'reason', label: 'Reason', required: true }],
+                initial: { method: methods.data?.current[type] ?? 'drand' }, confirmLabel: 'Save', success: 'Selection method saved.',
+                act: (v) => api.put(`/v1/staff/physical/methods/${type}`, { method: v.method, reason: v.reason }) })
+            }}>Change</Button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className={`mt-4 grid gap-6 ${physical ? '' : 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'}`}>
         <div className="grid content-start gap-3">
           <h2 className="m-0 font-display text-xl capitalize">The {type} draw{current ? ` · ${period(current)}` : ''}</h2>
           <Loaded load={recent} what="the draw">
-            {() => current ? ceremony(current) : <Empty icon={Dices}>No {type} draw yet: one opens with the first ticket of the period.</Empty>}
+            {() => current ? (physical ? <PhysicalPanel key={current.id} drawId={current.id} /> : ceremony(current)) : <Empty icon={Dices}>No {type} draw yet: one opens with the first ticket of the period.</Empty>}
           </Loaded>
         </div>
         <div className="grid content-start gap-3">
@@ -184,7 +207,7 @@ export function RafflePage() {
                   <span>Jackpot <strong className="tabular-nums text-foreground">{kes(b.jackpot_kes)}</strong></span>
                   {b.prizes.length > 0 ? <span>Prizes now {b.prizes.map((p) => kes(p.amount_kes)).join(' · ')}</span> : null}
                 </div>
-                {admin && b.sandbox ? (
+                {admin && b.sandbox && b.selection_method !== 'physical' ? (
                   <Alert>
                     <FlaskConical />
                     <AlertTitle>Practice draw (sandbox)</AlertTitle>
