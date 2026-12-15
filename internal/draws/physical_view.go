@@ -329,8 +329,9 @@ func (s *Service) Register(ctx context.Context, drawID string, rq RegisterQuery)
 		return RegisterPage{}, ErrMethod
 	}
 	out := RegisterPage{Entries: []RegisterEntry{}, Frozen: d.Status != "open"}
-	limit := int32(rq.Limit) + 1 //nolint:gosec // bounded
-	after := int32(rq.After)     //nolint:gosec // bounded by the caller's cursor
+	// both bounded before narrowing: the cursor comes from a query string
+	limit := int32(min(max(rq.Limit, 1), 500)) + 1
+	after := int32(min(max(rq.After, 0), MaxEntryNo))
 	if d.Status == "open" {
 		rows, err := q.RegisterOpen(ctx, store.RegisterOpenParams{DrawType: d.DrawType, PeriodStart: d.PeriodStart, EntryNo: entryNo,
 			TicketNumber: ticket, Status: status, After: after, MaxRows: limit})
