@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.3.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.2.0...v1.3.0) (2026-12-15)
+
+
+### Features
+
+* **backoffice:** physical draws on the Raffle page, a full-screen draw room and a public display (ADR 0060) ([0d73851](https://github.com/itsivali/4draws-lottery-platform/commit/0d7385176c655ffbabb4cfefd39bba5c7626a197))
+* **draws:** presenter-led physical draws: entry numbers at payment, frozen manifests, slip PDFs, two-official selections, certificate and verifier (ADR 0060) ([ba669df](https://github.com/itsivali/4draws-lottery-platform/commit/ba669df0d4d1bd4bc354cda3e1359294192bb606))
+* **mobile:** each ticket shows its draw-entry number in every draw; physical results only once approved (ADR 0060) ([74fe64a](https://github.com/itsivali/4draws-lottery-platform/commit/74fe64a0733ec27f03729204f8a66c7cf5f260bf))
+* **sandbox:** an admin can confirm a test account's phone in sandbox mode (ADR 0052) ([50ae2c7](https://github.com/itsivali/4draws-lottery-platform/commit/50ae2c7dba6fb0c9c6643e7fe431bef9225baa8f))
+
+
+### Bug Fixes
+
+* **api:** publish only the public contract; cap staff two-step code guesses per hour ([#34](https://github.com/itsivali/4draws-lottery-platform/issues/34)) ([61af90b](https://github.com/itsivali/4draws-lottery-platform/commit/61af90bd6bfacad3699c4d2cda94040d6e8d2f82))
+* **draws:** five holes found by the end-to-end physical-draw rehearsal, and scripts/rehearse-physical-draw.py ([1bcf6b0](https://github.com/itsivali/4draws-lottery-platform/commit/1bcf6b07323d4dc399d6fe3831f4a179a375781e))
+* **mail:** no sender, recipient or subject can add a header ([#41](https://github.com/itsivali/4draws-lottery-platform/issues/41)) ([03e2b27](https://github.com/itsivali/4draws-lottery-platform/commit/03e2b276a9e56f4243bed11e4cabc995375c7a61))
+
 ## [1.2.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.1.0...v1.2.0) (2026-12-11)
 
 
