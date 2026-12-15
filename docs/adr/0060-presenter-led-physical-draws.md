@@ -1,6 +1,6 @@
 # 0060. Presenter-led physical draws
 
-Status: accepted (implemented; production stays on drand until the owner switches a draw type, see Rollout)
+Status: accepted, with the owner's decisions of 2026-12-15 (below); production stays on drand until an admin switches a draw type
 Date: 2026-12-15
 
 ## Context
@@ -142,6 +142,18 @@ state machine for draws:
 - Player apps: each participation's `entry_ref` and `selection_method`; physical results only once approved; copy
   that describes both methods.
 
+## Owner decisions (2026-12-15)
+After an end-to-end rehearsal on the local stack and on the live sandbox, the owner confirmed:
+- **Roles**: `draw_official` and `auditor` as designed, each granted on its own, never implied by admin.
+- **One prize per player per draw** stays: a slip of a player who already holds a prize in the draw is **set aside**,
+  confirmed by two officials like any slip, kept as evidence, and the presenter draws again for the same prize.
+- **Approval is publication**: the second official's approval certifies the result and publishes it in one step; there
+  is no separate publication step.
+- **Evidence is kept as references** (camera time codes, sealed envelope numbers, where the paper is stored), never
+  uploaded to the platform (as ADR 0044 decided for funding evidence).
+- **Exception outcomes**: as in docs/runbooks/physical-draws.md, "Exceptions", now the approved draw rules. Where the
+  licence requires it, they are submitted to the regulator before the first physical draw.
+
 ## Consequences
 - A physical draw's fairness rests on the witnessed procedure (docs/runbooks/physical-draws.md): printing once,
   counting, folding, mixing, drawing in view, keeping slips as evidence. The platform records and cross-checks; it
@@ -158,4 +170,5 @@ state machine for draws:
 Not switched on in production by this change. Before an admin sets any draw type to physical: run a full sandbox
 ceremony (docs/runbooks/physical-draws.md, "Rehearsal"), grant `draw_official` to at least two people (and
 `auditor` to whoever runs the public screen), have the draw rules and the exception outcomes approved by the owner
-and, where required, the regulator, and prepare the venue, drum, printer and evidence storage.
+and, where required, the regulator (the owner approved them on 2026-12-15), and prepare the venue, drum, printer and
+evidence storage. Rehearsed end to end on 2026-12-15, locally and on the live sandbox (scripts/rehearse-physical-draw.py).
