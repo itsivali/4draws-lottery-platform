@@ -149,3 +149,46 @@ export const shapes: { id: string; label: string; weights: Record<Pool, number[]
   { id: 'same', label: '75 / 50 / 25 everywhere', weights: { daily: [75, 50, 25], weekly: [75, 50, 25], monthly: [75, 50, 25], quarterly: [75, 50, 25] } },
   { id: 'graded', label: 'Flatter daily, top-heavy quarterly', weights: { daily: [40, 25, 15, 10, 10], weekly: [55, 30, 15], monthly: [55, 30, 15], quarterly: [60, 25, 15] } },
 ]
+
+/** A percentage of the price in whole shillings, rounded to the nearest (NaN when either is not usable). */
+export function percentOfPrice(price: number, percent: number): number {
+  if (!Number.isInteger(price) || price < 1 || !Number.isFinite(percent) || percent < 0) return Number.NaN
+  return Math.round((price * percent) / 100 + 1e-9)
+}
+
+/**
+ * Shares out a whole number of shillings between the four jackpots in proportion to their shares (any positive
+ * numbers; they need not add up to 100). Each gets the whole shillings of its part and the shillings left over go to
+ * the largest remainders, so the four always add up to exactly the total. NaN everywhere when it cannot be done.
+ */
+export function allocate(total: number, ratios: Record<Pool, number>): Record<Pool, number> {
+  const bad = Object.fromEntries(drawTypes.map((d) => [d.pool, Number.NaN])) as Record<Pool, number>
+  const rs = drawTypes.map((d) => ratios[d.pool])
+  const sum = rs.reduce((a, r) => a + r, 0)
+  if (!Number.isInteger(total) || total < 0 || rs.some((r) => !Number.isFinite(r) || r < 0) || !(sum > 0)) return bad
+  const parts = rs.map((r, i) => {
+    const exact = (total * r) / sum
+    const whole = Math.floor(exact + 1e-9)
+    return { i, whole, rem: exact - whole }
+  })
+  let left = total - parts.reduce((a, p) => a + p.whole, 0)
+  // the leftover shillings go to the largest remainders, ties to the earlier (more frequent) draw
+  for (const p of [...parts].sort((a, b) => b.rem - a.rem || a.i - b.i)) {
+    if (left <= 0) break
+    p.whole += 1
+    left -= 1
+  }
+  return Object.fromEntries(drawTypes.map((d, i) => [d.pool, parts[i]?.whole ?? Number.NaN])) as Record<Pool, number>
+}
+
+/** The calculator's percentages for a split given in shillings: to the jackpots and to charity (of the price), and
+ *  each jackpot's share of the jackpot money. Rounded to two decimal places. */
+export function percentsOf(price: number, shares: Record<Pool, number>, charity: number): { jackpots: number; charity: number; ratios: Record<Pool, number> } {
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  const total = drawTypes.reduce((a, d) => a + shares[d.pool], 0)
+  const ratios = Object.fromEntries(drawTypes.map((d) => [d.pool, total > 0 ? r2((shares[d.pool] / total) * 100) : defaultRatios[d.pool]])) as Record<Pool, number>
+  return { jackpots: price > 0 ? r2((total / price) * 100) : 0, charity: price > 0 ? r2((charity / price) * 100) : 0, ratios }
+}
+
+/** How the jackpot money is shared when none is given yet: the more often a draw, the larger its part. */
+export const defaultRatios: Record<Pool, number> = { daily: 45, weekly: 27, monthly: 18, quarterly: 10 }

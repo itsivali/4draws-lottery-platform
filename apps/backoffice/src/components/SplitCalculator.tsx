@@ -4,7 +4,7 @@ import { useSession } from '../context'
 import { eat, kes } from '../format'
 import { useLoad } from '../hooks'
 import { can } from '../roles'
-import { drawTypes, figures, parseWeights, presets, problems, shapes, type SplitInputs } from '../split'
+import { allocate, drawTypes, figures, parseWeights, percentOfPrice, percentsOf, presets, problems, shapes, type SplitInputs } from '../split'
 import type { Pool, PoolRule, TicketConfig } from '../types'
 import { useConfirmedAction } from './useConfirmedAction'
 import { Loaded, Pill } from './ui'
@@ -34,13 +34,23 @@ function loadAssumptions(): Draft {
   return {}
 }
 
+/** The percentage fields for a split given in shillings (the version in force, or a preset). */
+function percentDraft(price: number, shares: Record<Pool, number>, charity: number): Draft {
+  const p = percentsOf(price, shares, charity)
+  return {
+    jackpotPercent: String(p.jackpots), charityPercent: String(p.charity),
+    ...Object.fromEntries(drawTypes.map((t) => [`ratio-${t.pool}`, String(p.ratios[t.pool])])),
+  }
+}
+
 function draftFrom(c: TicketConfig, rules: Record<Pool, PoolRule>): Draft {
+  const shares = Object.fromEntries(drawTypes.map((t) => [t.pool, c[`${t.pool}_kes`]])) as Record<Pool, number>
   const d: Draft = {
-    price: String(c.price_kes), charity: String(c.charity_kes), maxPerPurchase: String(c.max_per_purchase), maxPerDay: String(c.max_per_day),
+    price: String(c.price_kes), maxPerPurchase: String(c.max_per_purchase), maxPerDay: String(c.max_per_day),
+    ...percentDraft(c.price_kes, shares, c.charity_kes),
     ticketsPerDay: '1000', costPerTicket: '5', taxPercent: '20', ...loadAssumptions(),
   }
   for (const t of drawTypes) {
-    d[`share-${t.pool}`] = String(c[`${t.pool}_kes`])
     d[`payout-${t.pool}`] = String(rules[t.pool].payout_bps / 100)
     d[`company-${t.pool}`] = String(rules[t.pool].company_bps / 100)
     d[`weights-${t.pool}`] = rules[t.pool].weights.join(', ')
@@ -57,10 +67,12 @@ const bpsOf = (s: string | undefined) => {
 
 function inputsOf(d: Draft): SplitInputs {
   const per = <T,>(f: (p: Pool) => T) => Object.fromEntries(drawTypes.map((t) => [t.pool, f(t.pool)])) as Record<Pool, T>
+  // the official gives percentages; the shillings follow from the price, the jackpots' part always shared out whole
+  const price = num(d.price)
   return {
-    price: num(d.price),
-    shares: per((p) => num(d[`share-${p}`])),
-    charity: num(d.charity),
+    price,
+    shares: allocate(percentOfPrice(price, num(d.jackpotPercent)), per((p) => num(d[`ratio-${p}`]))),
+    charity: percentOfPrice(price, num(d.charityPercent)),
     maxPerPurchase: num(d.maxPerPurchase),
     maxPerDay: num(d.maxPerDay),
     payoutBps: per((p) => bpsOf(d[`payout-${p}`])),
@@ -199,6 +211,13 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
     })
   }
 
+  const jackpotKes = percentOfPrice(s.price, num(draft.jackpotPercent))
+  const ratioSum = drawTypes.reduce((a, t) => a + num(draft[`ratio-${t.pool}`]), 0)
+  // when rounding to whole shillings moves the share, say what it really is
+  const actual = (kesAmount: number, typed: string | undefined) => {
+    const real = (kesAmount / (s.price || 1)) * 100
+    return Math.abs(real - num(typed)) > 0.005 ? ` (${pct(real)} after rounding)` : ''
+  }
   const charity = Number.isInteger(s.charity) ? s.charity : 0
   const operator = Number.isInteger(s.price) ? s.price - charity - drawTypes.reduce((a, t) => a + (Number.isInteger(s.shares[t.pool]) ? s.shares[t.pool] : 0), 0) : Number.NaN
   const matches = (shares: Record<Pool, number>, c: number) => s.charity === c && drawTypes.every((t) => s.shares[t.pool] === shares[t.pool])
@@ -223,7 +242,7 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Start from</span>
         {presets.map((p) => (
           <Button key={p.id} type="button" size="sm" variant={matches(p.shares, p.charity) ? 'default' : 'outline'} aria-pressed={matches(p.shares, p.charity)}
-            onClick={() => { setDraft((d) => ({ ...d, price: '50', charity: String(p.charity), ...Object.fromEntries(drawTypes.map((t) => [`share-${t.pool}`, String(p.shares[t.pool])])) })) }}>{p.label}</Button>
+            onClick={() => { setDraft((d) => ({ ...d, price: '50', ...percentDraft(50, p.shares, p.charity) })) }}>{p.label}</Button>
         ))}
         <span className="ml-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Prizes</span>
         {shapes.map((p) => (
@@ -236,7 +255,7 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
         <div className="grid gap-4">
           <Card className="shadow-card">
-            <CardHeader className="pb-2"><CardTitle className="text-base">Where each ticket goes</CardTitle><CardDescription>Whole shillings. What the jackpots and charity don’t take is the company’s.</CardDescription></CardHeader>
+            <CardHeader className="pb-2"><CardTitle className="text-base">Where each ticket goes</CardTitle><CardDescription>Give percentages; the shillings are worked out from the price, rounded to whole shillings. What the jackpots and charity don’t take is the company’s.</CardDescription></CardHeader>
             <CardContent className="grid gap-3">
               <Field id={`${uid}-price`} label="Ticket price" prefix="KES" value={draft.price ?? ''} onChange={set('price')} invalid={!Number.isInteger(s.price) || s.price < 1} />
               <div className="flex h-3 overflow-hidden rounded-full bg-muted" aria-hidden="true">
@@ -244,15 +263,22 @@ function Form({ config, rules, scheduled, onSaved }: { config: TicketConfig; rul
                 <div className="bg-rose-400" style={{ width: `${Math.max(0, charity / (s.price || 1) * 100)}%` }} />
                 <div className="bg-muted-foreground/40" style={{ width: `${Math.max(0, operator / (s.price || 1) * 100)}%` }} />
               </div>
+              <Field id={`${uid}-jackpots`} label="To the jackpots" unit="%" value={draft.jackpotPercent ?? ''} onChange={set('jackpotPercent')}
+                invalid={!Number.isInteger(jackpotKes) || operator < 0}
+                hint={Number.isInteger(jackpotKes) ? <>= <strong>KES {jackpotKes}</strong> of every ticket{actual(jackpotKes, draft.jackpotPercent)}, shared between the four jackpots:</> : 'A percentage of the ticket price, 0 or more.'} />
               <div className="grid grid-cols-2 gap-3">
                 {drawTypes.map((t) => (
-                  <Field key={t.pool} id={`${uid}-share-${t.pool}`} label={`${t.name} jackpot`} prefix="KES" value={draft[`share-${t.pool}`] ?? ''} onChange={set(`share-${t.pool}`)}
-                    invalid={!Number.isInteger(s.shares[t.pool]) || s.shares[t.pool] < 0 || operator < 0} />
+                  <Field key={t.pool} id={`${uid}-ratio-${t.pool}`} label={`${t.name} jackpot`} unit="%" value={draft[`ratio-${t.pool}`] ?? ''} onChange={set(`ratio-${t.pool}`)}
+                    invalid={!Number.isInteger(s.shares[t.pool]) || operator < 0}
+                    hint={Number.isInteger(s.shares[t.pool]) ? <>KES {s.shares[t.pool]} a ticket</> : '—'} />
                 ))}
               </div>
-              <Field id={`${uid}-charity`} label="Charity" prefix="KES" value={draft.charity ?? ''} onChange={set('charity')}
-                invalid={!Number.isInteger(s.charity) || s.charity < 0 || operator < 0}
-                hint="A public lottery owes 30–45% of its gross proceeds to charity (LN 112 reg 27)." />
+              {Number.isFinite(ratioSum) && Math.abs(ratioSum - 100) > 0.05 ? (
+                <p className="m-0 text-xs text-muted-foreground">The four add up to {Math.round(ratioSum * 100) / 100}%; the jackpot money is shared in those proportions.</p>
+              ) : null}
+              <Field id={`${uid}-charity`} label="Charity" unit="%" value={draft.charityPercent ?? ''} onChange={set('charityPercent')}
+                invalid={!Number.isInteger(s.charity) || operator < 0}
+                hint={<>{Number.isInteger(s.charity) ? <>= <strong>KES {s.charity}</strong> of every ticket{actual(s.charity, draft.charityPercent)}. </> : null}A public lottery owes 30–45% of its gross proceeds to charity (LN 112 reg 27).</>} />
               <div className="flex items-center justify-between border-t border-dashed pt-3 text-sm">
                 <span>Company, per ticket</span>
                 <output className={`font-semibold tabular-nums ${operator < 0 ? 'text-destructive' : ''}`} htmlFor={`${uid}-price`}>{Number.isFinite(operator) ? `KES ${operator}` : '—'}</output>
