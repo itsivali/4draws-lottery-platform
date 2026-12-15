@@ -66,12 +66,15 @@ export function RafflePage() {
   const { ask, busy, view } = useConfirmedAction(reload)
   const [revealing, setRevealing] = useState<Draw | null>(null)
   const [practice, setPractice] = useState<Practice | null>(null)
+  const [chosen, setChosen] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
 
   // the ceremony's draw: the oldest one in progress, else the one tickets are entering now
-  const inProgress = (recent.data?.draws ?? []).filter((d) => d.status === 'frozen' || d.status === 'signed' || d.status === 'conducted')
-  const current = inProgress.at(-1) ?? (recent.data?.draws ?? []).find((d) => d.id === board.data?.draw_id) ?? null
+  // every draw of the type between its close and its approval, oldest first: a physical draw waits for its ceremony,
+  // so several can be in progress at once (and a last drand draw beside the first physical one); the official picks
+  const inProgress = (recent.data?.draws ?? []).filter((d) => d.status === 'frozen' || d.status === 'signed' || d.status === 'conducted').reverse()
+  const current = inProgress.find((d) => d.id === chosen) ?? inProgress[0] ?? (recent.data?.draws ?? []).find((d) => d.id === board.data?.draw_id) ?? null
   const physical = current?.selection_method === 'physical'
 
   const run = async (f: () => Promise<unknown>, after?: (r: unknown) => void) => {
@@ -167,7 +170,7 @@ export function RafflePage() {
         server checks it. Each draw type’s method is set below and is fixed when a draw opens.
       </PageHeader>
       {view}
-      <Tabs value={type} onValueChange={(v) => { setType(v as DrawType); setProblem(null) }}>
+      <Tabs value={type} onValueChange={(v) => { setType(v as DrawType); setProblem(null); setChosen(null) }}>
         <TabsList aria-label="Draw" className="h-auto flex-wrap">
           {types.map((t) => <TabsTrigger key={t} value={t} className="cursor-pointer capitalize">{t}</TabsTrigger>)}
         </TabsList>
@@ -192,6 +195,17 @@ export function RafflePage() {
       <div className={`mt-4 grid gap-6 ${physical ? '' : 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'}`}>
         <div className="grid content-start gap-3">
           <h2 className="m-0 font-display text-xl capitalize">The {type} draw{current ? ` · ${period(current)}` : ''}</h2>
+          {inProgress.length > 1 ? (
+            <div role="group" aria-label={`${type} draws in progress`} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-muted-foreground">{inProgress.length} draws in progress:</span>
+              {inProgress.map((d) => (
+                <Button key={d.id} type="button" size="sm" variant={d.id === current?.id ? 'default' : 'outline'} aria-pressed={d.id === current?.id}
+                  onClick={() => { setChosen(d.id); setProblem(null) }}>
+                  {d.reference ?? period(d)} · {d.selection_method === 'physical' ? 'physical' : 'digital'} · {d.status === 'frozen' ? 'closed' : d.status === 'signed' ? (d.selection_method === 'physical' ? 'authorised' : 'signed') : 'awaiting approval'}
+                </Button>
+              ))}
+            </div>
+          ) : null}
           <Loaded load={recent} what="the draw">
             {() => current ? (physical ? <PhysicalPanel key={current.id} drawId={current.id} /> : ceremony(current)) : <Empty icon={Dices}>No {type} draw yet: one opens with the first ticket of the period.</Empty>}
           </Loaded>

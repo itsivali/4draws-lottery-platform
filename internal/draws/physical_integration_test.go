@@ -222,7 +222,7 @@ func TestPhysical_FullCeremonyFromPaymentToPublishedResult(t *testing.T) {
 	refuses(t, err, draws.ErrPendingSelection)
 	// the display shows no number before it is confirmed
 	disp := must(e.svc.DisplayOf(ctx, d.ID))(t)
-	if !disp.Confirming || disp.Positions[0].EntryRef != "" {
+	if !disp.Confirming || disp.Positions[0].EntryRef != "" || disp.CurrentRank != 1 {
 		t.Fatalf("display %+v", disp)
 	}
 	_, err = e.svc.Confirm(ctx, s1.ID, "000003", alice)

@@ -428,3 +428,7 @@ WHERE e.draw_id = sqlc.arg(draw_id)
   AND (sqlc.narg(ticket_number)::text IS NULL OR t.ticket_number = sqlc.narg(ticket_number)::text)
   AND e.entry_no > sqlc.arg(after)::int
 ORDER BY e.entry_no LIMIT sqlc.arg(max_rows);
+
+-- name: MethodInForce :one
+-- the selection method a draw of this type takes when it opens now (ADR 0060): the latest rule, or drand
+SELECT coalesce((SELECT m.method FROM draws.method_rules m WHERE m.draw_type = $1 ORDER BY m.created_at DESC, m.id DESC LIMIT 1), 'drand')::text;

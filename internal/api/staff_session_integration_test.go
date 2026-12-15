@@ -203,7 +203,8 @@ func TestStaffSession_AForgottenPasswordIsResetThroughAnEmailedLinkOnce(t *testi
 	if r := e.passwordSignIn(t, "otieno@example.com", tempPW); r.Code != http.StatusUnauthorized {
 		t.Fatalf("old password still works: %d", r.Code)
 	}
-	if r := e.passwordSignIn(t, "otieno@example.com", ownPW); r.Code != http.StatusCreated || r.Body["member"].(map[string]any)["must_change_password"] != false {
+	if r := e.passwordSignIn(t, "otieno@example.com", ownPW); r.Code != http.StatusCreated || r.Body["member"].(map[string]any)["must_change_password"] != false ||
+		r.Body["member"].(map[string]any)["has_password"] != true { // the back office offers "Change password", not "Set a password"
 		t.Fatalf("new password: %d %s", r.Code, r.Raw)
 	}
 }
