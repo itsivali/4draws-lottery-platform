@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.3.0...v1.4.0) (2026-12-15)
+
+
+### Features
+
+* **security:** Cloudflare Turnstile on sign-up, sign-in and password resets ([#37](https://github.com/itsivali/4draws-lottery-platform/issues/37)) ([17c2261](https://github.com/itsivali/4draws-lottery-platform/commit/17c226160cb72fa1b7eb897db38ca19d3acb036f))
+
 ## [1.3.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.2.0...v1.3.0) (2026-12-15)
 
 
