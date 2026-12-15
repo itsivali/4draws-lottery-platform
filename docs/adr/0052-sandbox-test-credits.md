@@ -22,3 +22,12 @@ test number alike. Without money in a wallet nothing past the top-up can be test
 - Before going live, test players' balances and tickets must be dealt with as the readiness checklist says; the
   database stops new test credits from the first live change, but does not remove old ones.
 - Test credits do not count as deposits: deposit limits and excise do not apply to them.
+
+## Amendment (2026-12-15): confirming a test account's phone
+A new account cannot buy tickets from its wallet until its phone is proved by a credited M-Pesa top-up, which the
+sandbox has not delivered since 3 December 2026; test money alone did not make a new test account usable. An **admin**
+may therefore confirm a test account's phone from the player's sheet (*Confirm phone (sandbox)*), with a reason, under
+the same rule as test credits: sandbox mode, as configured and in effect. Each confirmation is kept in
+`identity.sandbox_phone_confirmations` and audited as `identity.phone_confirmed_sandbox`; the database refuses one once
+the platform has ever operated live. Before going live, the accounts listed there are test accounts to close.
+

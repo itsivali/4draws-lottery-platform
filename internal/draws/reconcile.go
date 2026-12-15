@@ -158,6 +158,20 @@ func (s *Service) reconcileDraw(ctx context.Context, q *store.Queries, d store.D
 		return err
 	}
 	r.Totals["entries_checked"] += int64(len(entries))
+	physical := d.SelectionMethod == MethodPhysical
+	if physical {
+		// a physical draw: its manifest, batch, selections and certificate are checked against each other (ADR 0060)
+		v, err := s.verifyTx(ctx, q, d.ID)
+		if err != nil {
+			return err
+		}
+		for _, c := range v.Checks {
+			if !c.OK {
+				r.flag("physical_records", d.ID, c.Check+": "+c.Detail)
+			}
+		}
+		return s.reconcileFigures(ctx, q, d, js, r)
+	}
 	h := sha256.New()
 	users := make([]string, len(entries))
 	numbers := make([]string, len(entries))
@@ -172,7 +186,15 @@ func (s *Service) reconcileDraw(ctx context.Context, q *store.Queries, d store.D
 	if hex.EncodeToString(h.Sum(nil)) != deref(d.EntryListHash) {
 		r.flag("entry_list_hash_mismatch", d.ID, "the entries do not hash to the frozen entry list hash")
 	}
+	if err := s.reconcileFigures(ctx, q, d, js, r); err != nil {
+		return err
+	}
+	return s.reconcileCertificate(ctx, q, d, r, entries, users, numbers)
+}
 
+// reconcileFigures checks a draw's pool figures, journals and results against its prize fund. A physical draw's
+// certificate was checked with its records (verifyTx); a drand draw's follows (reconcileCertificate).
+func (s *Service) reconcileFigures(ctx context.Context, q *store.Queries, d store.DrawsDraw, js map[string]journalSums, r *Report) error {
 	// the figures follow from the base and the rule; the reservation and its outcome are journalled exactly once
 	if d.PoolRuleID == nil {
 		r.flag("pool_rule_missing", d.ID, "a frozen draw has no pool rule")
@@ -216,12 +238,28 @@ func (s *Service) reconcileDraw(ctx context.Context, q *store.Queries, d store.D
 		r.flag("journal_mismatch", d.ID, "prize_award: payable "+kes(aw.payable)+" / company "+kes(aw.company)+", want "+kes(awarded)+" / "+kes(company))
 	}
 	check("jackpot_carry_forward", approved && fund > awarded, fund-awarded)
+	if d.CertificateJson == nil && len(results) > 0 {
+		r.flag("results_vs_certificate", d.ID, "results exist without a certificate")
+	}
+	return nil
+}
 
+// reconcileCertificate recomputes a conducted drand draw's winners from its certificate and checks the results.
+func (s *Service) reconcileCertificate(ctx context.Context, q *store.Queries, d store.DrawsDraw, r *Report, entries []store.EntriesRow, users, numbers []string) error {
 	if d.CertificateJson == nil {
-		if len(results) > 0 {
-			r.flag("results_vs_certificate", d.ID, "results exist without a certificate")
-		}
 		return nil
+	}
+	if d.PoolRuleID == nil {
+		return nil
+	}
+	rule, err := q.PoolRuleByID(ctx, *d.PoolRuleID)
+	if err != nil {
+		return err
+	}
+	fund, company := derefInt(d.PrizeFundKes), derefInt(d.CompanyShareKes)
+	results, err := q.Results(ctx, d.ID)
+	if err != nil {
+		return err
 	}
 	if sum := sha256.Sum256(d.CertificateJson); hex.EncodeToString(sum[:]) != deref(d.CertificateHash) {
 		r.flag("certificate_hash_mismatch", d.ID, "the stored certificate does not hash to certificate_hash")

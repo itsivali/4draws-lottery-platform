@@ -33,6 +33,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/dataexport"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws/drand"
+	dstore "github.com/itsivali/4draws-lottery-platform/internal/draws/store"
 	"github.com/itsivali/4draws-lottery-platform/internal/finance"
 	"github.com/itsivali/4draws-lottery-platform/internal/identity"
 	"github.com/itsivali/4draws-lottery-platform/internal/identity/attest"
@@ -300,7 +301,8 @@ func buildServices(pool *pgxpool.Pool, sh shared) services {
 		wallet.ErrInsufficientFunds).WithGate(s.gate).WithHolds(s.aml)
 
 	// Draws use the League of Entropy's quicknet, verified against the pinned key, through its public relays.
-	s.draws = draws.NewService(pool, sh.clk, sh.keyring, drand.New(drand.Quicknet, drand.DefaultRelays, sh.hc), ls)
+	s.draws = draws.NewService(pool, sh.clk, sh.keyring, drand.New(drand.Quicknet, drand.DefaultRelays, sh.hc), ls).
+		WithEnvironment(sandboxed(s.gate)) // physical draws mark sandbox slips and certificates (ADR 0060)
 	return s
 }
 
@@ -777,4 +779,12 @@ func turnstileVerifier(t config.Turnstile) *turnstile.Verifier {
 		return nil
 	}
 	return turnstile.New(t.Secret, t.Hostnames, "")
+}
+
+// sandboxed tells physical draws whether the platform moves practice money: sandbox mode, or not yet configured live.
+func sandboxed(g *compliance.Gate) draws.Environment {
+	return func(ctx context.Context, q dstore.DBTX) (bool, error) {
+		st, err := g.Status(ctx, q)
+		return st.Mode != compliance.Live, err
+	}
 }

@@ -13,10 +13,27 @@ func TestParseRoles_KnowsBothRolesAndRefusesOthers(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0] != staff.Staff || got[1] != staff.Admin {
 		t.Fatalf("roles %v %v", got, err)
 	}
-	for _, bad := range [][]string{{"offline_access"}, {"Admin"}, {""}, {"draw_official"}, {"auditor"}} {
+	for _, bad := range [][]string{{"offline_access"}, {"Admin"}, {""}, {"kyc_reviewer"}, {"payout_operator"}} {
 		if _, err := staff.ParseRoles(bad); !errors.Is(err, staff.ErrInvalid) {
 			t.Errorf("%v accepted", bad)
 		}
+	}
+}
+
+// Physical draws (ADR 0060) bring back two roles of ADR 0018, for that work only: draw officials run the ceremony,
+// auditors read its records. Neither is implied by admin or staff.
+func TestRoles_DrawOfficialAndAuditorAreGrantedOnTheirOwn(t *testing.T) {
+	got, err := staff.ParseRoles([]string{"draw_official", "auditor"})
+	if err != nil || len(got) != 2 || got[0] != staff.DrawOfficial || got[1] != staff.Auditor {
+		t.Fatalf("roles %v %v", got, err)
+	}
+	admin := staff.Member{Roles: []staff.Role{staff.Admin, staff.Staff}}
+	if admin.Has(staff.DrawOfficial) || admin.Has(staff.Auditor) {
+		t.Fatal("an admin must not be a draw official or an auditor without being granted it")
+	}
+	auditor := staff.Member{Roles: []staff.Role{staff.Auditor}}
+	if auditor.Has(staff.Staff) || auditor.Has(staff.DrawOfficial) {
+		t.Fatal("an auditor reads draw records and nothing else")
 	}
 }
 

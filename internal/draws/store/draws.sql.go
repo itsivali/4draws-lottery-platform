@@ -8,6 +8,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const accountBalance = `-- name: AccountBalance :one
@@ -22,6 +24,59 @@ func (q *Queries) AccountBalance(ctx context.Context, code string) (int64, error
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const activeBatch = `-- name: ActiveBatch :one
+SELECT id, draw_id, manifest_id, manifest_hash, version, reference, slip_count, first_no, last_no, slips_per_page, sandbox, pdf_sha256, pdf_bytes, pdf_pages, filename, status, generated_by, generated_at, first_downloaded_at, printed_by, printed_at, printed_count, counted_by, counted_at, counted, missing, damaged, extra, count_note, approved_by, approved_at, revoke_requested_by, revoke_requested_at, revoke_reason, revoked_by, revoked_at, destruction_by, destruction_at, destruction_note, destruction_witness, destroyed_at FROM draws.print_batches WHERE draw_id = $1 AND status = 'active'
+`
+
+func (q *Queries) ActiveBatch(ctx context.Context, drawID string) (DrawsPrintBatch, error) {
+	row := q.db.QueryRow(ctx, activeBatch, drawID)
+	var i DrawsPrintBatch
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.ManifestID,
+		&i.ManifestHash,
+		&i.Version,
+		&i.Reference,
+		&i.SlipCount,
+		&i.FirstNo,
+		&i.LastNo,
+		&i.SlipsPerPage,
+		&i.Sandbox,
+		&i.PdfSha256,
+		&i.PdfBytes,
+		&i.PdfPages,
+		&i.Filename,
+		&i.Status,
+		&i.GeneratedBy,
+		&i.GeneratedAt,
+		&i.FirstDownloadedAt,
+		&i.PrintedBy,
+		&i.PrintedAt,
+		&i.PrintedCount,
+		&i.CountedBy,
+		&i.CountedAt,
+		&i.Counted,
+		&i.Missing,
+		&i.Damaged,
+		&i.Extra,
+		&i.CountNote,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
+		&i.RevokeRequestedBy,
+		&i.RevokeRequestedAt,
+		&i.RevokeReason,
+		&i.RevokedBy,
+		&i.RevokedAt,
+		&i.DestructionBy,
+		&i.DestructionAt,
+		&i.DestructionNote,
+		&i.DestructionWitness,
+		&i.DestroyedAt,
+	)
+	return i, err
 }
 
 const approvedDrawsFullyPaid = `-- name: ApprovedDrawsFullyPaid :many
@@ -84,6 +139,60 @@ func (q *Queries) AwardedByType(ctx context.Context) ([]AwardedByTypeRow, error)
 	return items, nil
 }
 
+const batchEvents = `-- name: BatchEvents :many
+SELECT id, batch_id, action, actor, details, at FROM draws.print_batch_events WHERE batch_id = $1 ORDER BY at, id
+`
+
+func (q *Queries) BatchEvents(ctx context.Context, batchID string) ([]DrawsPrintBatchEvent, error) {
+	rows, err := q.db.Query(ctx, batchEvents, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DrawsPrintBatchEvent
+	for rows.Next() {
+		var i DrawsPrintBatchEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.BatchID,
+			&i.Action,
+			&i.Actor,
+			&i.Details,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const completePhysical = `-- name: CompletePhysical :exec
+UPDATE draws.draws
+   SET status = 'conducted', certificate_json = $1, certificate_hash = $2, updated_at = $3
+ WHERE id = $4 AND status = 'signed' AND selection_method = 'physical'
+`
+
+type CompletePhysicalParams struct {
+	CertificateJson []byte
+	CertificateHash *string
+	At              time.Time
+	ID              string
+}
+
+func (q *Queries) CompletePhysical(ctx context.Context, arg CompletePhysicalParams) error {
+	_, err := q.db.Exec(ctx, completePhysical,
+		arg.CertificateJson,
+		arg.CertificateHash,
+		arg.At,
+		arg.ID,
+	)
+	return err
+}
+
 const conduct = `-- name: Conduct :exec
 UPDATE draws.draws
    SET status = 'conducted', revealed_seed = $1, beacon_value = $2,
@@ -109,6 +218,22 @@ func (q *Queries) Conduct(ctx context.Context, arg ConductParams) error {
 		arg.At,
 		arg.ID,
 	)
+	return err
+}
+
+const confirmSelection = `-- name: ConfirmSelection :exec
+UPDATE draws.physical_selections SET status = 'confirmed', confirmed_by = $1, confirmed_at = $2
+WHERE id = $3 AND status = 'pending'
+`
+
+type ConfirmSelectionParams struct {
+	By *string
+	At *time.Time
+	ID string
+}
+
+func (q *Queries) ConfirmSelection(ctx context.Context, arg ConfirmSelectionParams) error {
+	_, err := q.db.Exec(ctx, confirmSelection, arg.By, arg.At, arg.ID)
 	return err
 }
 
@@ -235,8 +360,11 @@ func (q *Queries) DrawsToReconcile(ctx context.Context) ([]string, error) {
 }
 
 const ensureOpenDraw = `-- name: EnsureOpenDraw :exec
-INSERT INTO draws.draws (draw_type, period_start, period_end, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $4)
+INSERT INTO draws.draws (draw_type, period_start, period_end, selection_method, created_at, updated_at)
+VALUES ($1, $2, $3,
+        coalesce((SELECT m.method FROM draws.method_rules m WHERE m.draw_type = $1
+                  ORDER BY m.created_at DESC, m.id DESC LIMIT 1), 'drand'),
+        $4, $4)
 ON CONFLICT (draw_type, period_start) WHERE status <> 'voided' DO NOTHING
 `
 
@@ -247,7 +375,8 @@ type EnsureOpenDrawParams struct {
 	At          time.Time
 }
 
-// the current period's draw, so the schedule can be shown; nothing when a live draw for the period exists
+// the current period's draw, so the schedule can be shown; nothing when a live draw for the period exists. It takes
+// the selection method in force for its type (ADR 0060), which never changes afterwards.
 func (q *Queries) EnsureOpenDraw(ctx context.Context, arg EnsureOpenDrawParams) error {
 	_, err := q.db.Exec(ctx, ensureOpenDraw,
 		arg.DrawType,
@@ -342,6 +471,39 @@ func (q *Queries) EntriesOf(ctx context.Context, arg EntriesOfParams) ([]Entries
 	return items, nil
 }
 
+const entryByNo = `-- name: EntryByNo :one
+SELECT e.id, e.entry_no, e.user_id, e.ticket_id, t.ticket_number
+FROM draws.draw_entries e JOIN tickets.tickets t ON t.id = e.ticket_id
+WHERE e.draw_id = $1 AND e.entry_no = $2
+`
+
+type EntryByNoParams struct {
+	DrawID  string
+	EntryNo int32
+}
+
+type EntryByNoRow struct {
+	ID           string
+	EntryNo      int32
+	UserID       string
+	TicketID     string
+	TicketNumber string
+}
+
+// one entry of a draw by its number: the indexed lookup a selection makes (draw_entries_draw_no_key)
+func (q *Queries) EntryByNo(ctx context.Context, arg EntryByNoParams) (EntryByNoRow, error) {
+	row := q.db.QueryRow(ctx, entryByNo, arg.DrawID, arg.EntryNo)
+	var i EntryByNoRow
+	err := row.Scan(
+		&i.ID,
+		&i.EntryNo,
+		&i.UserID,
+		&i.TicketID,
+		&i.TicketNumber,
+	)
+	return i, err
+}
+
 const entryCount = `-- name: EntryCount :one
 SELECT count(*)::int FROM draws.draw_entries WHERE draw_id = $1
 `
@@ -351,6 +513,64 @@ func (q *Queries) EntryCount(ctx context.Context, drawID string) (int32, error) 
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const entrySelected = `-- name: EntrySelected :one
+SELECT EXISTS (SELECT 1 FROM draws.physical_selections WHERE draw_id = $1 AND entry_id = $2 AND status <> 'rejected')
+`
+
+type EntrySelectedParams struct {
+	DrawID  string
+	EntryID string
+}
+
+// whether an entry is already drawn in this draw (a selection that was not rejected)
+func (q *Queries) EntrySelected(ctx context.Context, arg EntrySelectedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, entrySelected, arg.DrawID, arg.EntryID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const exceptions = `-- name: Exceptions :many
+SELECT id, draw_id, session_id, selection_id, kind, announced_no, description, witnesses, evidence, reported_by, reported_at, status, resolution, resolution_note, resolved_by, resolved_at FROM draws.draw_exceptions WHERE draw_id = $1 ORDER BY reported_at, id
+`
+
+func (q *Queries) Exceptions(ctx context.Context, drawID string) ([]DrawsDrawException, error) {
+	rows, err := q.db.Query(ctx, exceptions, drawID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DrawsDrawException
+	for rows.Next() {
+		var i DrawsDrawException
+		if err := rows.Scan(
+			&i.ID,
+			&i.DrawID,
+			&i.SessionID,
+			&i.SelectionID,
+			&i.Kind,
+			&i.AnnouncedNo,
+			&i.Description,
+			&i.Witnesses,
+			&i.Evidence,
+			&i.ReportedBy,
+			&i.ReportedAt,
+			&i.Status,
+			&i.Resolution,
+			&i.ResolutionNote,
+			&i.ResolvedBy,
+			&i.ResolvedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const freeze = `-- name: Freeze :exec
@@ -391,8 +611,39 @@ func (q *Queries) Freeze(ctx context.Context, arg FreezeParams) error {
 	return err
 }
 
+const freezePhysical = `-- name: FreezePhysical :exec
+UPDATE draws.draws
+   SET status = 'frozen', entry_list_hash = $1, frozen_at = $2, updated_at = $2,
+       pool_rule_id = $3, pool_base_kes = $4, prize_fund_kes = $5,
+       company_share_kes = $6
+ WHERE id = $7 AND status = 'open' AND selection_method = 'physical'
+`
+
+type FreezePhysicalParams struct {
+	EntryListHash   *string
+	At              *time.Time
+	PoolRuleID      *string
+	PoolBaseKes     *int64
+	PrizeFundKes    *int64
+	CompanyShareKes *int64
+	ID              string
+}
+
+func (q *Queries) FreezePhysical(ctx context.Context, arg FreezePhysicalParams) error {
+	_, err := q.db.Exec(ctx, freezePhysical,
+		arg.EntryListHash,
+		arg.At,
+		arg.PoolRuleID,
+		arg.PoolBaseKes,
+		arg.PrizeFundKes,
+		arg.CompanyShareKes,
+		arg.ID,
+	)
+	return err
+}
+
 const getDraw = `-- name: GetDraw :one
-SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes FROM draws.draws WHERE id = $1
+SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes, selection_method FROM draws.draws WHERE id = $1
 `
 
 func (q *Queries) GetDraw(ctx context.Context, id string) (DrawsDraw, error) {
@@ -421,8 +672,32 @@ func (q *Queries) GetDraw(ctx context.Context, id string) (DrawsDraw, error) {
 		&i.PoolBaseKes,
 		&i.PrizeFundKes,
 		&i.CompanyShareKes,
+		&i.SelectionMethod,
 	)
 	return i, err
+}
+
+const insertBatchEvent = `-- name: InsertBatchEvent :exec
+INSERT INTO draws.print_batch_events (batch_id, action, actor, details, at) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertBatchEventParams struct {
+	BatchID string
+	Action  string
+	Actor   string
+	Details []byte
+	At      time.Time
+}
+
+func (q *Queries) InsertBatchEvent(ctx context.Context, arg InsertBatchEventParams) error {
+	_, err := q.db.Exec(ctx, insertBatchEvent,
+		arg.BatchID,
+		arg.Action,
+		arg.Actor,
+		arg.Details,
+		arg.At,
+	)
+	return err
 }
 
 type InsertEntriesParams struct {
@@ -430,6 +705,169 @@ type InsertEntriesParams struct {
 	EntryNo  int32
 	UserID   string
 	TicketID string
+}
+
+const insertException = `-- name: InsertException :one
+INSERT INTO draws.draw_exceptions (draw_id, session_id, selection_id, kind, announced_no, description, witnesses, evidence, reported_by, reported_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+  $7, $8, $9, $10)
+RETURNING id, draw_id, session_id, selection_id, kind, announced_no, description, witnesses, evidence, reported_by, reported_at, status, resolution, resolution_note, resolved_by, resolved_at
+`
+
+type InsertExceptionParams struct {
+	DrawID      string
+	SessionID   string
+	SelectionID *string
+	Kind        string
+	AnnouncedNo *string
+	Description string
+	Witnesses   string
+	Evidence    *string
+	ReportedBy  string
+	ReportedAt  time.Time
+}
+
+func (q *Queries) InsertException(ctx context.Context, arg InsertExceptionParams) (DrawsDrawException, error) {
+	row := q.db.QueryRow(ctx, insertException,
+		arg.DrawID,
+		arg.SessionID,
+		arg.SelectionID,
+		arg.Kind,
+		arg.AnnouncedNo,
+		arg.Description,
+		arg.Witnesses,
+		arg.Evidence,
+		arg.ReportedBy,
+		arg.ReportedAt,
+	)
+	var i DrawsDrawException
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.SessionID,
+		&i.SelectionID,
+		&i.Kind,
+		&i.AnnouncedNo,
+		&i.Description,
+		&i.Witnesses,
+		&i.Evidence,
+		&i.ReportedBy,
+		&i.ReportedAt,
+		&i.Status,
+		&i.Resolution,
+		&i.ResolutionNote,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+	)
+	return i, err
+}
+
+const insertManifest = `-- name: InsertManifest :one
+INSERT INTO draws.manifests (draw_id, format, entry_count, first_no, last_no, number_width, hash_alg, manifest_hash, generator, frozen_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+        'sha256', $7, $8, $9)
+RETURNING id, draw_id, format, entry_count, first_no, last_no, number_width, hash_alg, manifest_hash, generator, frozen_at
+`
+
+type InsertManifestParams struct {
+	DrawID       string
+	Format       string
+	EntryCount   int32
+	FirstNo      int32
+	LastNo       int32
+	NumberWidth  int16
+	ManifestHash string
+	Generator    string
+	FrozenAt     time.Time
+}
+
+func (q *Queries) InsertManifest(ctx context.Context, arg InsertManifestParams) (DrawsManifest, error) {
+	row := q.db.QueryRow(ctx, insertManifest,
+		arg.DrawID,
+		arg.Format,
+		arg.EntryCount,
+		arg.FirstNo,
+		arg.LastNo,
+		arg.NumberWidth,
+		arg.ManifestHash,
+		arg.Generator,
+		arg.FrozenAt,
+	)
+	var i DrawsManifest
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.Format,
+		&i.EntryCount,
+		&i.FirstNo,
+		&i.LastNo,
+		&i.NumberWidth,
+		&i.HashAlg,
+		&i.ManifestHash,
+		&i.Generator,
+		&i.FrozenAt,
+	)
+	return i, err
+}
+
+const insertManifestCheck = `-- name: InsertManifestCheck :exec
+INSERT INTO draws.manifest_checks (manifest_id, checked_by, ok, computed_hash, entry_count, checked_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertManifestCheckParams struct {
+	ManifestID   string
+	CheckedBy    string
+	Ok           bool
+	ComputedHash string
+	EntryCount   int32
+	CheckedAt    time.Time
+}
+
+func (q *Queries) InsertManifestCheck(ctx context.Context, arg InsertManifestCheckParams) error {
+	_, err := q.db.Exec(ctx, insertManifestCheck,
+		arg.ManifestID,
+		arg.CheckedBy,
+		arg.Ok,
+		arg.ComputedHash,
+		arg.EntryCount,
+		arg.CheckedAt,
+	)
+	return err
+}
+
+const insertMethodRule = `-- name: InsertMethodRule :one
+INSERT INTO draws.method_rules (draw_type, method, reason, created_by, created_at)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, draw_type, method, reason, created_by, created_at
+`
+
+type InsertMethodRuleParams struct {
+	DrawType  string
+	Method    string
+	Reason    string
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+func (q *Queries) InsertMethodRule(ctx context.Context, arg InsertMethodRuleParams) (DrawsMethodRule, error) {
+	row := q.db.QueryRow(ctx, insertMethodRule,
+		arg.DrawType,
+		arg.Method,
+		arg.Reason,
+		arg.CreatedBy,
+		arg.CreatedAt,
+	)
+	var i DrawsMethodRule
+	err := row.Scan(
+		&i.ID,
+		&i.DrawType,
+		&i.Method,
+		&i.Reason,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const insertPoolRule = `-- name: InsertPoolRule :one
@@ -479,6 +917,100 @@ func (q *Queries) InsertPoolRule(ctx context.Context, arg InsertPoolRuleParams) 
 	return i, err
 }
 
+const insertPrintBatch = `-- name: InsertPrintBatch :one
+INSERT INTO draws.print_batches (draw_id, manifest_id, manifest_hash, version, reference, slip_count, first_no, last_no,
+  slips_per_page, sandbox, pdf_sha256, pdf_bytes, pdf_pages, filename, generated_by, generated_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+  $7, $8, $9, $10, $11, $12,
+  $13, $14, $15, $16)
+RETURNING id, draw_id, manifest_id, manifest_hash, version, reference, slip_count, first_no, last_no, slips_per_page, sandbox, pdf_sha256, pdf_bytes, pdf_pages, filename, status, generated_by, generated_at, first_downloaded_at, printed_by, printed_at, printed_count, counted_by, counted_at, counted, missing, damaged, extra, count_note, approved_by, approved_at, revoke_requested_by, revoke_requested_at, revoke_reason, revoked_by, revoked_at, destruction_by, destruction_at, destruction_note, destruction_witness, destroyed_at
+`
+
+type InsertPrintBatchParams struct {
+	DrawID       string
+	ManifestID   string
+	ManifestHash string
+	Version      int32
+	Reference    string
+	SlipCount    int32
+	FirstNo      int32
+	LastNo       int32
+	SlipsPerPage int16
+	Sandbox      bool
+	PdfSha256    string
+	PdfBytes     int64
+	PdfPages     int32
+	Filename     string
+	GeneratedBy  string
+	GeneratedAt  time.Time
+}
+
+func (q *Queries) InsertPrintBatch(ctx context.Context, arg InsertPrintBatchParams) (DrawsPrintBatch, error) {
+	row := q.db.QueryRow(ctx, insertPrintBatch,
+		arg.DrawID,
+		arg.ManifestID,
+		arg.ManifestHash,
+		arg.Version,
+		arg.Reference,
+		arg.SlipCount,
+		arg.FirstNo,
+		arg.LastNo,
+		arg.SlipsPerPage,
+		arg.Sandbox,
+		arg.PdfSha256,
+		arg.PdfBytes,
+		arg.PdfPages,
+		arg.Filename,
+		arg.GeneratedBy,
+		arg.GeneratedAt,
+	)
+	var i DrawsPrintBatch
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.ManifestID,
+		&i.ManifestHash,
+		&i.Version,
+		&i.Reference,
+		&i.SlipCount,
+		&i.FirstNo,
+		&i.LastNo,
+		&i.SlipsPerPage,
+		&i.Sandbox,
+		&i.PdfSha256,
+		&i.PdfBytes,
+		&i.PdfPages,
+		&i.Filename,
+		&i.Status,
+		&i.GeneratedBy,
+		&i.GeneratedAt,
+		&i.FirstDownloadedAt,
+		&i.PrintedBy,
+		&i.PrintedAt,
+		&i.PrintedCount,
+		&i.CountedBy,
+		&i.CountedAt,
+		&i.Counted,
+		&i.Missing,
+		&i.Damaged,
+		&i.Extra,
+		&i.CountNote,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
+		&i.RevokeRequestedBy,
+		&i.RevokeRequestedAt,
+		&i.RevokeReason,
+		&i.RevokedBy,
+		&i.RevokedAt,
+		&i.DestructionBy,
+		&i.DestructionAt,
+		&i.DestructionNote,
+		&i.DestructionWitness,
+		&i.DestroyedAt,
+	)
+	return i, err
+}
+
 const insertReconciliationRun = `-- name: InsertReconciliationRun :exec
 INSERT INTO draws.reconciliation_runs (ran_at, ok, report) VALUES ($1, $2, $3)
 `
@@ -495,25 +1027,29 @@ func (q *Queries) InsertReconciliationRun(ctx context.Context, arg InsertReconci
 }
 
 const insertRerun = `-- name: InsertRerun :one
-INSERT INTO draws.draws (draw_type, period_start, period_end, rerun_of, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $5)
+INSERT INTO draws.draws (draw_type, period_start, period_end, rerun_of, selection_method, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $6)
 RETURNING id
 `
 
 type InsertRerunParams struct {
-	DrawType    string
-	PeriodStart time.Time
-	PeriodEnd   time.Time
-	RerunOf     *string
-	At          time.Time
+	DrawType        string
+	PeriodStart     time.Time
+	PeriodEnd       time.Time
+	RerunOf         *string
+	SelectionMethod string
+	At              time.Time
 }
 
+// a re-run keeps the voided draw's selection method
 func (q *Queries) InsertRerun(ctx context.Context, arg InsertRerunParams) (string, error) {
 	row := q.db.QueryRow(ctx, insertRerun,
 		arg.DrawType,
 		arg.PeriodStart,
 		arg.PeriodEnd,
 		arg.RerunOf,
+		arg.SelectionMethod,
 		arg.At,
 	)
 	var id string
@@ -540,6 +1076,139 @@ func (q *Queries) InsertResult(ctx context.Context, arg InsertResultParams) erro
 		arg.PrizeRank,
 		arg.AmountKes,
 		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertSelection = `-- name: InsertSelection :one
+INSERT INTO draws.physical_selections (draw_id, session_id, seq, entry_id, entry_no, outcome, prize_rank, amount_kes,
+  recorded_by, recorded_at, idempotency_key)
+VALUES ($1, $2, $3, $4, $5, $6,
+  $7, $8, $9, $10, $11)
+RETURNING id, draw_id, session_id, seq, entry_id, entry_no, outcome, prize_rank, amount_kes, status, recorded_by, recorded_at, idempotency_key, confirmed_by, confirmed_at, rejected_by, rejected_at, reject_reason
+`
+
+type InsertSelectionParams struct {
+	DrawID         string
+	SessionID      string
+	Seq            int32
+	EntryID        string
+	EntryNo        int32
+	Outcome        string
+	PrizeRank      pgtype.Int4
+	AmountKes      *int64
+	RecordedBy     string
+	RecordedAt     time.Time
+	IdempotencyKey string
+}
+
+func (q *Queries) InsertSelection(ctx context.Context, arg InsertSelectionParams) (DrawsPhysicalSelection, error) {
+	row := q.db.QueryRow(ctx, insertSelection,
+		arg.DrawID,
+		arg.SessionID,
+		arg.Seq,
+		arg.EntryID,
+		arg.EntryNo,
+		arg.Outcome,
+		arg.PrizeRank,
+		arg.AmountKes,
+		arg.RecordedBy,
+		arg.RecordedAt,
+		arg.IdempotencyKey,
+	)
+	var i DrawsPhysicalSelection
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.SessionID,
+		&i.Seq,
+		&i.EntryID,
+		&i.EntryNo,
+		&i.Outcome,
+		&i.PrizeRank,
+		&i.AmountKes,
+		&i.Status,
+		&i.RecordedBy,
+		&i.RecordedAt,
+		&i.IdempotencyKey,
+		&i.ConfirmedBy,
+		&i.ConfirmedAt,
+		&i.RejectedBy,
+		&i.RejectedAt,
+		&i.RejectReason,
+	)
+	return i, err
+}
+
+const insertSession = `-- name: InsertSession :one
+INSERT INTO draws.physical_sessions (draw_id, batch_id, location, drum_ref, slips_in_drum, prep_note, prepared_by, prepared_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+        $7, $8, $8)
+RETURNING id, draw_id, batch_id, location, drum_ref, slips_in_drum, prep_note, prepared_by, prepared_at, witnessed_by, witnessed_at, status, started_at, completed_at, updated_at
+`
+
+type InsertSessionParams struct {
+	DrawID      string
+	BatchID     string
+	Location    string
+	DrumRef     string
+	SlipsInDrum int32
+	PrepNote    *string
+	PreparedBy  string
+	At          time.Time
+}
+
+func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (DrawsPhysicalSession, error) {
+	row := q.db.QueryRow(ctx, insertSession,
+		arg.DrawID,
+		arg.BatchID,
+		arg.Location,
+		arg.DrumRef,
+		arg.SlipsInDrum,
+		arg.PrepNote,
+		arg.PreparedBy,
+		arg.At,
+	)
+	var i DrawsPhysicalSession
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.BatchID,
+		&i.Location,
+		&i.DrumRef,
+		&i.SlipsInDrum,
+		&i.PrepNote,
+		&i.PreparedBy,
+		&i.PreparedAt,
+		&i.WitnessedBy,
+		&i.WitnessedAt,
+		&i.Status,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertSessionEvent = `-- name: InsertSessionEvent :exec
+INSERT INTO draws.physical_session_events (session_id, action, actor, reason, at) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertSessionEventParams struct {
+	SessionID string
+	Action    string
+	Actor     string
+	Reason    *string
+	At        time.Time
+}
+
+func (q *Queries) InsertSessionEvent(ctx context.Context, arg InsertSessionEventParams) error {
+	_, err := q.db.Exec(ctx, insertSessionEvent,
+		arg.SessionID,
+		arg.Action,
+		arg.Actor,
+		arg.Reason,
+		arg.At,
 	)
 	return err
 }
@@ -641,7 +1310,7 @@ func (q *Queries) ListPoolRules(ctx context.Context) ([]DrawsPoolRule, error) {
 }
 
 const liveDraw = `-- name: LiveDraw :one
-SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided'
+SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes, selection_method FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided'
 `
 
 type LiveDrawParams struct {
@@ -676,12 +1345,13 @@ func (q *Queries) LiveDraw(ctx context.Context, arg LiveDrawParams) (DrawsDraw, 
 		&i.PoolBaseKes,
 		&i.PrizeFundKes,
 		&i.CompanyShareKes,
+		&i.SelectionMethod,
 	)
 	return i, err
 }
 
 const lockDraw = `-- name: LockDraw :one
-SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes FROM draws.draws WHERE id = $1 FOR UPDATE
+SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes, selection_method FROM draws.draws WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockDraw(ctx context.Context, id string) (DrawsDraw, error) {
@@ -710,8 +1380,335 @@ func (q *Queries) LockDraw(ctx context.Context, id string) (DrawsDraw, error) {
 		&i.PoolBaseKes,
 		&i.PrizeFundKes,
 		&i.CompanyShareKes,
+		&i.SelectionMethod,
 	)
 	return i, err
+}
+
+const lockException = `-- name: LockException :one
+SELECT id, draw_id, session_id, selection_id, kind, announced_no, description, witnesses, evidence, reported_by, reported_at, status, resolution, resolution_note, resolved_by, resolved_at FROM draws.draw_exceptions WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockException(ctx context.Context, id string) (DrawsDrawException, error) {
+	row := q.db.QueryRow(ctx, lockException, id)
+	var i DrawsDrawException
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.SessionID,
+		&i.SelectionID,
+		&i.Kind,
+		&i.AnnouncedNo,
+		&i.Description,
+		&i.Witnesses,
+		&i.Evidence,
+		&i.ReportedBy,
+		&i.ReportedAt,
+		&i.Status,
+		&i.Resolution,
+		&i.ResolutionNote,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+	)
+	return i, err
+}
+
+const lockPrintBatch = `-- name: LockPrintBatch :one
+SELECT id, draw_id, manifest_id, manifest_hash, version, reference, slip_count, first_no, last_no, slips_per_page, sandbox, pdf_sha256, pdf_bytes, pdf_pages, filename, status, generated_by, generated_at, first_downloaded_at, printed_by, printed_at, printed_count, counted_by, counted_at, counted, missing, damaged, extra, count_note, approved_by, approved_at, revoke_requested_by, revoke_requested_at, revoke_reason, revoked_by, revoked_at, destruction_by, destruction_at, destruction_note, destruction_witness, destroyed_at FROM draws.print_batches WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockPrintBatch(ctx context.Context, id string) (DrawsPrintBatch, error) {
+	row := q.db.QueryRow(ctx, lockPrintBatch, id)
+	var i DrawsPrintBatch
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.ManifestID,
+		&i.ManifestHash,
+		&i.Version,
+		&i.Reference,
+		&i.SlipCount,
+		&i.FirstNo,
+		&i.LastNo,
+		&i.SlipsPerPage,
+		&i.Sandbox,
+		&i.PdfSha256,
+		&i.PdfBytes,
+		&i.PdfPages,
+		&i.Filename,
+		&i.Status,
+		&i.GeneratedBy,
+		&i.GeneratedAt,
+		&i.FirstDownloadedAt,
+		&i.PrintedBy,
+		&i.PrintedAt,
+		&i.PrintedCount,
+		&i.CountedBy,
+		&i.CountedAt,
+		&i.Counted,
+		&i.Missing,
+		&i.Damaged,
+		&i.Extra,
+		&i.CountNote,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
+		&i.RevokeRequestedBy,
+		&i.RevokeRequestedAt,
+		&i.RevokeReason,
+		&i.RevokedBy,
+		&i.RevokedAt,
+		&i.DestructionBy,
+		&i.DestructionAt,
+		&i.DestructionNote,
+		&i.DestructionWitness,
+		&i.DestroyedAt,
+	)
+	return i, err
+}
+
+const lockSelection = `-- name: LockSelection :one
+SELECT id, draw_id, session_id, seq, entry_id, entry_no, outcome, prize_rank, amount_kes, status, recorded_by, recorded_at, idempotency_key, confirmed_by, confirmed_at, rejected_by, rejected_at, reject_reason FROM draws.physical_selections WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockSelection(ctx context.Context, id string) (DrawsPhysicalSelection, error) {
+	row := q.db.QueryRow(ctx, lockSelection, id)
+	var i DrawsPhysicalSelection
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.SessionID,
+		&i.Seq,
+		&i.EntryID,
+		&i.EntryNo,
+		&i.Outcome,
+		&i.PrizeRank,
+		&i.AmountKes,
+		&i.Status,
+		&i.RecordedBy,
+		&i.RecordedAt,
+		&i.IdempotencyKey,
+		&i.ConfirmedBy,
+		&i.ConfirmedAt,
+		&i.RejectedBy,
+		&i.RejectedAt,
+		&i.RejectReason,
+	)
+	return i, err
+}
+
+const lockSessionOf = `-- name: LockSessionOf :one
+SELECT id, draw_id, batch_id, location, drum_ref, slips_in_drum, prep_note, prepared_by, prepared_at, witnessed_by, witnessed_at, status, started_at, completed_at, updated_at FROM draws.physical_sessions WHERE draw_id = $1 AND status <> 'cancelled' FOR UPDATE
+`
+
+func (q *Queries) LockSessionOf(ctx context.Context, drawID string) (DrawsPhysicalSession, error) {
+	row := q.db.QueryRow(ctx, lockSessionOf, drawID)
+	var i DrawsPhysicalSession
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.BatchID,
+		&i.Location,
+		&i.DrumRef,
+		&i.SlipsInDrum,
+		&i.PrepNote,
+		&i.PreparedBy,
+		&i.PreparedAt,
+		&i.WitnessedBy,
+		&i.WitnessedAt,
+		&i.Status,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const manifestChecks = `-- name: ManifestChecks :many
+SELECT id, manifest_id, checked_by, ok, computed_hash, entry_count, checked_at FROM draws.manifest_checks WHERE manifest_id = $1 ORDER BY checked_at, id
+`
+
+func (q *Queries) ManifestChecks(ctx context.Context, manifestID string) ([]DrawsManifestCheck, error) {
+	rows, err := q.db.Query(ctx, manifestChecks, manifestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DrawsManifestCheck
+	for rows.Next() {
+		var i DrawsManifestCheck
+		if err := rows.Scan(
+			&i.ID,
+			&i.ManifestID,
+			&i.CheckedBy,
+			&i.Ok,
+			&i.ComputedHash,
+			&i.EntryCount,
+			&i.CheckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const manifestEntries = `-- name: ManifestEntries :many
+SELECT e.id, e.entry_no, e.user_id, e.ticket_id, t.ticket_number, t.created_at
+FROM draws.draw_entries e JOIN tickets.tickets t ON t.id = e.ticket_id
+WHERE e.draw_id = $1 ORDER BY e.entry_no
+`
+
+type ManifestEntriesRow struct {
+	ID           string
+	EntryNo      int32
+	UserID       string
+	TicketID     string
+	TicketNumber string
+	CreatedAt    time.Time
+}
+
+// a frozen draw's entries with what the manifest hashes, in entry order
+func (q *Queries) ManifestEntries(ctx context.Context, drawID string) ([]ManifestEntriesRow, error) {
+	rows, err := q.db.Query(ctx, manifestEntries, drawID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ManifestEntriesRow
+	for rows.Next() {
+		var i ManifestEntriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EntryNo,
+			&i.UserID,
+			&i.TicketID,
+			&i.TicketNumber,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const manifestOf = `-- name: ManifestOf :one
+SELECT id, draw_id, format, entry_count, first_no, last_no, number_width, hash_alg, manifest_hash, generator, frozen_at FROM draws.manifests WHERE draw_id = $1
+`
+
+func (q *Queries) ManifestOf(ctx context.Context, drawID string) (DrawsManifest, error) {
+	row := q.db.QueryRow(ctx, manifestOf, drawID)
+	var i DrawsManifest
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.Format,
+		&i.EntryCount,
+		&i.FirstNo,
+		&i.LastNo,
+		&i.NumberWidth,
+		&i.HashAlg,
+		&i.ManifestHash,
+		&i.Generator,
+		&i.FrozenAt,
+	)
+	return i, err
+}
+
+const methodInForce = `-- name: MethodInForce :one
+SELECT coalesce((SELECT m.method FROM draws.method_rules m WHERE m.draw_type = $1 ORDER BY m.created_at DESC, m.id DESC LIMIT 1), 'drand')::text
+`
+
+// the selection method a draw of this type takes when it opens now (ADR 0060): the latest rule, or drand
+func (q *Queries) MethodInForce(ctx context.Context, drawType string) (string, error) {
+	row := q.db.QueryRow(ctx, methodInForce, drawType)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const methodRules = `-- name: MethodRules :many
+SELECT id, draw_type, method, reason, created_by, created_at FROM draws.method_rules ORDER BY created_at DESC, id DESC
+`
+
+func (q *Queries) MethodRules(ctx context.Context) ([]DrawsMethodRule, error) {
+	rows, err := q.db.Query(ctx, methodRules)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DrawsMethodRule
+	for rows.Next() {
+		var i DrawsMethodRule
+		if err := rows.Scan(
+			&i.ID,
+			&i.DrawType,
+			&i.Method,
+			&i.Reason,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nextBatchVersion = `-- name: NextBatchVersion :one
+SELECT coalesce(max(version), 0)::int + 1 FROM draws.print_batches WHERE draw_id = $1
+`
+
+func (q *Queries) NextBatchVersion(ctx context.Context, drawID string) (int32, error) {
+	row := q.db.QueryRow(ctx, nextBatchVersion, drawID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const nextSelectionSeq = `-- name: NextSelectionSeq :one
+SELECT coalesce(max(seq), 0)::int + 1 FROM draws.physical_selections WHERE draw_id = $1
+`
+
+func (q *Queries) NextSelectionSeq(ctx context.Context, drawID string) (int32, error) {
+	row := q.db.QueryRow(ctx, nextSelectionSeq, drawID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const openExceptionCount = `-- name: OpenExceptionCount :one
+SELECT count(*)::int FROM draws.draw_exceptions WHERE session_id = $1 AND status = 'open'
+`
+
+func (q *Queries) OpenExceptionCount(ctx context.Context, sessionID string) (int32, error) {
+	row := q.db.QueryRow(ctx, openExceptionCount, sessionID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const periodBatchesUnsettled = `-- name: PeriodBatchesUnsettled :one
+SELECT count(*)::int FROM draws.print_batches b JOIN draws.draws x ON x.id = b.draw_id, draws.draws d
+WHERE d.id = $1 AND x.draw_type = d.draw_type AND x.period_start = d.period_start
+  AND b.status <> 'destroyed' AND NOT (b.draw_id = d.id AND b.status = 'active')
+`
+
+// batches of any draw of this draw's period, other than this draw's active one, whose paper is not yet destroyed
+func (q *Queries) PeriodBatchesUnsettled(ctx context.Context, drawID string) (int32, error) {
+	row := q.db.QueryRow(ctx, periodBatchesUnsettled, drawID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const periodTicketCount = `-- name: PeriodTicketCount :one
@@ -770,6 +1767,85 @@ func (q *Queries) PeriodTickets(ctx context.Context, arg PeriodTicketsParams) ([
 	return items, nil
 }
 
+const periodTicketsPhysical = `-- name: PeriodTicketsPhysical :many
+
+SELECT t.id AS ticket_id, t.ticket_number, t.user_id, p.entry_no, t.created_at
+FROM tickets.ticket_draws p JOIN tickets.tickets t ON t.id = p.ticket_id
+WHERE p.draw_type = $1 AND p.period_start = $2 AND t.status = 'paid'
+ORDER BY p.entry_no NULLS FIRST, t.id
+`
+
+type PeriodTicketsPhysicalParams struct {
+	DrawType    string
+	PeriodStart time.Time
+}
+
+type PeriodTicketsPhysicalRow struct {
+	TicketID     string
+	TicketNumber string
+	UserID       string
+	EntryNo      pgtype.Int4
+	CreatedAt    time.Time
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Physical draws (ADR 0060)
+// the tickets entered in a period, still paid, with the draw-entry numbers they were given at payment, in number order
+func (q *Queries) PeriodTicketsPhysical(ctx context.Context, arg PeriodTicketsPhysicalParams) ([]PeriodTicketsPhysicalRow, error) {
+	rows, err := q.db.Query(ctx, periodTicketsPhysical, arg.DrawType, arg.PeriodStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PeriodTicketsPhysicalRow
+	for rows.Next() {
+		var i PeriodTicketsPhysicalRow
+		if err := rows.Scan(
+			&i.TicketID,
+			&i.TicketNumber,
+			&i.UserID,
+			&i.EntryNo,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const playerCount = `-- name: PlayerCount :one
+SELECT count(DISTINCT user_id)::int FROM draws.draw_entries WHERE draw_id = $1
+`
+
+func (q *Queries) PlayerCount(ctx context.Context, drawID string) (int32, error) {
+	row := q.db.QueryRow(ctx, playerCount, drawID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const playerHasWon = `-- name: PlayerHasWon :one
+SELECT EXISTS (SELECT 1 FROM draws.physical_selections s JOIN draws.draw_entries e ON e.id = s.entry_id
+               WHERE s.draw_id = $1 AND e.user_id = $2 AND s.outcome = 'winner' AND s.status <> 'rejected')
+`
+
+type PlayerHasWonParams struct {
+	DrawID string
+	UserID string
+}
+
+// whether a player already holds a prize in this draw (a winning selection that was not rejected)
+func (q *Queries) PlayerHasWon(ctx context.Context, arg PlayerHasWonParams) (bool, error) {
+	row := q.db.QueryRow(ctx, playerHasWon, arg.DrawID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const poolRuleAt = `-- name: PoolRuleAt :one
 SELECT id, draw_type, version, payout_bps, company_bps, weights, effective_from, reason, created_by, created_at FROM draws.pool_rules WHERE draw_type = $1 AND effective_from <= $2::timestamptz
 ORDER BY effective_from DESC LIMIT 1
@@ -821,6 +1897,125 @@ func (q *Queries) PoolRuleByID(ctx context.Context, id string) (DrawsPoolRule, e
 	return i, err
 }
 
+const printBatch = `-- name: PrintBatch :one
+SELECT id, draw_id, manifest_id, manifest_hash, version, reference, slip_count, first_no, last_no, slips_per_page, sandbox, pdf_sha256, pdf_bytes, pdf_pages, filename, status, generated_by, generated_at, first_downloaded_at, printed_by, printed_at, printed_count, counted_by, counted_at, counted, missing, damaged, extra, count_note, approved_by, approved_at, revoke_requested_by, revoke_requested_at, revoke_reason, revoked_by, revoked_at, destruction_by, destruction_at, destruction_note, destruction_witness, destroyed_at FROM draws.print_batches WHERE id = $1
+`
+
+func (q *Queries) PrintBatch(ctx context.Context, id string) (DrawsPrintBatch, error) {
+	row := q.db.QueryRow(ctx, printBatch, id)
+	var i DrawsPrintBatch
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.ManifestID,
+		&i.ManifestHash,
+		&i.Version,
+		&i.Reference,
+		&i.SlipCount,
+		&i.FirstNo,
+		&i.LastNo,
+		&i.SlipsPerPage,
+		&i.Sandbox,
+		&i.PdfSha256,
+		&i.PdfBytes,
+		&i.PdfPages,
+		&i.Filename,
+		&i.Status,
+		&i.GeneratedBy,
+		&i.GeneratedAt,
+		&i.FirstDownloadedAt,
+		&i.PrintedBy,
+		&i.PrintedAt,
+		&i.PrintedCount,
+		&i.CountedBy,
+		&i.CountedAt,
+		&i.Counted,
+		&i.Missing,
+		&i.Damaged,
+		&i.Extra,
+		&i.CountNote,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
+		&i.RevokeRequestedBy,
+		&i.RevokeRequestedAt,
+		&i.RevokeReason,
+		&i.RevokedBy,
+		&i.RevokedAt,
+		&i.DestructionBy,
+		&i.DestructionAt,
+		&i.DestructionNote,
+		&i.DestructionWitness,
+		&i.DestroyedAt,
+	)
+	return i, err
+}
+
+const printBatches = `-- name: PrintBatches :many
+SELECT id, draw_id, manifest_id, manifest_hash, version, reference, slip_count, first_no, last_no, slips_per_page, sandbox, pdf_sha256, pdf_bytes, pdf_pages, filename, status, generated_by, generated_at, first_downloaded_at, printed_by, printed_at, printed_count, counted_by, counted_at, counted, missing, damaged, extra, count_note, approved_by, approved_at, revoke_requested_by, revoke_requested_at, revoke_reason, revoked_by, revoked_at, destruction_by, destruction_at, destruction_note, destruction_witness, destroyed_at FROM draws.print_batches WHERE draw_id = $1 ORDER BY version
+`
+
+func (q *Queries) PrintBatches(ctx context.Context, drawID string) ([]DrawsPrintBatch, error) {
+	rows, err := q.db.Query(ctx, printBatches, drawID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DrawsPrintBatch
+	for rows.Next() {
+		var i DrawsPrintBatch
+		if err := rows.Scan(
+			&i.ID,
+			&i.DrawID,
+			&i.ManifestID,
+			&i.ManifestHash,
+			&i.Version,
+			&i.Reference,
+			&i.SlipCount,
+			&i.FirstNo,
+			&i.LastNo,
+			&i.SlipsPerPage,
+			&i.Sandbox,
+			&i.PdfSha256,
+			&i.PdfBytes,
+			&i.PdfPages,
+			&i.Filename,
+			&i.Status,
+			&i.GeneratedBy,
+			&i.GeneratedAt,
+			&i.FirstDownloadedAt,
+			&i.PrintedBy,
+			&i.PrintedAt,
+			&i.PrintedCount,
+			&i.CountedBy,
+			&i.CountedAt,
+			&i.Counted,
+			&i.Missing,
+			&i.Damaged,
+			&i.Extra,
+			&i.CountNote,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.RevokeRequestedBy,
+			&i.RevokeRequestedAt,
+			&i.RevokeReason,
+			&i.RevokedBy,
+			&i.RevokedAt,
+			&i.DestructionBy,
+			&i.DestructionAt,
+			&i.DestructionNote,
+			&i.DestructionWitness,
+			&i.DestroyedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const prizesOutByType = `-- name: PrizesOutByType :many
 SELECT d.draw_type, coalesce(sum(p.gross_kes), 0)::bigint AS gross_kes
 FROM payouts.payouts p JOIN draws.draw_results r ON r.id = p.draw_result_id JOIN draws.draws d ON d.id = r.draw_id
@@ -851,6 +2046,199 @@ func (q *Queries) PrizesOutByType(ctx context.Context) ([]PrizesOutByTypeRow, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const registerFrozen = `-- name: RegisterFrozen :many
+SELECT e.entry_no, t.ticket_number, t.id AS ticket_id, e.user_id, coalesce(u.msisdn, '')::text AS msisdn, t.created_at, t.status
+FROM draws.draw_entries e JOIN tickets.tickets t ON t.id = e.ticket_id JOIN identity.users u ON u.id = e.user_id
+WHERE e.draw_id = $1
+  AND ($2::int IS NULL OR e.entry_no = $2::int)
+  AND ($3::text IS NULL OR t.ticket_number = $3::text)
+  AND e.entry_no > $4::int
+ORDER BY e.entry_no LIMIT $5
+`
+
+type RegisterFrozenParams struct {
+	DrawID       string
+	EntryNo      pgtype.Int4
+	TicketNumber *string
+	After        int32
+	MaxRows      int32
+}
+
+type RegisterFrozenRow struct {
+	EntryNo      int32
+	TicketNumber string
+	TicketID     string
+	UserID       string
+	Msisdn       string
+	CreatedAt    time.Time
+	Status       string
+}
+
+// the entry register of a frozen draw: its manifest's entries (all eligible at the freeze)
+func (q *Queries) RegisterFrozen(ctx context.Context, arg RegisterFrozenParams) ([]RegisterFrozenRow, error) {
+	rows, err := q.db.Query(ctx, registerFrozen,
+		arg.DrawID,
+		arg.EntryNo,
+		arg.TicketNumber,
+		arg.After,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RegisterFrozenRow
+	for rows.Next() {
+		var i RegisterFrozenRow
+		if err := rows.Scan(
+			&i.EntryNo,
+			&i.TicketNumber,
+			&i.TicketID,
+			&i.UserID,
+			&i.Msisdn,
+			&i.CreatedAt,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const registerOpen = `-- name: RegisterOpen :many
+SELECT p.entry_no::int AS entry_no, t.ticket_number, t.id AS ticket_id, t.user_id, coalesce(u.msisdn, '')::text AS msisdn,
+       t.created_at, t.status
+FROM tickets.ticket_draws p JOIN tickets.tickets t ON t.id = p.ticket_id JOIN identity.users u ON u.id = t.user_id
+WHERE p.draw_type = $1 AND p.period_start = $2 AND p.entry_no IS NOT NULL
+  AND ($3::int IS NULL OR p.entry_no = $3::int)
+  AND ($4::text IS NULL OR t.ticket_number = $4::text)
+  AND ($5::text IS NULL OR t.status = $5::text)
+  AND p.entry_no > $6::int
+ORDER BY p.entry_no LIMIT $7
+`
+
+type RegisterOpenParams struct {
+	DrawType     string
+	PeriodStart  time.Time
+	EntryNo      pgtype.Int4
+	TicketNumber *string
+	Status       *string
+	After        int32
+	MaxRows      int32
+}
+
+type RegisterOpenRow struct {
+	EntryNo      int32
+	TicketNumber string
+	TicketID     string
+	UserID       string
+	Msisdn       string
+	CreatedAt    time.Time
+	Status       string
+}
+
+// the entry register of an open physical draw: its period's paid tickets and their numbers; q matches an entry
+// number or a ticket number; after continues after an entry number
+func (q *Queries) RegisterOpen(ctx context.Context, arg RegisterOpenParams) ([]RegisterOpenRow, error) {
+	rows, err := q.db.Query(ctx, registerOpen,
+		arg.DrawType,
+		arg.PeriodStart,
+		arg.EntryNo,
+		arg.TicketNumber,
+		arg.Status,
+		arg.After,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RegisterOpenRow
+	for rows.Next() {
+		var i RegisterOpenRow
+		if err := rows.Scan(
+			&i.EntryNo,
+			&i.TicketNumber,
+			&i.TicketID,
+			&i.UserID,
+			&i.Msisdn,
+			&i.CreatedAt,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const rejectSelection = `-- name: RejectSelection :exec
+UPDATE draws.physical_selections SET status = 'rejected', rejected_by = $1, rejected_at = $2, reject_reason = $3
+WHERE id = $4 AND status = 'pending'
+`
+
+type RejectSelectionParams struct {
+	By     *string
+	At     *time.Time
+	Reason *string
+	ID     string
+}
+
+func (q *Queries) RejectSelection(ctx context.Context, arg RejectSelectionParams) error {
+	_, err := q.db.Exec(ctx, rejectSelection,
+		arg.By,
+		arg.At,
+		arg.Reason,
+		arg.ID,
+	)
+	return err
+}
+
+const rerunIndex = `-- name: RerunIndex :one
+SELECT count(*)::int FROM draws.draws x, draws.draws d
+WHERE d.id = $1 AND x.draw_type = d.draw_type AND x.period_start = d.period_start AND x.id < d.id
+`
+
+// how many draws of the same period came before this one (0 for the first): a re-run's reference ends -R<n>
+func (q *Queries) RerunIndex(ctx context.Context, id string) (int32, error) {
+	row := q.db.QueryRow(ctx, rerunIndex, id)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const resolveException = `-- name: ResolveException :exec
+UPDATE draws.draw_exceptions SET status = 'resolved', resolution = $1, resolution_note = $2,
+  resolved_by = $3, resolved_at = $4
+WHERE id = $5 AND status = 'open'
+`
+
+type ResolveExceptionParams struct {
+	Resolution *string
+	Note       *string
+	By         *string
+	At         *time.Time
+	ID         string
+}
+
+func (q *Queries) ResolveException(ctx context.Context, arg ResolveExceptionParams) error {
+	_, err := q.db.Exec(ctx, resolveException,
+		arg.Resolution,
+		arg.Note,
+		arg.By,
+		arg.At,
+		arg.ID,
+	)
+	return err
 }
 
 const results = `-- name: Results :many
@@ -897,6 +2285,389 @@ func (q *Queries) Results(ctx context.Context, drawID string) ([]ResultsRow, err
 		return nil, err
 	}
 	return items, nil
+}
+
+const selectionByKey = `-- name: SelectionByKey :one
+SELECT id, draw_id, session_id, seq, entry_id, entry_no, outcome, prize_rank, amount_kes, status, recorded_by, recorded_at, idempotency_key, confirmed_by, confirmed_at, rejected_by, rejected_at, reject_reason FROM draws.physical_selections WHERE draw_id = $1 AND idempotency_key = $2
+`
+
+type SelectionByKeyParams struct {
+	DrawID         string
+	IdempotencyKey string
+}
+
+func (q *Queries) SelectionByKey(ctx context.Context, arg SelectionByKeyParams) (DrawsPhysicalSelection, error) {
+	row := q.db.QueryRow(ctx, selectionByKey, arg.DrawID, arg.IdempotencyKey)
+	var i DrawsPhysicalSelection
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.SessionID,
+		&i.Seq,
+		&i.EntryID,
+		&i.EntryNo,
+		&i.Outcome,
+		&i.PrizeRank,
+		&i.AmountKes,
+		&i.Status,
+		&i.RecordedBy,
+		&i.RecordedAt,
+		&i.IdempotencyKey,
+		&i.ConfirmedBy,
+		&i.ConfirmedAt,
+		&i.RejectedBy,
+		&i.RejectedAt,
+		&i.RejectReason,
+	)
+	return i, err
+}
+
+const selections = `-- name: Selections :many
+SELECT s.id, s.draw_id, s.session_id, s.seq, s.entry_id, s.entry_no, s.outcome, s.prize_rank, s.amount_kes, s.status, s.recorded_by, s.recorded_at, s.idempotency_key, s.confirmed_by, s.confirmed_at, s.rejected_by, s.rejected_at, s.reject_reason, e.user_id, t.ticket_number FROM draws.physical_selections s
+JOIN draws.draw_entries e ON e.id = s.entry_id JOIN tickets.tickets t ON t.id = e.ticket_id
+WHERE s.draw_id = $1 ORDER BY s.seq
+`
+
+type SelectionsRow struct {
+	ID             string
+	DrawID         string
+	SessionID      string
+	Seq            int32
+	EntryID        string
+	EntryNo        int32
+	Outcome        string
+	PrizeRank      pgtype.Int4
+	AmountKes      *int64
+	Status         string
+	RecordedBy     string
+	RecordedAt     time.Time
+	IdempotencyKey string
+	ConfirmedBy    *string
+	ConfirmedAt    *time.Time
+	RejectedBy     *string
+	RejectedAt     *time.Time
+	RejectReason   *string
+	UserID         string
+	TicketNumber   string
+}
+
+func (q *Queries) Selections(ctx context.Context, drawID string) ([]SelectionsRow, error) {
+	rows, err := q.db.Query(ctx, selections, drawID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SelectionsRow
+	for rows.Next() {
+		var i SelectionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DrawID,
+			&i.SessionID,
+			&i.Seq,
+			&i.EntryID,
+			&i.EntryNo,
+			&i.Outcome,
+			&i.PrizeRank,
+			&i.AmountKes,
+			&i.Status,
+			&i.RecordedBy,
+			&i.RecordedAt,
+			&i.IdempotencyKey,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.RejectedBy,
+			&i.RejectedAt,
+			&i.RejectReason,
+			&i.UserID,
+			&i.TicketNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sessionByID = `-- name: SessionByID :one
+SELECT id, draw_id, batch_id, location, drum_ref, slips_in_drum, prep_note, prepared_by, prepared_at, witnessed_by, witnessed_at, status, started_at, completed_at, updated_at FROM draws.physical_sessions WHERE id = $1
+`
+
+func (q *Queries) SessionByID(ctx context.Context, id string) (DrawsPhysicalSession, error) {
+	row := q.db.QueryRow(ctx, sessionByID, id)
+	var i DrawsPhysicalSession
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.BatchID,
+		&i.Location,
+		&i.DrumRef,
+		&i.SlipsInDrum,
+		&i.PrepNote,
+		&i.PreparedBy,
+		&i.PreparedAt,
+		&i.WitnessedBy,
+		&i.WitnessedAt,
+		&i.Status,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const sessionEvents = `-- name: SessionEvents :many
+SELECT id, session_id, action, actor, reason, at FROM draws.physical_session_events WHERE session_id = $1 ORDER BY at, id
+`
+
+func (q *Queries) SessionEvents(ctx context.Context, sessionID string) ([]DrawsPhysicalSessionEvent, error) {
+	rows, err := q.db.Query(ctx, sessionEvents, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DrawsPhysicalSessionEvent
+	for rows.Next() {
+		var i DrawsPhysicalSessionEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.Action,
+			&i.Actor,
+			&i.Reason,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sessionOf = `-- name: SessionOf :one
+SELECT id, draw_id, batch_id, location, drum_ref, slips_in_drum, prep_note, prepared_by, prepared_at, witnessed_by, witnessed_at, status, started_at, completed_at, updated_at FROM draws.physical_sessions WHERE draw_id = $1 AND status <> 'cancelled'
+`
+
+// a draw's session (the one not cancelled)
+func (q *Queries) SessionOf(ctx context.Context, drawID string) (DrawsPhysicalSession, error) {
+	row := q.db.QueryRow(ctx, sessionOf, drawID)
+	var i DrawsPhysicalSession
+	err := row.Scan(
+		&i.ID,
+		&i.DrawID,
+		&i.BatchID,
+		&i.Location,
+		&i.DrumRef,
+		&i.SlipsInDrum,
+		&i.PrepNote,
+		&i.PreparedBy,
+		&i.PreparedAt,
+		&i.WitnessedBy,
+		&i.WitnessedAt,
+		&i.Status,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const setBatchApproved = `-- name: SetBatchApproved :exec
+UPDATE draws.print_batches SET status = 'active', approved_by = $1, approved_at = $2 WHERE id = $3
+`
+
+type SetBatchApprovedParams struct {
+	By *string
+	At *time.Time
+	ID string
+}
+
+func (q *Queries) SetBatchApproved(ctx context.Context, arg SetBatchApprovedParams) error {
+	_, err := q.db.Exec(ctx, setBatchApproved, arg.By, arg.At, arg.ID)
+	return err
+}
+
+const setBatchCount = `-- name: SetBatchCount :exec
+UPDATE draws.print_batches SET status = $1, counted_by = $2, counted_at = $3, counted = $4,
+  missing = $5, damaged = $6, extra = $7, count_note = $8
+WHERE id = $9
+`
+
+type SetBatchCountParams struct {
+	Status  string
+	By      *string
+	At      *time.Time
+	Counted pgtype.Int4
+	Missing pgtype.Int4
+	Damaged pgtype.Int4
+	Extra   pgtype.Int4
+	Note    *string
+	ID      string
+}
+
+func (q *Queries) SetBatchCount(ctx context.Context, arg SetBatchCountParams) error {
+	_, err := q.db.Exec(ctx, setBatchCount,
+		arg.Status,
+		arg.By,
+		arg.At,
+		arg.Counted,
+		arg.Missing,
+		arg.Damaged,
+		arg.Extra,
+		arg.Note,
+		arg.ID,
+	)
+	return err
+}
+
+const setBatchDestroyed = `-- name: SetBatchDestroyed :exec
+UPDATE draws.print_batches SET status = 'destroyed', destruction_witness = $1, destroyed_at = $2 WHERE id = $3
+`
+
+type SetBatchDestroyedParams struct {
+	By *string
+	At *time.Time
+	ID string
+}
+
+func (q *Queries) SetBatchDestroyed(ctx context.Context, arg SetBatchDestroyedParams) error {
+	_, err := q.db.Exec(ctx, setBatchDestroyed, arg.By, arg.At, arg.ID)
+	return err
+}
+
+const setBatchDestruction = `-- name: SetBatchDestruction :exec
+UPDATE draws.print_batches SET destruction_by = $1, destruction_at = $2, destruction_note = $3
+WHERE id = $4
+`
+
+type SetBatchDestructionParams struct {
+	By   *string
+	At   *time.Time
+	Note *string
+	ID   string
+}
+
+func (q *Queries) SetBatchDestruction(ctx context.Context, arg SetBatchDestructionParams) error {
+	_, err := q.db.Exec(ctx, setBatchDestruction,
+		arg.By,
+		arg.At,
+		arg.Note,
+		arg.ID,
+	)
+	return err
+}
+
+const setBatchDownloaded = `-- name: SetBatchDownloaded :exec
+UPDATE draws.print_batches SET status = 'downloaded', first_downloaded_at = $1 WHERE id = $2 AND status = 'generated'
+`
+
+type SetBatchDownloadedParams struct {
+	At *time.Time
+	ID string
+}
+
+func (q *Queries) SetBatchDownloaded(ctx context.Context, arg SetBatchDownloadedParams) error {
+	_, err := q.db.Exec(ctx, setBatchDownloaded, arg.At, arg.ID)
+	return err
+}
+
+const setBatchPrinted = `-- name: SetBatchPrinted :exec
+UPDATE draws.print_batches SET status = 'printed', printed_by = $1, printed_at = $2, printed_count = $3
+WHERE id = $4
+`
+
+type SetBatchPrintedParams struct {
+	By           *string
+	At           *time.Time
+	PrintedCount pgtype.Int4
+	ID           string
+}
+
+func (q *Queries) SetBatchPrinted(ctx context.Context, arg SetBatchPrintedParams) error {
+	_, err := q.db.Exec(ctx, setBatchPrinted,
+		arg.By,
+		arg.At,
+		arg.PrintedCount,
+		arg.ID,
+	)
+	return err
+}
+
+const setBatchRevokeRequested = `-- name: SetBatchRevokeRequested :exec
+UPDATE draws.print_batches SET revoke_requested_by = $1, revoke_requested_at = $2, revoke_reason = $3
+WHERE id = $4
+`
+
+type SetBatchRevokeRequestedParams struct {
+	By     *string
+	At     *time.Time
+	Reason *string
+	ID     string
+}
+
+func (q *Queries) SetBatchRevokeRequested(ctx context.Context, arg SetBatchRevokeRequestedParams) error {
+	_, err := q.db.Exec(ctx, setBatchRevokeRequested,
+		arg.By,
+		arg.At,
+		arg.Reason,
+		arg.ID,
+	)
+	return err
+}
+
+const setBatchRevoked = `-- name: SetBatchRevoked :exec
+UPDATE draws.print_batches SET status = 'revoked', revoked_by = $1, revoked_at = $2 WHERE id = $3
+`
+
+type SetBatchRevokedParams struct {
+	By *string
+	At *time.Time
+	ID string
+}
+
+func (q *Queries) SetBatchRevoked(ctx context.Context, arg SetBatchRevokedParams) error {
+	_, err := q.db.Exec(ctx, setBatchRevoked, arg.By, arg.At, arg.ID)
+	return err
+}
+
+const setSessionStatus = `-- name: SetSessionStatus :exec
+UPDATE draws.physical_sessions SET status = $1, updated_at = $2,
+  started_at = CASE WHEN $1::text = 'live' AND started_at IS NULL THEN $2 ELSE started_at END,
+  completed_at = CASE WHEN $1::text = 'completed' THEN $2 ELSE completed_at END
+WHERE id = $3
+`
+
+type SetSessionStatusParams struct {
+	Status string
+	At     time.Time
+	ID     string
+}
+
+func (q *Queries) SetSessionStatus(ctx context.Context, arg SetSessionStatusParams) error {
+	_, err := q.db.Exec(ctx, setSessionStatus, arg.Status, arg.At, arg.ID)
+	return err
+}
+
+const setSessionWitnessed = `-- name: SetSessionWitnessed :exec
+UPDATE draws.physical_sessions SET status = 'ready', witnessed_by = $1, witnessed_at = $2, updated_at = $2
+WHERE id = $3
+`
+
+type SetSessionWitnessedParams struct {
+	By *string
+	At *time.Time
+	ID string
+}
+
+func (q *Queries) SetSessionWitnessed(ctx context.Context, arg SetSessionWitnessedParams) error {
+	_, err := q.db.Exec(ctx, setSessionWitnessed, arg.By, arg.At, arg.ID)
+	return err
 }
 
 const setStatus = `-- name: SetStatus :exec

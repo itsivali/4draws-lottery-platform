@@ -278,6 +278,7 @@ type DrawsDraw struct {
 	PoolBaseKes     pgtype.Int8
 	PrizeFundKes    pgtype.Int8
 	CompanyShareKes pgtype.Int8
+	SelectionMethod string
 }
 
 type DrawsDrawEntry struct {
@@ -286,6 +287,25 @@ type DrawsDrawEntry struct {
 	EntryNo  int32
 	UserID   string
 	TicketID string
+}
+
+type DrawsDrawException struct {
+	ID             string
+	DrawID         string
+	SessionID      string
+	SelectionID    pgtype.UUID
+	Kind           string
+	AnnouncedNo    pgtype.Text
+	Description    string
+	Witnesses      string
+	Evidence       pgtype.Text
+	ReportedBy     string
+	ReportedAt     time.Time
+	Status         string
+	Resolution     pgtype.Text
+	ResolutionNote pgtype.Text
+	ResolvedBy     pgtype.Text
+	ResolvedAt     pgtype.Timestamptz
 }
 
 type DrawsDrawResult struct {
@@ -307,6 +327,93 @@ type DrawsDrawSignoff struct {
 	SignedAt     time.Time
 }
 
+type DrawsEntryCounter struct {
+	DrawType    string
+	PeriodStart time.Time
+	LastNo      int32
+}
+
+type DrawsManifest struct {
+	ID           string
+	DrawID       string
+	Format       string
+	EntryCount   int32
+	FirstNo      int32
+	LastNo       int32
+	NumberWidth  int16
+	HashAlg      string
+	ManifestHash string
+	Generator    string
+	FrozenAt     time.Time
+}
+
+type DrawsManifestCheck struct {
+	ID           string
+	ManifestID   string
+	CheckedBy    string
+	Ok           bool
+	ComputedHash string
+	EntryCount   int32
+	CheckedAt    time.Time
+}
+
+type DrawsMethodRule struct {
+	ID        string
+	DrawType  string
+	Method    string
+	Reason    string
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+type DrawsPhysicalSelection struct {
+	ID             string
+	DrawID         string
+	SessionID      string
+	Seq            int32
+	EntryID        string
+	EntryNo        int32
+	Outcome        string
+	PrizeRank      pgtype.Int4
+	AmountKes      pgtype.Int8
+	Status         string
+	RecordedBy     string
+	RecordedAt     time.Time
+	IdempotencyKey string
+	ConfirmedBy    pgtype.Text
+	ConfirmedAt    pgtype.Timestamptz
+	RejectedBy     pgtype.Text
+	RejectedAt     pgtype.Timestamptz
+	RejectReason   pgtype.Text
+}
+
+type DrawsPhysicalSession struct {
+	ID          string
+	DrawID      string
+	BatchID     string
+	Location    string
+	DrumRef     string
+	SlipsInDrum int32
+	PrepNote    pgtype.Text
+	PreparedBy  string
+	PreparedAt  time.Time
+	WitnessedBy pgtype.Text
+	WitnessedAt pgtype.Timestamptz
+	Status      string
+	StartedAt   pgtype.Timestamptz
+	CompletedAt pgtype.Timestamptz
+	UpdatedAt   time.Time
+}
+
+type DrawsPhysicalSessionEvent struct {
+	ID        string
+	SessionID string
+	Action    string
+	Actor     string
+	Reason    pgtype.Text
+	At        time.Time
+}
+
 type DrawsPoolRule struct {
 	ID            string
 	DrawType      string
@@ -318,6 +425,59 @@ type DrawsPoolRule struct {
 	Reason        string
 	CreatedBy     string
 	CreatedAt     time.Time
+}
+
+type DrawsPrintBatch struct {
+	ID                 string
+	DrawID             string
+	ManifestID         string
+	ManifestHash       string
+	Version            int32
+	Reference          string
+	SlipCount          int32
+	FirstNo            int32
+	LastNo             int32
+	SlipsPerPage       int16
+	Sandbox            bool
+	PdfSha256          string
+	PdfBytes           int64
+	PdfPages           int32
+	Filename           string
+	Status             string
+	GeneratedBy        string
+	GeneratedAt        time.Time
+	FirstDownloadedAt  pgtype.Timestamptz
+	PrintedBy          pgtype.Text
+	PrintedAt          pgtype.Timestamptz
+	PrintedCount       pgtype.Int4
+	CountedBy          pgtype.Text
+	CountedAt          pgtype.Timestamptz
+	Counted            pgtype.Int4
+	Missing            pgtype.Int4
+	Damaged            pgtype.Int4
+	Extra              pgtype.Int4
+	CountNote          pgtype.Text
+	ApprovedBy         pgtype.Text
+	ApprovedAt         pgtype.Timestamptz
+	RevokeRequestedBy  pgtype.Text
+	RevokeRequestedAt  pgtype.Timestamptz
+	RevokeReason       pgtype.Text
+	RevokedBy          pgtype.Text
+	RevokedAt          pgtype.Timestamptz
+	DestructionBy      pgtype.Text
+	DestructionAt      pgtype.Timestamptz
+	DestructionNote    pgtype.Text
+	DestructionWitness pgtype.Text
+	DestroyedAt        pgtype.Timestamptz
+}
+
+type DrawsPrintBatchEvent struct {
+	ID      string
+	BatchID string
+	Action  string
+	Actor   string
+	Details []byte
+	At      time.Time
 }
 
 type DrawsPrizeNotice struct {
@@ -394,6 +554,15 @@ type IdentityRefreshToken struct {
 	IssuedAt  time.Time
 	ExpiresAt time.Time
 	UsedAt    pgtype.Timestamptz
+}
+
+type IdentitySandboxPhoneConfirmation struct {
+	ID          string
+	UserID      string
+	Msisdn      string
+	Reason      string
+	ConfirmedBy string
+	ConfirmedAt time.Time
 }
 
 type IdentitySession struct {
@@ -881,6 +1050,7 @@ type TicketsTicketDraw struct {
 	DrawType    string
 	PeriodStart time.Time
 	PeriodEnd   time.Time
+	EntryNo     pgtype.Int4
 }
 
 type WalletWallet struct {

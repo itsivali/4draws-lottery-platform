@@ -183,9 +183,15 @@ class _DrawBody extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'At the close of entries the list of tickets is hashed and the company commits to a secret seed. The '
-                'winners come from that seed and a public drand beacon round fixed in advance, so nobody can pick them. '
-                'The certificate has everything needed to recompute the winners.',
+                draw.physical
+                    ? 'At the close of entries the list of entries is sealed with a fingerprint and printed, one numbered '
+                          'slip per entry. A presenter draws the slips from a drum in front of witnesses; one official '
+                          'records each number and a second checks it against the slip, and the platform confirms it is '
+                          'an entry of this draw. The certificate, published once two officials approve the result, lets '
+                          'anyone check that the records agree.'
+                    : 'At the close of entries the list of tickets is hashed and the company commits to a secret seed. The '
+                          'winners come from that seed and a public drand beacon round fixed in advance, so nobody can pick them. '
+                          'The certificate has everything needed to recompute the winners.',
                 style: t.bodySmall,
               ),
               const SizedBox(height: Space.md),
@@ -200,7 +206,9 @@ class _DrawBody extends ConsumerWidget {
                       for (final (i, (label, value)) in [
                         if (draw.poolBaseKes != null) ('Jackpot at the close', formatKes(draw.poolBaseKes!)),
                         if (draw.prizeFundKes != null) ('Shared by the winners', formatKes(draw.prizeFundKes!)),
-                        if (draw.entryListHash != null) ('Entry list hash', draw.entryListHash!),
+                        if (draw.reference != null) ('Draw reference', draw.reference!),
+                        if (draw.entryListHash != null)
+                          (draw.physical ? 'Manifest hash' : 'Entry list hash', draw.entryListHash!),
                         if (draw.seedCommit != null) ('Seed commitment', draw.seedCommit!),
                         if (draw.drandRound != null) ('drand round', '${draw.drandRound}'),
                         if (draw.revealedSeed != null) ('Revealed seed', draw.revealedSeed!),

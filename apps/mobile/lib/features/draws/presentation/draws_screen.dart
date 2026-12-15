@@ -35,7 +35,8 @@ class _DrawsScreenState extends ConsumerState<DrawsScreen> {
       children: [
         Text(
           'Every ticket is one entry in the draw of the day, week, month and quarter it was bought in (Nairobi time). '
-          'Winners are drawn with a public randomness beacon and approved by two officials.',
+          'Winners are drawn in front of two officials, by a presenter from printed slips or from a public randomness '
+          'beacon, and every result is approved by two officials.',
           style: t.bodyMedium?.copyWith(color: context.colors.inkMuted),
         ),
         // a segmented pill toggle: a white track, the chosen kind dark (redesign 2026-11-11); scrolls on narrow phones

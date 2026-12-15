@@ -596,6 +596,31 @@ describe('players: the timeline (owner, 2026-10-31)', () => {
     expect(within(live).queryByRole('button', { name: 'Test credit' })).not.toBeInTheDocument()
   })
 
+  it('an admin confirms a test account\u2019s phone in sandbox mode; a confirmed phone hides the button', async () => {
+    const unproved = { ...timeline, player: { ...amina, phone_verified: false } }
+    const { fetch } = renderSignedIn(<PlayersPage />, { roles: ['admin'], path: '/players?player=u1', route: (method, url) => {
+      if (method === 'GET' && url.pathname === '/v1/staff/test-credit') return { status: 200, body: { allowed: true, max_kes: 100000 } }
+      if (method === 'GET' && url.pathname === '/v1/staff/players/u1') return { status: 200, body: unproved }
+      if (method === 'POST' && url.pathname === '/v1/staff/players/u1/sandbox-phone') return { status: 204 }
+      return server([])(method, url)
+    } })
+    const user = userEvent.setup()
+    const sheet = await screen.findByRole('dialog', { name: 'Amina Otieno' })
+    await user.click(await within(sheet).findByRole('button', { name: 'Confirm phone (sandbox)' }))
+    const dialog = screen.getByRole('dialog', { name: 'Confirm this test account\u2019s phone?' })
+    expect(within(dialog).getByText(/refuses it once the platform is live/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm the phone' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Phone confirmed for testing.')
+    const post = fetch.mock.calls.find(([u, init]) => init?.method === 'POST' && String(u instanceof Request ? u.url : u).endsWith('/sandbox-phone'))
+    expect(JSON.parse(post?.[1]?.body as string)).toEqual({ reason: 'Test account: the Daraja sandbox sends no prompts' })
+    cleanup()
+    renderSignedIn(<PlayersPage />, { roles: ['admin'], path: '/players?player=u1', route: (method, url) =>
+      method === 'GET' && url.pathname === '/v1/staff/test-credit' ? { status: 200, body: { allowed: true, max_kes: 100000 } } : server([])(method, url) })
+    const proved = await screen.findByRole('dialog', { name: 'Amina Otieno' })
+    await within(proved).findByRole('button', { name: 'Test credit' })
+    expect(within(proved).queryByRole('button', { name: 'Confirm phone (sandbox)' })).not.toBeInTheDocument()
+  })
+
   it('staff record a self-exclusion the player asked for, with its term and how they asked (ADR 0032)', async () => {
     const asked: URL[] = []
     const base = server(asked)

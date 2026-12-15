@@ -4,7 +4,7 @@
  * The back-office roles (ADR 0019, 0044): an administrator may do everything staff may; the jackpot manager records
  * manual jackpot funding and is never implied by any other role.
  */
-export type Role = 'admin' | 'staff' | 'jackpot_manager'
+export type Role = 'admin' | 'staff' | 'jackpot_manager' | 'draw_official' | 'auditor'
 
 export interface Me {
   id: string
@@ -39,6 +39,10 @@ export interface Draw {
   period_start: string
   period_end: string
   status: 'open' | 'frozen' | 'signed' | 'conducted' | 'approved' | 'paid' | 'voided'
+  /** drand: the server picks the winners (ADR 0043); physical: a presenter draws printed slips (ADR 0060) */
+  selection_method?: 'drand' | 'physical'
+  /** the official reference, printed on slips and certificates: DLY-20261215 */
+  reference?: string
   freeze_at: string
   entries: number
   drand_round_at: string | null
@@ -63,6 +67,9 @@ export interface Participation {
   draw_id?: string
   draw_status: Draw['status'] | 'scheduled'
   entry_no?: number
+  /** the draw-entry number as printed on the slip (000123): not the ticket number */
+  entry_ref?: string
+  selection_method?: 'drand' | 'physical'
   won: boolean
   prize_rank?: number
   prize_kes?: number
@@ -860,3 +867,53 @@ export interface AreaSwitch {
   changed_by?: string
   at?: string
 }
+
+/** Physical draws (ADR 0060): what GET /v1/staff/physical/draws/{id} answers. */
+export interface ManifestCheck { checked_by: string; ok: boolean; computed_hash: string; entry_count: number; checked_at: string }
+export interface Manifest {
+  id: string; draw_id: string; reference: string; format: string; entry_count: number; first_no: number; last_no: number
+  number_width: number; hash_alg: string; manifest_hash: string; generator: string; frozen_at: string; checks: ManifestCheck[]; verified: boolean
+}
+export type BatchStatus = 'generated' | 'downloaded' | 'printed' | 'discrepancy' | 'reconciled' | 'active' | 'revoked' | 'destroyed'
+export interface PrintBatch {
+  id: string; draw_id: string; manifest_id: string; manifest_hash: string; version: number; reference: string; slip_count: number
+  first_no: number; last_no: number; slips_per_page: number; sandbox: boolean; pdf_sha256: string; pdf_bytes: number; pdf_pages: number
+  filename: string; status: BatchStatus; generated_by: string; generated_at: string; first_downloaded_at?: string
+  printed_by?: string; printed_at?: string; printed_count?: number; counted_by?: string; counted_at?: string
+  counted?: number; missing?: number; damaged?: number; extra?: number; count_note?: string
+  approved_by?: string; approved_at?: string; revoke_requested_by?: string; revoke_requested_at?: string; revoke_reason?: string
+  revoked_by?: string; revoked_at?: string; destruction_by?: string; destruction_at?: string; destruction_note?: string
+  destruction_witness?: string; destroyed_at?: string
+  events: { action: string; actor: string; details: Record<string, unknown>; at: string }[]
+}
+export type SessionStatus = 'preparing' | 'ready' | 'live' | 'paused' | 'on_hold' | 'completed' | 'cancelled'
+export interface DrawSession {
+  id: string; draw_id: string; batch_id: string; location: string; drum_ref: string; slips_in_drum: number; prep_note?: string
+  prepared_by: string; prepared_at: string; witnessed_by?: string; witnessed_at?: string; status: SessionStatus
+  started_at?: string; completed_at?: string; events: { action: string; actor: string; reason?: string; at: string }[]
+}
+export interface CheckItem { key: string; label: string; done: boolean; detail?: string }
+export interface Position { rank: number; amount_kes: number; status: 'open' | 'pending' | 'confirmed'; entry_ref?: string }
+export interface Selection {
+  id: string; seq: number; entry_no: number; entry_ref: string; outcome: 'winner' | 'set_aside'; rank?: number; amount_kes?: number
+  status: 'pending' | 'confirmed' | 'rejected'; recorded_by: string; recorded_at: string; confirmed_by?: string; confirmed_at?: string
+  rejected_by?: string; rejected_at?: string; reject_reason?: string; ticket_number?: string; user_id?: string; replayed?: boolean
+}
+export interface DrawException {
+  id: string; draw_id: string; session_id: string; selection_id?: string; kind: string; announced_no?: string; description: string
+  witnesses: string; evidence?: string; reported_by: string; reported_at: string; status: 'open' | 'resolved'
+  resolution?: string; resolution_note?: string; resolved_by?: string; resolved_at?: string
+}
+export interface PhysicalState {
+  draw: Omit<Draw, 'signoffs'> & { signoffs: { step: 'sign' | 'approve' | 'void'; official?: string; attestation: string; signed_at: string }[] }
+  manifest: Manifest | null; batches: PrintBatch[]; session: DrawSession | null; checklist: CheckItem[]; positions: Position[]
+  current_rank?: number; selections: Selection[]; exceptions: DrawException[]; players: number; remaining_entries: number
+  can_complete: boolean; names: Record<string, string>
+}
+export interface DrawDisplay {
+  reference: string; draw_type: Draw['draw_type']; period_start: string; period_end: string; status: Draw['status']
+  session_status?: SessionStatus; sandbox: boolean; entries: number; prize_fund_kes: number; current_rank?: number; confirming: boolean
+  positions: { rank: number; amount_kes: number; confirmed: boolean; entry_ref?: string }[]
+}
+export interface RegisterEntry { entry_no: number; entry_ref: string; ticket_number: string; player: string; paid_at: string; status: string }
+export interface Verification { draw_id: string; reference: string; status: string; ok: boolean; published: boolean; checks: { check: string; ok: boolean; detail?: string }[]; statement: string }

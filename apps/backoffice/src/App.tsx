@@ -18,6 +18,8 @@ import { CompliancePage } from './pages/Compliance'
 import { RegisterPage } from './pages/Register'
 import { ComplaintsPage } from './pages/Complaints'
 import { RafflePage } from './pages/Raffle'
+import { DrawDisplayPage } from './pages/DrawDisplay'
+import { DrawRoomPage } from './pages/DrawRoom'
 import { RegulatorPage } from './pages/Regulator'
 import { DrawsPage } from './pages/Draws'
 import { FinancePage } from './pages/Finance'
@@ -118,6 +120,13 @@ function Avatar({ initials, photo }: { initials: string; photo?: string | null |
 
 /** The signed-in back office: only the sections the member's roles allow are linked or routed. */
 export function App() {
+  const { me } = useSession()
+  const { pathname } = useLocation()
+  // the physical draw room and its public display fill the screen, without the navigation (ADR 0060)
+  const full = /^\/raffle\/(room|display)\/([0-9a-f-]{36})$/.exec(pathname)
+  if (full?.[2] && visibleSections(me.roles).some((s) => s.path === '/raffle')) {
+    return full[1] === 'room' ? <DrawRoomPage drawId={full[2]} /> : <DrawDisplayPage drawId={full[2]} />
+  }
   return (
     <ReviewQueueProvider>
       <AlertWatchProvider>

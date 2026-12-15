@@ -14,7 +14,10 @@ import { Button } from '@/components/ui/button'
 
 const roleField: ConfirmField = {
   name: 'role', label: 'Role', type: 'radio', required: true,
-  options: (['staff', 'admin'] as Role[]).map((r) => ({ value: r, label: roleLabels[r], description: roleDescriptions[r] })),
+  options: [
+    ...(['staff', 'admin'] as Role[]).map((r) => ({ value: r, label: roleLabels[r], description: roleDescriptions[r] })),
+    { value: 'none', label: 'Only the roles ticked below', description: 'For a draw official or an auditor who works on draws alone.' },
+  ],
 }
 
 // granted on its own, beside the main role (ADR 0044): an admin is not a jackpot manager unless given it
@@ -22,8 +25,25 @@ const managerField: ConfirmField = {
   name: 'jackpot_manager', label: roleLabels.jackpot_manager, type: 'checkbox', help: roleDescriptions.jackpot_manager,
 }
 
-/** The roles a dialog's answers stand for: the main role, and jackpot manager when ticked. */
-const rolesOf = (v: Record<string, string>): Role[] => [v.role as Role, ...(v.jackpot_manager === 'true' ? ['jackpot_manager' as const] : [])]
+// physical draws (ADR 0060): granted on their own, like the jackpot manager
+const officialField: ConfirmField = { name: 'draw_official', label: roleLabels.draw_official, type: 'checkbox', help: roleDescriptions.draw_official }
+const auditorField: ConfirmField = { name: 'auditor', label: roleLabels.auditor, type: 'checkbox', help: roleDescriptions.auditor }
+const extraRoles = ['jackpot_manager', 'draw_official', 'auditor'] as const
+
+/** The roles a dialog's answers stand for: the main role (unless none), and each role ticked. */
+const rolesOf = (v: Record<string, string>): Role[] => [
+  ...(v.role && v.role !== 'none' ? [v.role as Role] : []),
+  ...extraRoles.filter((r) => v[r] === 'true'),
+]
+
+/** A member needs at least one role. */
+const someRole = (v: Record<string, string>): string | null => (rolesOf(v).length ? null : 'Choose a role, or tick at least one of the roles below.')
+
+/** A member's roles as the dialog's starting answers. */
+const answersOf = (roles: Role[]): Record<string, string> => ({
+  role: roles.includes('admin') ? 'admin' : roles.includes('staff') ? 'staff' : 'none',
+  ...Object.fromEntries(extraRoles.filter((r) => roles.includes(r)).map((r) => [r, 'true'])),
+})
 
 const nameField: ConfirmField = { name: 'name', label: 'Name', required: true, help: 'As colleagues know them. The back office shows it in place of their email address.' }
 
@@ -78,8 +98,9 @@ export function StaffPage() {
                 ask({
                   title: `Role of ${who(m)}`,
                   body: <p>Choose what {who(m)} may do. It applies from their next request.</p>,
-                  fields: [roleField, managerField],
-                  initial: { role: m.roles.includes('admin') ? 'admin' : 'staff', ...(m.roles.includes('jackpot_manager') ? { jackpot_manager: 'true' } : {}) },
+                  fields: [roleField, managerField, officialField, auditorField],
+                  initial: answersOf(m.roles),
+                  validate: someRole,
                   confirmLabel: 'Save role',
                   success: `Role of ${who(m)} saved.`,
                   act: (v) => api.put(`/v1/staff/members/${m.id}/roles`, { roles: rolesOf(v) }),
@@ -194,9 +215,12 @@ export function StaffPage() {
                   { ...nameField },
                   { ...roleField },
                   { ...managerField },
+                  officialField,
+                  auditorField,
                   { name: 'password', label: 'Temporary password', type: 'password', help: passwordHelp },
                 ],
                 initial: { role: 'staff' },
+                validate: someRole,
                 confirmLabel: 'Invite',
                 success: 'Invited.',
                 act: (v) => api.post('/v1/staff/members', { email: v.email, name: v.name, roles: rolesOf(v), ...(v.password ? { password: v.password } : {}) }),

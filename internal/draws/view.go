@@ -19,6 +19,8 @@ type Draw struct {
 	PeriodStart     string          `json:"period_start"`
 	PeriodEnd       string          `json:"period_end"`
 	Status          string          `json:"status"`
+	SelectionMethod string          `json:"selection_method"` // drand or physical (ADR 0060)
+	Reference       string          `json:"reference"`        // DLY-20261215, printed on slips and certificates
 	FreezeAt        time.Time       `json:"freeze_at"`
 	EntryListHash   string          `json:"entry_list_hash,omitempty"`
 	SeedCommit      string          `json:"seed_commit,omitempty"`
@@ -69,7 +71,7 @@ func (s *Service) Get(ctx context.Context, id string) (Draw, error) {
 		return Draw{}, err
 	}
 	out := Draw{ID: d.ID, Type: d.DrawType, PeriodStart: d.PeriodStart.Format(time.DateOnly), PeriodEnd: d.PeriodEnd.Format(time.DateOnly),
-		Status: d.Status, FreezeAt: FreezeTime(d.PeriodEnd), EntryListHash: deref(d.EntryListHash), SeedCommit: deref(d.SeedCommit),
+		Status: d.Status, SelectionMethod: d.SelectionMethod, FreezeAt: FreezeTime(d.PeriodEnd), EntryListHash: deref(d.EntryListHash), SeedCommit: deref(d.SeedCommit),
 		BeaconRound: derefInt(d.BeaconRound), RevealedSeed: deref(d.RevealedSeed), Certificate: d.CertificateJson,
 		CertificateHash: deref(d.CertificateHash), VoidedReason: deref(d.VoidedReason), RerunOf: deref(d.RerunOf),
 		PoolBaseKES: d.PoolBaseKes, PrizeFundKES: d.PrizeFundKes, CompanyShareKES: d.CompanyShareKes,
@@ -77,6 +79,9 @@ func (s *Service) Get(ctx context.Context, id string) (Draw, error) {
 	if d.BeaconRound != nil {
 		t := s.roundTime(d)
 		out.RoundAt = &t
+	}
+	if out.Reference, err = reference(ctx, q, d); err != nil {
+		return Draw{}, err
 	}
 	n, err := q.EntryCount(ctx, d.ID)
 	if err != nil {
@@ -99,6 +104,23 @@ func (s *Service) Get(ctx context.Context, id string) (Draw, error) {
 			TicketNumber: r.TicketNumber, TicketID: r.TicketID, UserID: r.UserID})
 	}
 	return out, nil
+}
+
+// Published reports whether the draw's results are public: a drand draw's from its conduct (the certificate fixes
+// them), a physical draw's only once two officials have approved them (ADR 0060).
+func (d Draw) Published() bool {
+	if d.SelectionMethod == MethodPhysical {
+		return d.Status == "approved" || d.Status == "paid"
+	}
+	return d.Status == "conducted" || d.Status == "approved" || d.Status == "paid"
+}
+
+// Public is the draw as anyone may see it: a physical draw's results and certificate are withheld until published.
+func (d Draw) Public() Draw {
+	if d.SelectionMethod == MethodPhysical && !d.Published() {
+		d.Results, d.Certificate, d.CertificateHash = []Result{}, nil, ""
+	}
+	return d
 }
 
 // ErrBadCursor is returned for a page cursor that is not a draw id.
@@ -156,7 +178,7 @@ func (s *Service) CertificateOf(ctx context.Context, id string) ([]byte, string,
 	if err != nil {
 		return nil, "", err
 	}
-	if d.CertificateJson == nil {
+	if d.CertificateJson == nil || (d.SelectionMethod == MethodPhysical && d.Status != "approved" && d.Status != "paid") {
 		return nil, "", ErrState
 	}
 	return d.CertificateJson, deref(d.CertificateHash), nil
@@ -191,7 +213,7 @@ func (s *Service) EntriesOf(ctx context.Context, drawID, userID string) (MyEntri
 	for _, e := range rows {
 		out.Entries = append(out.Entries, MyEntry{EntryNo: int(e.EntryNo), TicketID: e.TicketID, TicketNumber: e.TicketNumber})
 	}
-	for _, r := range d.Results {
+	for _, r := range d.Public().Results {
 		if r.UserID == userID {
 			out.Prizes = append(out.Prizes, r)
 		}
@@ -231,8 +253,10 @@ type Upcoming struct {
 	PeriodStart string    `json:"period_start"`
 	PeriodEnd   string    `json:"period_end"`
 	ClosesAt    time.Time `json:"closes_at"`
-	DrawnAt     time.Time `json:"drawn_at"` // the 09:00 drand round after the period, as planned
+	DrawnAt     time.Time `json:"drawn_at"` // the 09:00 drand round after the period, as planned (a drand draw's)
 	Entries     int       `json:"entries"`
+	// SelectionMethod is the draw's (ADR 0060): a physical draw is drawn at its ceremony, not at drawn_at.
+	SelectionMethod string `json:"selection_method"`
 }
 
 // Upcoming returns the current period of each draw type, with its entries so far.
@@ -246,11 +270,25 @@ func (s *Service) Upcoming(ctx context.Context) ([]Upcoming, error) {
 	out := make([]Upcoming, 0, len(Types))
 	for _, t := range Types {
 		start, end, _ := Period(t, today)
+		if t == "daily" {
+			// after an early daily draw (sandbox, ADR 0053) tickets enter the next day's: show that one, as purchases do
+			if start, end, err = DailyPeriodFrom(today, func(start time.Time) (*time.Time, time.Time, bool, error) {
+				d, err := q.LiveDraw(ctx, store.LiveDrawParams{DrawType: "daily", PeriodStart: start})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil, time.Time{}, false, nil
+				}
+				return d.FrozenAt, d.PeriodEnd, err == nil, err
+			}); err != nil {
+				return nil, err
+			}
+		}
 		u := Upcoming{DrawType: t, PeriodStart: start.Format(time.DateOnly), PeriodEnd: end.Format(time.DateOnly),
 			ClosesAt: Cutoff(end), DrawnAt: at(end.AddDate(0, 0, 1), roundAt)}
 		if d, err := q.LiveDraw(ctx, store.LiveDrawParams{DrawType: t, PeriodStart: start}); err == nil {
-			u.DrawID = d.ID
+			u.DrawID, u.SelectionMethod = d.ID, d.SelectionMethod
 		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		} else if u.SelectionMethod, err = q.MethodInForce(ctx, t); err != nil { // not open yet: the method it will take
 			return nil, err
 		}
 		n, err := q.PeriodTicketCount(ctx, store.PeriodTicketCountParams{DrawType: t, PeriodStart: start})

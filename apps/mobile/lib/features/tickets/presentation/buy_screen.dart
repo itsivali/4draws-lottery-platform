@@ -522,7 +522,7 @@ class _HowTicketsWork extends StatelessWidget {
           ),
           point(
             Icons.verified_outlined,
-            'Winners are picked from public drand randomness and a sealed seed, and two officials sign every draw.',
+            'Every ticket has a draw-entry number in each of its draws. Draws are run in front of two officials, and every result is approved by two before it is published.',
             strong: true,
           ),
           Align(

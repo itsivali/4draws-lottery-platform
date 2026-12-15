@@ -114,18 +114,25 @@ String drawPeriodShort(Participation p) => switch (p.type) {
     'Q${(p.periodStart.month - 1) ~/ 3 + 1} · ${_mon[p.periodStart.month - 1]} – ${_mon[p.periodEnd.month - 1]}',
 };
 
-/// When a draw happens: entries close at midnight after its last day and it is drawn at 9:00 that morning (Nairobi).
+/// When a draw happens: entries close at midnight after its last day. A digital draw is drawn at 9:00 that morning
+/// (Nairobi); a physical draw at its ceremony, announced by 4draws.
 String drawDayText(Participation p) {
   final d = p.periodEnd.add(const Duration(days: 1));
-  return '${formatDay(d)}, 9:00';
+  return p.physical ? 'from ${formatDay(d)}, live by a presenter' : '${formatDay(d)}, 9:00';
 }
+
+/// A participation's draw-entry number, for a tile: "Entry 001247".
+String? entryLabel(Participation p) => p.entryRef == null ? null : 'Entry ${p.entryRef}';
 
 /// Where a ticket stands in one draw, as an icon, a tone and a few words for a tile.
 (StatusTone, IconData, String) participationTile(Participation p) {
   if (p.won) return (StatusTone.success, Icons.emoji_events_rounded, 'Won ${formatKes(p.prizeKes ?? 0)}');
   return switch (p.drawStatus) {
     'scheduled' || 'open' => (StatusTone.pending, Icons.hourglass_top_rounded, 'In the draw'),
+    'frozen' when p.physical => (StatusTone.pending, Icons.lock_clock_rounded, 'Entries closed · slips printed'),
+    'signed' when p.physical => (StatusTone.pending, Icons.lock_clock_rounded, 'Ready to draw'),
     'frozen' || 'signed' => (StatusTone.pending, Icons.lock_clock_rounded, 'Entries closed'),
+    'conducted' when p.physical => (StatusTone.pending, Icons.fact_check_outlined, 'Drawn · results being approved'),
     'conducted' => (StatusTone.pending, Icons.casino_outlined, 'Drawn · results soon'),
     'approved' || 'paid' => (StatusTone.neutral, Icons.check_rounded, 'Not a winner'),
     'voided' => (StatusTone.warning, Icons.replay_rounded, 'Re-run'),
@@ -150,7 +157,9 @@ String drawTypeShort(DrawType t) => switch (t) {
   if (p.won) return (StatusTone.success, 'Won prize ${p.prizeRank} · ${formatKes(p.prizeKes ?? 0)}');
   return switch (p.drawStatus) {
     'scheduled' || 'open' => (StatusTone.neutral, 'In the draw'),
+    'frozen' || 'signed' when p.physical => (StatusTone.pending, 'Entries closed · drawn live by a presenter'),
     'frozen' || 'signed' => (StatusTone.pending, 'Entries closed · drawn at 9:00'),
+    'conducted' when p.physical => (StatusTone.pending, 'Drawn · results being approved'),
     'conducted' => (StatusTone.pending, 'Drawn · not a winner'),
     'approved' || 'paid' => (StatusTone.neutral, 'Drawn · not a winner'),
     'voided' => (StatusTone.warning, 'Draw voided · re-run'),
