@@ -554,6 +554,15 @@ type IdentityRefreshToken struct {
 	UsedAt    pgtype.Timestamptz
 }
 
+type IdentitySandboxPhoneConfirmation struct {
+	ID          string
+	UserID      string
+	Msisdn      string
+	Reason      string
+	ConfirmedBy string
+	ConfirmedAt pgtype.Timestamptz
+}
+
 type IdentitySession struct {
 	ID            string
 	UserID        string

@@ -556,6 +556,15 @@ type IdentityRefreshToken struct {
 	UsedAt    *time.Time
 }
 
+type IdentitySandboxPhoneConfirmation struct {
+	ID          string
+	UserID      string
+	Msisdn      string
+	Reason      string
+	ConfirmedBy string
+	ConfirmedAt time.Time
+}
+
 type IdentitySession struct {
 	ID            string
 	UserID        string

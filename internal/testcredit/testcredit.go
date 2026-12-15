@@ -97,3 +97,58 @@ func (s *Service) Credit(ctx context.Context, userID string, amount int64, reaso
 	})
 	return balance, err
 }
+
+// Errors of a sandbox phone confirmation.
+var (
+	ErrPhoneReason    = errors.New("testcredit: a reason is required")
+	ErrPhoneConfirmed = errors.New("testcredit: the player's phone is already confirmed")
+	ErrPhoneTaken     = errors.New("testcredit: another account has confirmed this number")
+)
+
+// ConfirmPhone confirms a test account's phone number in sandbox mode, in place of the credited M-Pesa top-up that
+// proves it in real use (Safaricom's sandbox delivers no prompts). Like a test credit it needs sandbox mode, as
+// configured and in effect; the database refuses it once the platform has ever operated live. Each confirmation is
+// kept in identity.sandbox_phone_confirmations (the accounts to reset before going live) and audited as
+// identity.phone_confirmed_sandbox.
+func (s *Service) ConfirmPhone(ctx context.Context, userID, reason, operator string) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" || len([]rune(reason)) > 500 || !strings.HasPrefix(operator, "staff:") {
+		return ErrPhoneReason
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		st, err := s.gate.Status(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if st.Mode != compliance.Sandbox || st.Configured != compliance.Sandbox {
+			return ErrNotSandbox
+		}
+		var msisdn string
+		var confirmed bool
+		err = tx.QueryRow(ctx, `SELECT msisdn, msisdn_verified_at IS NOT NULL FROM identity.users WHERE id::text = $1 FOR UPDATE`, userID).Scan(&msisdn, &confirmed)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoPlayer
+		} else if err != nil {
+			return err
+		}
+		if confirmed {
+			return ErrPhoneConfirmed
+		}
+		var pe *pgconn.PgError
+		if _, err := tx.Exec(ctx, `INSERT INTO identity.sandbox_phone_confirmations (user_id, msisdn, reason, confirmed_by, confirmed_at)
+			VALUES ($1, $2, $3, $4, now())`, userID, msisdn, reason, operator); err != nil {
+			if errors.As(err, &pe) && pe.Code == "23514" && strings.Contains(pe.Message, "operated live") {
+				return ErrNotSandbox
+			}
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE identity.users SET msisdn_verified_at = now(), updated_at = now() WHERE id = $1 AND msisdn_verified_at IS NULL`, userID); err != nil {
+			if errors.As(err, &pe) && pe.Code == "23505" {
+				return ErrPhoneTaken
+			}
+			return err
+		}
+		return s.audit.Record(ctx, tx, audit.Event{ActorType: audit.Staff, ActorID: operator, Action: "identity.phone_confirmed_sandbox",
+			EntityType: "user", EntityID: userID, Details: map[string]any{"msisdn": msisdn, "reason": reason}})
+	})
+}

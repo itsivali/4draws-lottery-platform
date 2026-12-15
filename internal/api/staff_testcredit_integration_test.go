@@ -58,3 +58,60 @@ func TestTestCredit_AnAdminCreditsTestMoneyInSandboxAndThePlayerBuysTickets(t *t
 		t.Fatalf("after live: %d %s", r.Code, r.Raw)
 	}
 }
+
+func TestSandboxPhone_AnAdminConfirmsATestPhoneSoTheAccountCanBuyWithTestMoney(t *testing.T) {
+	e := setup(t)
+	s := e.signIn(t)
+	e.verified(t, s) // an identity, but no top-up: the phone is not proved
+	user := e.userID(t, s)
+	admin, member := e.member(staff.Admin), e.member(staff.Staff)
+	credit := "/v1/staff/players/" + user + "/test-credit"
+	phone := "/v1/staff/players/" + user + "/sandbox-phone"
+	if c := e.do(t, http.MethodPost, credit, admin, map[string]any{"amount_kes": 500, "reason": "rehearsal"}); c.Code != http.StatusOK {
+		t.Fatalf("credit: %d %s", c.Code, c.Raw)
+	}
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "sp-1", map[string]any{"quantity": 1}); r.Code != http.StatusForbidden || !hasType(r, "phone-not-verified") {
+		t.Fatalf("buying before the phone is confirmed: %d %s", r.Code, r.Raw)
+	}
+	if r := e.do(t, http.MethodPost, phone, member, map[string]any{"reason": "x"}); r.Code != http.StatusForbidden {
+		t.Fatalf("staff confirming: %d", r.Code)
+	}
+	if r := e.do(t, http.MethodPost, phone, admin, map[string]any{"reason": " "}); r.Code != http.StatusBadRequest {
+		t.Fatalf("no reason: %d", r.Code)
+	}
+	if r := e.do(t, http.MethodPost, "/v1/staff/players/0192f000-0000-7000-8000-00000000dead/sandbox-phone", admin, map[string]any{"reason": "x"}); r.Code != http.StatusNotFound {
+		t.Fatalf("unknown player: %d", r.Code)
+	}
+	if r := e.do(t, http.MethodPost, phone, admin, map[string]any{"reason": "Daraja sandbox sends no prompts"}); r.Code != http.StatusNoContent {
+		t.Fatalf("confirm: %d %s", r.Code, r.Raw)
+	}
+	if r := e.do(t, http.MethodPost, phone, admin, map[string]any{"reason": "again"}); r.Code != http.StatusConflict || !hasType(r, "already-confirmed") {
+		t.Fatalf("twice: %d %s", r.Code, r.Raw)
+	}
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "sp-2", map[string]any{"quantity": 1}); r.Code != http.StatusCreated {
+		t.Fatalf("buying after: %d %s", r.Code, r.Raw)
+	}
+	var kept, audited int
+	ctx := context.Background()
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM identity.sandbox_phone_confirmations WHERE user_id = $1`, user).Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("kept %d: %v", kept, err)
+	}
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit.audit_log WHERE action = 'identity.phone_confirmed_sandbox'`).Scan(&audited); err != nil || audited != 1 {
+		t.Fatalf("audited %d: %v", audited, err)
+	}
+	// once the platform has operated live, the database refuses it
+	other := e.signIn(t)
+	e.verified(t, other)
+	e.exec(t, `INSERT INTO compliance.live_requests (id, licence_reference, approval_reference, evidence_sha256, evidence_location, reason, requested_by, created_at)
+		VALUES ('0192f000-0000-7000-8000-0000000000ab', 'L', 'A', repeat('a', 64), 'x', 'r', 'staff:a', now())`)
+	e.exec(t, `INSERT INTO compliance.live_approvals (request_id, approved_by, created_at) VALUES ('0192f000-0000-7000-8000-0000000000ab', 'staff:b', now())`)
+	e.exec(t, `INSERT INTO compliance.mode_changes (mode, live_request_id, reason, changed_by, created_at) VALUES ('live', '0192f000-0000-7000-8000-0000000000ab', 'r', 'staff:b', now())`)
+	if r := e.do(t, http.MethodPost, "/v1/staff/players/"+e.userID(t, other)+"/sandbox-phone", admin, map[string]any{"reason": "after live"}); r.Code != http.StatusConflict {
+		t.Fatalf("after live: %d %s", r.Code, r.Raw)
+	}
+	// and the database alone refuses it, whatever the service thinks of the mode
+	if _, err := e.pool.Exec(ctx, `INSERT INTO identity.sandbox_phone_confirmations (user_id, msisdn, reason, confirmed_by, confirmed_at)
+		VALUES ($1, '254700000000', 'direct', 'staff:x', now())`, e.userID(t, other)); err == nil || !strings.Contains(err.Error(), "operated live") {
+		t.Fatalf("the database took a sandbox phone confirmation after live: %v", err)
+	}
+}

@@ -336,6 +336,18 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
                   })
                 }}><FlaskConical aria-hidden="true" /> Test credit</Button>
               ) : null}
+              {testCredit.data?.allowed && p.status !== 'closed' && !p.phone_verified ? (
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
+                  ask({
+                    title: 'Confirm this test account’s phone?',
+                    body: <p>Sandbox mode only. In real use a phone is proved by the player’s first M-Pesa top-up, which the sandbox does not deliver; without it the account cannot buy tickets from its wallet. Use it for test accounts only. It is kept on record (the accounts to reset before going live), is in the activity log, and the server refuses it once the platform is live.</p>,
+                    fields: [{ name: 'reason', label: 'Reason', required: true }],
+                    initial: { reason: 'Test account: the Daraja sandbox sends no prompts' },
+                    confirmLabel: 'Confirm the phone', success: 'Phone confirmed for testing.',
+                    act: (v) => post(`/v1/staff/players/${p.user_id}/sandbox-phone`, { reason: v.reason }),
+                  })
+                }}><FlaskConical aria-hidden="true" /> Confirm phone (sandbox)</Button>
+              ) : null}
               <Button type="button" size="sm" variant="outline" disabled={exporting} onClick={() => void download()}>
                 <Download aria-hidden="true" />{exporting ? 'Preparing…' : 'Download player pack (CSV)'}
               </Button>
