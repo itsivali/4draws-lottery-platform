@@ -27,6 +27,8 @@ Read `docs/STATUS.md` first in a new session: it is the running record of what i
 
 - **[mise](https://mise.jdx.dev)** pins every tool (`mise.toml`: Go, Node, Flutter, Java 17, sqlc, goose,
   golangci-lint, gitleaks, …). After cloning: `mise install`.
+- The operations CLIs come with it: **`wrangler`** (Cloudflare: Turnstile widgets, DNS; `wrangler login` once) and
+  **`render`** (Render: services, deploys, logs; `render login` once).
 - **Docker** (with Compose) for the local stack and the integration tests.
 - `jq` and `curl` for the seed and e2e scripts.
 - For the Android app: an Android SDK (see the header of `scripts/dev-mobile.sh`). For iOS: a Mac with Xcode.
