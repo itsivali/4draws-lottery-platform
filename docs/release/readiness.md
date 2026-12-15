@@ -30,7 +30,7 @@ an admin requests `live` and a second admin approves it (ADR 0027). Each item na
 | 6 | The complaints deadlines and reminder defaults confirmed against the regulator's timelines | owner, counsel |
 | 7 | The register brought up to date (gap report, first table) and the open counsel questions answered | owner |
 | 8 | ODPC registration; a decision on hosting player data in Kenya (GCA-12) | owner |
-| 9 | Two administrators with two-step sign-in, so one can always restore the other | owner |
+| 9 | Two administrators with two-step sign-in, so one can always restore the other | **done** 2026-12-16 (admin@4draws.co.ke and the owner, both with two-step) |
 | 10 | `AUTH_KEY`, `DATA_KEYS` and `IDENTITY_KEY` copied somewhere safe outside Render (`docs/runbooks/secrets-and-keys.md`) | owner |
 | 11 | Mail from the 4draws domain (verify 4draws.co.ke with the mail provider, then change `SMTP_FROM`) so win notices, alerts and resets arrive | **done** 2026-12-11 (`noreply@4draws.co.ke`) |
 | 12 | A rehearsal on production Daraja with a small amount: top-up, ticket, a draw signed and approved by two officials, a prize paid, a withdrawal | engineering and owner |
