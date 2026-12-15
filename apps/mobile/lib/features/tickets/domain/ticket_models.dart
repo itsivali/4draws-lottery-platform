@@ -11,6 +11,8 @@ class Participation {
     required this.won,
     this.drawId,
     this.entryNo,
+    this.entryRef,
+    this.selectionMethod = 'drand',
     this.prizeRank,
     this.prizeKes,
   });
@@ -23,6 +25,8 @@ class Participation {
     won: j.boolean('won'),
     drawId: j.strOrNull('draw_id'),
     entryNo: j.intOrNull('entry_no'),
+    entryRef: j.strOrNull('entry_ref'),
+    selectionMethod: j.strOrNull('selection_method') ?? 'drand',
     prizeRank: j.intOrNull('prize_rank'),
     prizeKes: j.intOrNull('prize_kes'),
   );
@@ -36,11 +40,22 @@ class Participation {
   final bool won;
   final String? drawId;
   final int? entryNo;
+
+  /// The draw-entry number as printed on the slip ("001247"): this ticket's number in this one draw, not the ticket
+  /// number. A physical draw gives it at payment; a digital draw when its entries close (ADR 0060).
+  final String? entryRef;
+
+  /// drand (winners picked by the server from public randomness) or physical (a presenter draws printed slips).
+  final String selectionMethod;
   final int? prizeRank;
   final int? prizeKes;
 
-  /// Winners are drawn for this period.
-  bool get drawn => drawStatus == 'conducted' || drawStatus == 'approved' || drawStatus == 'paid';
+  bool get physical => selectionMethod == 'physical';
+
+  /// Winners are drawn for this period. A physical draw's results are public only once two officials approve them.
+  bool get drawn => physical
+      ? drawStatus == 'approved' || drawStatus == 'paid'
+      : drawStatus == 'conducted' || drawStatus == 'approved' || drawStatus == 'paid';
 }
 
 /// A numbered ticket: its number was drawn at random by the server and never changes.

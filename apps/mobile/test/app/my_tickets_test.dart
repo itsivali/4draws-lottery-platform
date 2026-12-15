@@ -56,4 +56,32 @@ void main() {
     expect(find.textContaining('drawn on Mon 14 Dec, 9:00'), findsOneWidget, reason: 'the weekly draw, after Sunday');
     expect(find.text('1 Oct – 31 Dec 2026'), findsOneWidget);
   });
+
+  testWidgets('a physical draw shows the ticket its draw-entry number, and no result before approval (ADR 0060)', (
+    t,
+  ) async {
+    final ticket = ticketJson(id: 'ticket-p', number: 'P4YS-1CAL-0001');
+    final draws = ticket['draws']! as List<Map<String, Object?>>;
+    draws[0] = {
+      ...draws[0],
+      'draw_status': 'conducted',
+      'draw_id': 'd-phys',
+      'selection_method': 'physical',
+      'entry_no': 1247,
+      'entry_ref': '001247',
+      'won': false,
+    };
+    await pumpApp(t, FakeBackend()..tickets.add(ticket), size: const Size(390, 2400));
+    await t.tap(find.text('Tickets').last);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(TextButton, 'My tickets'));
+    await t.pumpAndSettle();
+    expect(find.text('P4YS-1CAL-0001'), findsOneWidget);
+    expect(find.text('Entry 001247'), findsOneWidget, reason: 'the number on its slip, beside the ticket number');
+    expect(find.text('Drawn · results being approved'), findsOneWidget, reason: 'never "not a winner" before approval');
+    await t.tap(find.text('P4YS-1CAL-0001'));
+    await t.pumpAndSettle();
+    expect(find.text('Draw-entry number 001247 · on its printed slip in this draw'), findsOneWidget);
+    expect(find.textContaining('live by a presenter'), findsOneWidget);
+  });
 }

@@ -67,10 +67,14 @@ class HowItWorksScreen extends ConsumerWidget {
           'Prizes are paid to your M-Pesa number. Tax is withheld as the law requires.',
         ]),
         section(Icons.verified_rounded, 'Fair draws', [
-          'Before a draw, its list of tickets is sealed with a fingerprint and the company commits to a secret seed. The '
-              'winners come from that seed and a public randomness beacon (drand) published after the entries close.',
-          'Two officials sign each draw before the beacon is published and two approve the result. Anyone can recheck a '
-              'draw from its published certificate.',
+          'Before a draw, its list of entries is sealed with a fingerprint. Each ticket has a draw-entry number in every '
+              'draw it is in; you see it on the ticket.',
+          'In a physical draw, every entry is printed on its own numbered slip. The slips are counted, folded and mixed '
+              'in a drum, and a presenter draws them in front of witnesses. One official records the number called out '
+              'and a second checks it against the slip; the platform confirms it is an entry of that draw.',
+          'In a digital draw, the winners come from a secret company seed and a public randomness beacon (drand) '
+              'published after the entries close.',
+          'Two officials approve every result before it is published, and anyone can recheck a draw from its certificate.',
         ]),
         section(Icons.badge_rounded, 'Who can buy tickets', [
           'You must be 18 or older and verify your Kenyan national ID. Your number is confirmed by your first M-Pesa top-up.',
