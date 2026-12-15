@@ -330,11 +330,19 @@ func (s *Service) Register(ctx context.Context, drawID string, rq RegisterQuery)
 	}
 	out := RegisterPage{Entries: []RegisterEntry{}, Frozen: d.Status != "open"}
 	// both bounded before narrowing: the cursor comes from a query string
-	limit := int32(min(max(rq.Limit, 1), 500)) + 1
-	after := int32(min(max(rq.After, 0), MaxEntryNo))
+	after := rq.After
+	if after < 0 || after > MaxEntryNo {
+		after = 0
+	}
+	size := rq.Limit
+	if size < 1 || size > 500 {
+		size = 100
+	}
+	limit := int32(size) + 1
+	cursor := int32(after)
 	if d.Status == "open" {
 		rows, err := q.RegisterOpen(ctx, store.RegisterOpenParams{DrawType: d.DrawType, PeriodStart: d.PeriodStart, EntryNo: entryNo,
-			TicketNumber: ticket, Status: status, After: after, MaxRows: limit})
+			TicketNumber: ticket, Status: status, After: cursor, MaxRows: limit})
 		if err != nil {
 			return RegisterPage{}, err
 		}
@@ -352,7 +360,7 @@ func (s *Service) Register(ctx context.Context, drawID string, rq RegisterQuery)
 		if m, err := q.ManifestOf(ctx, d.ID); err == nil {
 			width = int(m.NumberWidth)
 		}
-		rows, err := q.RegisterFrozen(ctx, store.RegisterFrozenParams{DrawID: d.ID, EntryNo: entryNo, TicketNumber: ticket, After: after, MaxRows: limit})
+		rows, err := q.RegisterFrozen(ctx, store.RegisterFrozenParams{DrawID: d.ID, EntryNo: entryNo, TicketNumber: ticket, After: cursor, MaxRows: limit})
 		if err != nil {
 			return RegisterPage{}, err
 		}
