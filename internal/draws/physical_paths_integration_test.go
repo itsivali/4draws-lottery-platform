@@ -264,10 +264,17 @@ func TestPhysical_DrawNowInSandboxFreezesAPhysicalDrawWithoutARound(t *testing.T
 	ctx := context.Background()
 	e := physicalSetup(t)
 	e.clk.Set(nairobi(2026, 12, 14, 12, 0))
+	if up := must(e.svc.Upcoming(ctx))(t); up[0].DrawID != "" || up[0].SelectionMethod != draws.MethodPhysical {
+		t.Fatalf("before the first ticket the feed must say the draw will be physical: %+v", up[0])
+	}
 	e.buy(t, e.player(t, 500), 1)
 	d := must(e.svc.FreezeEarly(ctx))(t)
 	if d.Status != "frozen" || d.SelectionMethod != draws.MethodPhysical || d.RoundAt != nil || d.SeedCommit != "" {
 		t.Fatalf("early physical freeze %+v", d)
+	}
+	// the upcoming feed then shows tomorrow's daily draw, which the next tickets enter
+	if up := must(e.svc.Upcoming(ctx))(t); up[0].PeriodStart != "2026-12-15" || up[0].DrawID == d.ID {
+		t.Fatalf("upcoming after an early draw %+v", up[0])
 	}
 	if m := must(e.svc.VerifyManifest(ctx, d.ID, alice))(t); !m.Verified || m.EntryCount != 1 {
 		t.Fatalf("manifest %+v", m)

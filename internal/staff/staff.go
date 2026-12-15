@@ -399,7 +399,7 @@ func (s *Service) SignInWithPassword(ctx context.Context, email, pw string) (Ses
 		if !m.Active {
 			return ErrDisabled
 		}
-		member := Member{ID: m.ID, Name: m.Name, Email: m.Email, Roles: roles(m.Roles), MustChangePassword: m.MustChangePassword}
+		member := Member{ID: m.ID, Name: m.Name, Email: m.Email, Roles: roles(m.Roles), MustChangePassword: m.MustChangePassword, HasPassword: true} // signed in with one
 		if len(member.Roles) == 0 {
 			return ErrNoRole
 		}

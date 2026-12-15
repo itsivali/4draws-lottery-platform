@@ -134,10 +134,11 @@ func (s *Service) board(ctx context.Context, tx pgx.Tx, drawType string, trim bo
 		}
 	}
 	b := Board{DrawType: drawType, PeriodStart: start.Format(time.DateOnly), PeriodEnd: end.Format(time.DateOnly), Entries: []Entry{}, Prizes: []Prize{}}
-	b.SelectionMethod = draws.MethodDrand
 	if d, err := q.LiveDraw(ctx, store.LiveDrawParams{DrawType: drawType, PeriodStart: start}); err == nil {
 		b.DrawID, b.SelectionMethod = d.ID, d.SelectionMethod
 	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return Board{}, nil, err
+	} else if b.SelectionMethod, err = q.MethodInForce(ctx, drawType); err != nil { // not open yet: the method it will take
 		return Board{}, nil, err
 	}
 	if b.Sandbox, err = s.sandbox(ctx, tx); err != nil {

@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { PhysicalPanel } from './components/physical/PhysicalPanel'
+import { RafflePage } from './pages/Raffle'
 import { DrawDisplayPage } from './pages/DrawDisplay'
 import { DrawRoomPage } from './pages/DrawRoom'
 import { StaffPage } from './pages/Staff'
@@ -163,5 +164,29 @@ describe('the public display', () => {
     expect(screen.getByText('Confirming the number drawn…')).toBeInTheDocument()
     expect(screen.getByText('PRACTICE DRAW · NOT A REAL RESULT')).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+})
+
+describe('the raffle page with several draws in progress', () => {
+  it('lists each one and opens the one the official picks', async () => {
+    const user = userEvent.setup()
+    const base = { draw_type: 'daily' as const, freeze_at: '', entries: 6, drand_round_at: null, signoffs: [], results: [], voided_reason: null, pool_base_kes: 100,
+      prize_fund_kes: 80, company_share_kes: 20, entry_list_hash: 'a'.repeat(64), seed_commit: null, drand_round: null, certificate_hash: null }
+    const drand = { ...base, id: 'd-old', period_start: '2026-12-15', period_end: '2026-12-15', status: 'frozen' as const, selection_method: 'drand' as const, reference: 'DLY-20261215', drand_round_at: '2026-12-16T06:00:00Z' }
+    const physical = { ...base, id, period_start: '2026-12-16', period_end: '2026-12-16', status: 'signed' as const, selection_method: 'physical' as const, reference: 'DLY-20261216' }
+    renderSignedIn(<RafflePage />, {
+      roles: ['staff', 'draw_official'],
+      route: (_m, url) => {
+        if (url.pathname === '/v1/staff/draws') return { status: 200, body: { draws: [physical, drand], next_before: null } }
+        if (url.pathname === '/v1/staff/physical/methods') return { status: 200, body: { current: { daily: 'physical', weekly: 'drand', monthly: 'drand', quarterly: 'drand' }, history: [] } }
+        if (url.pathname === '/v1/staff/raffle/daily') return { status: 200, body: { draw_type: 'daily', period_start: '2026-12-17', period_end: '2026-12-17', tickets: 0, players: 0, entries: [], jackpot_kes: 0, prizes: [], sandbox: true, selection_method: 'physical' } }
+        if (url.pathname === `/v1/staff/physical/draws/${id}`) return { status: 200, body: state({}, { status: 'signed', reference: 'DLY-20261216' }) }
+        return { status: 404, body: {} }
+      },
+    })
+    const group = await screen.findByRole('group', { name: 'daily draws in progress' })
+    expect(within(group).getByRole('button', { name: /DLY-20261215 · digital · closed/ })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(within(group).getByRole('button', { name: /DLY-20261216 · physical · authorised/ }))
+    expect(await screen.findByRole('link', { name: /Open the draw room/ })).toHaveAttribute('href', `/raffle/room/${id}`)
   })
 })
