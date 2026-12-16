@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.5.0...v1.6.0) (2026-12-16)
+
+
+### Features
+
+* **tickets:** an official raffle ticket — its number, when it was bought, what it gave each jackpot and its four draw entries ([#52](https://github.com/itsivali/4draws-lottery-platform/issues/52)) ([370b224](https://github.com/itsivali/4draws-lottery-platform/commit/370b224fc9bed40eadb18f11fa370be0f5c8a48e))
+
 ## [1.5.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.4.0...v1.5.0) (2026-12-15)
 
 
