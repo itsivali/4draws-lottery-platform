@@ -47,6 +47,7 @@ dependencies:
   fetch_client: ^1.2.1
   webview_flutter: ^4.14.1
   web: ^1.1.2
+  timezone: ^0.11.2
 
 dev_dependencies:
   flutter_test:

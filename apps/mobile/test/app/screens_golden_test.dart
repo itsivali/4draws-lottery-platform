@@ -76,7 +76,7 @@ void main() {
     await tapVisible(t, find.widgetWithText(FilledButton, 'Buy 2 tickets · KES 100'));
     await t.pumpAndSettle();
     await t.tap(find.widgetWithText(FilledButton, 'Buy for KES 100'));
-    await pumpUntilFound(t, find.text('Your 2 tickets are in the draws'));
+    await pumpUntilFound(t, find.text('2 tickets bought'));
     await shot(t, 'tickets_phone_bought');
   });
 

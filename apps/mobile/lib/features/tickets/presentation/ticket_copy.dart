@@ -121,16 +121,44 @@ String drawDayText(Participation p) {
   return p.physical ? 'from ${formatDay(d)}, live by a presenter' : '${formatDay(d)}, 9:00';
 }
 
-/// A participation's draw-entry number, for a tile: "Entry 001247".
-String? entryLabel(Participation p) => p.entryRef == null ? null : 'Entry ${p.entryRef}';
+/// A draw's raffle-number label on a ticket: "DAILY RAFFLE".
+String raffleLabel(DrawType t) => '${drawTypeShort(t).toUpperCase()} RAFFLE';
 
-/// In place of a draw-entry number not given yet: a digital draw numbers its entries when they close; none is
-/// invented before then.
-const entryPending = 'Entry no. pending';
+/// Under a raffle number: what the number is for in that draw.
+String raffleNumberNote(Participation p) =>
+    p.physical ? 'Printed on a slip and called in the live draw' : 'Your entry number in the digital draw';
+
+/// In place of a raffle number not given yet: a digital draw numbers its entries when they close; none is invented
+/// before then.
+const entryPending = 'Entry number pending';
+
+/// Why a raffle number is still pending.
+const entryPendingNote = 'Number assigned when entries close';
 
 /// Whether a draw-entry number is still to come: the draw has not closed its entries. (A closed draw without one, from
 /// before draw-entry numbers, shows none rather than "pending".)
 bool entryAwaited(Participation p) => p.entryRef == null && const {'scheduled', 'open'}.contains(p.drawStatus);
+
+/// A ticket's four participations in draw order (daily, weekly, monthly, quarterly), whatever order the server sent.
+List<Participation> drawsInOrder(Ticket t) => [...t.draws]..sort((a, b) => a.type.index.compareTo(b.type.index));
+
+/// A raffle number read out digit by digit, with its draw: "Daily raffle number 0 0 0 1 8 4".
+String raffleSemantics(Participation p) => p.entryRef == null
+    ? '${drawTypeShort(p.type)} raffle number pending. $entryPendingNote'
+    : '${drawTypeShort(p.type)} raffle number ${p.entryRef!.split('').join(' ')}';
+
+/// The ticket's state as a whole, from its draws' states on the server: refunded, won, in play, results pending (a
+/// draw is drawn but its result not yet approved) or completed.
+(StatusTone, IconData, String) ticketState(Ticket t) {
+  if (t.refunded) return (StatusTone.neutral, Icons.undo_rounded, 'Refunded');
+  if (t.wonKes > 0) return (StatusTone.success, Icons.emoji_events_rounded, 'Won ${formatKes(t.wonKes)}');
+  final s = t.draws.map((p) => p.drawStatus).toSet();
+  if (s.any(const {'scheduled', 'open', 'frozen', 'signed', 'voided'}.contains)) {
+    return (StatusTone.pending, Icons.hourglass_top_rounded, 'In play');
+  }
+  if (s.contains('conducted')) return (StatusTone.pending, Icons.fact_check_outlined, 'Results pending');
+  return (StatusTone.neutral, Icons.check_rounded, 'Completed');
+}
 
 /// Where a ticket stands in one draw, as an icon, a tone and a few words for a tile.
 (StatusTone, IconData, String) participationTile(Participation p) {
@@ -174,3 +202,21 @@ String drawTypeShort(DrawType t) => switch (t) {
     _ => (StatusTone.neutral, p.drawStatus),
   };
 }
+
+/// The Tickets page's introduction: what one ticket is.
+const fourDrawsTitle = 'One ticket. Four draws. Four raffle numbers.';
+const fourDrawsBody =
+    'Every ticket gives you one entry into each of the four draws. Each draw has its own raffle number.';
+
+/// Whether any of these (not refunded) tickets is an entry in the draw of this type and period.
+bool holdsEntry(Iterable<Ticket> tickets, DrawType type, DateTime periodStart) => tickets.any(
+  (t) =>
+      !t.refunded &&
+      t.draws.any(
+        (p) =>
+            p.type == type &&
+            p.periodStart.year == periodStart.year &&
+            p.periodStart.month == periodStart.month &&
+            p.periodStart.day == periodStart.day,
+      ),
+);

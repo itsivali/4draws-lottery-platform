@@ -45,9 +45,8 @@ class TicketDetailScreen extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.only(bottom: Space.md),
                       child: Text(
-                        'The raffle ticket number above is yours for good. In each draw the ticket also has a '
-                        'draw-entry number of its own: in a physical draw, that number (never the raffle ticket number) '
-                        'is printed on an anonymous slip and called out if it is drawn.',
+                        'Each raffle number above belongs to one draw. In a live draw it is printed on an anonymous '
+                        'slip and called out if that slip is drawn. The Unique Ticket Number is never called.',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),
@@ -137,13 +136,13 @@ class _DrawRow extends StatelessWidget {
                   if (p.entryRef != null)
                     Text(
                       p.physical
-                          ? 'Draw-entry number ${p.entryRef} · on its printed slip in this draw'
-                          : 'Draw-entry number ${p.entryRef}',
+                          ? 'Raffle number ${p.entryRef} · on its printed slip in this draw'
+                          : 'Raffle number ${p.entryRef}',
                       style: t.bodySmall?.copyWith(fontWeight: FontWeight.w700),
                     )
                   else if (!refunded && entryAwaited(p))
                     Text(
-                      'Draw-entry number pending · given when entries close',
+                      '$entryPending · ${entryPendingNote.toLowerCase()}',
                       style: t.bodySmall?.copyWith(color: c.inkMuted),
                     ),
                   if (!refunded) Text(when, style: t.bodySmall?.copyWith(color: c.inkMuted)),

@@ -210,8 +210,19 @@ Map<String, Object?> problemJson(int status, String slug, String title, [String?
 /// Three tickets, oldest first (the fake answers newest first): one whose four draws are all done, one that won its
 /// daily draw and is still in the other three, and one bought today and in play.
 List<Map<String, Object?>> sampleTickets() {
-  Map<String, Object?> draw(String type, String start, String end, String status, {int? prize}) => {
+  Map<String, Object?> draw(
+    String type,
+    String start,
+    String end,
+    String status, {
+    int? prize,
+    String? ref,
+    bool physical = false,
+  }) => {
     'draw_type': type,
+    'entry_no': ?(ref == null ? null : int.parse(ref)),
+    'entry_ref': ?ref,
+    'selection_method': physical ? 'physical' : 'drand',
     'period_start': start,
     'period_end': end,
     'draw_status': status,
@@ -241,22 +252,22 @@ List<Map<String, Object?>> sampleTickets() {
   };
   return [
     ticket('t1', '3HZE-1T8V-PMA4', '2026-09-28T20:40:00+03:00', '2026-09-28', [
-      draw('daily', '2026-09-28', '2026-09-28', 'paid'),
-      draw('weekly', '2026-09-28', '2026-10-04', 'paid'),
-      draw('monthly', '2026-09-01', '2026-09-30', 'paid'),
-      draw('quarterly', '2026-07-01', '2026-09-30', 'paid'),
+      draw('daily', '2026-09-28', '2026-09-28', 'paid', ref: '000412'),
+      draw('weekly', '2026-09-28', '2026-10-04', 'paid', ref: '001093'),
+      draw('monthly', '2026-09-01', '2026-09-30', 'paid', ref: '004210'),
+      draw('quarterly', '2026-07-01', '2026-09-30', 'paid', ref: '012881'),
     ]),
     ticket('t2', 'R0W9-DM57-Q066', '2026-12-10T09:12:00+03:00', '2026-12-10', [
-      draw('daily', '2026-12-10', '2026-12-10', 'approved', prize: 188),
+      draw('daily', '2026-12-10', '2026-12-10', 'approved', prize: 188, ref: '000077'),
       draw('weekly', '2026-12-07', '2026-12-13', 'open'),
-      draw('monthly', '2026-12-01', '2026-12-31', 'open'),
-      draw('quarterly', '2026-10-01', '2026-12-31', 'open'),
+      draw('monthly', '2026-12-01', '2026-12-31', 'open', ref: '000331', physical: true),
+      draw('quarterly', '2026-10-01', '2026-12-31', 'open', ref: '002904', physical: true),
     ], contributions: contributionsJson(daily: 14, weekly: 11, monthly: 8, quarterly: 7)),
     ticket('t3', 'K7QM-W2ZD-9XHT', '2026-12-11T14:58:00+03:00', '2026-12-11', [
-      draw('daily', '2026-12-11', '2026-12-11', 'open'),
+      draw('daily', '2026-12-11', '2026-12-11', 'open', ref: '000184', physical: true),
       draw('weekly', '2026-12-07', '2026-12-13', 'open'),
-      draw('monthly', '2026-12-01', '2026-12-31', 'open'),
-      draw('quarterly', '2026-10-01', '2026-12-31', 'open'),
+      draw('monthly', '2026-12-01', '2026-12-31', 'open', ref: '000332', physical: true),
+      draw('quarterly', '2026-10-01', '2026-12-31', 'open', ref: '002905', physical: true),
     ], contributions: contributionsJson()),
   ];
 }

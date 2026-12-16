@@ -64,3 +64,9 @@ The owner asked for every ticket to read as an official raffle ticket. What chan
   documented cut-over like the one above.
 
 Players never see the layout; the number is printed as it is.
+
+## Addendum (2026-12-16): called the Unique Ticket Number
+The player apps now label the ticket number **Unique Ticket Number** and show it below the ticket's four raffle
+numbers (ADR 0060 addendum of the same day): it identifies the ticket for good and is used to look it up or verify
+it, never as a draw number. The stored `ticket_number`, its format, checksum, hidden date and hour, generator and
+collision handling are unchanged; no number was regenerated.

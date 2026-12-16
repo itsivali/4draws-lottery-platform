@@ -67,8 +67,9 @@ class HowItWorksScreen extends ConsumerWidget {
           'Prizes are paid to your M-Pesa number. Tax is withheld as the law requires.',
         ]),
         section(Icons.verified_rounded, 'Fair draws', [
-          'Before a draw, its list of entries is sealed with a fingerprint. Each ticket has a draw-entry number in every '
-              'draw it is in; you see it on the ticket.',
+          'Before a draw, its list of entries is sealed with a fingerprint. Each ticket has its own raffle number in '
+              'each of its four draws, shown on the ticket under the name of the draw; the presenter calls only the '
+              'number of the draw being held. Your Unique Ticket Number is never called.',
           'In a physical draw, every entry is printed on its own numbered slip. The slips are counted, folded and mixed '
               'in a drum, and a presenter draws them in front of witnesses. One official records the number called out '
               'and a second checks it against the slip; the platform confirms it is an entry of that draw.',

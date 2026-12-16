@@ -53,18 +53,34 @@ void main() {
     final h = await pumpApp(t, backend);
     await goToTickets(t);
     expect(find.text('KES 50 a ticket'), findsOneWidget);
-    expect(find.text('KES 420,000'), findsOneWidget, reason: 'the four jackpots are shown as the server reports them');
-    expect(find.textContaining('+KES 5 a ticket'), findsOneWidget, reason: 'what each ticket adds to a jackpot');
+    // what a ticket is, in one card: no money on it, and none of the jackpots' balances on this page
+    expect(find.text('One ticket. Four draws. Four raffle numbers.'), findsOneWidget);
+    expect(find.text('Four jackpots, one ticket'), findsNothing, reason: 'the indigo jackpot panel is gone');
+    expect(find.text('KES 420,000'), findsNothing, reason: 'jackpot balances are on the Draws page');
+    expect(find.textContaining('+KES 5 a ticket'), findsNothing);
     expect(find.textContaining('Charity'), findsNothing, reason: 'players see only what goes into the jackpots');
+    expect(find.text('No entry yet'), findsNWidgets(4), reason: 'no ticket yet in any of the four draws');
     await buyOne(t);
-    await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+    await pumpUntilFound(t, find.text('Ticket bought'));
     final number = FakeBackend.numberFor(1);
     expect(find.text(number), findsWidgets);
-    expect(find.textContaining('Paid KES 50 · balance now KES 950'), findsOneWidget);
+    expect(find.textContaining('Paid KES 50 from your wallet · balance now KES 950'), findsOneWidget);
     expect(backend.tickets, hasLength(1));
     expect(backend.balance, 950);
     expect(h.haptics.events, [HapticEvent.confirmed]);
+    expect(find.text('YOUR FOUR RAFFLE NUMBERS'), findsOneWidget, reason: 'the confirmation is the full ticket');
+    expect(find.text('UNIQUE TICKET NUMBER'), findsOneWidget);
+    expect(find.text('Your ticket is in the draws'), findsNothing, reason: 'no big green panel');
     await t.pumpAndSettle();
+    expect(find.text("You're in"), findsNWidgets(4), reason: 'the new ticket is an entry in all four draws');
+
+    // the jackpots, with what each ticket adds, are on the Draws page
+    await t.tap(find.text('Draws').last);
+    await t.pumpAndSettle();
+    expect(find.text('The jackpots now'), findsOneWidget);
+    expect(find.text('KES 420,000'), findsOneWidget, reason: 'the four jackpots are shown as the server reports them');
+    expect(find.textContaining('+KES 5 a ticket'), findsOneWidget, reason: 'what each ticket adds to a jackpot');
+    expect(find.textContaining('Charity'), findsNothing);
   });
 
   testWidgets('several tickets in one purchase, one charge', (t) async {
@@ -77,7 +93,7 @@ void main() {
     await tapVisible(t, find.widgetWithText(FilledButton, 'Buy 3 tickets · KES 150'));
     await t.pumpAndSettle();
     await t.tap(find.widgetWithText(FilledButton, 'Buy for KES 150'));
-    await pumpUntilFound(t, find.text('Your 3 tickets are in the draws'));
+    await pumpUntilFound(t, find.text('3 tickets bought'));
     expect(backend.countPurchaseRequests(), 1);
     expect(backend.balance, 850);
     expect(backend.tickets.map((t) => t['ticket_number']).toSet(), hasLength(3), reason: 'every number is different');
@@ -90,7 +106,7 @@ void main() {
     await goToTickets(t);
     await buyOne(t);
     await pumpUntilFound(t, find.text("We're checking whether your purchase went through"));
-    await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+    await pumpUntilFound(t, find.text('Ticket bought'));
     expect(find.textContaining('confirmed this after the connection dropped'), findsOneWidget);
     expect(backend.tickets, hasLength(1));
     expect(backend.balance, 950);
@@ -363,7 +379,7 @@ void main() {
     await pumpApp(t, backend);
     await goToTickets(t);
     await buyOne(t);
-    await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+    await pumpUntilFound(t, find.text('Ticket bought'));
     await t.pumpAndSettle();
     expect(find.textContaining('You have played for'), findsNothing);
 
@@ -404,9 +420,9 @@ void main() {
     await pumpApp(t, backend);
     await goToTickets(t);
     await buyOne(t);
-    await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+    await pumpUntilFound(t, find.text('Ticket bought'));
     await t.pumpAndSettle();
-    await tapVisible(t, find.widgetWithText(OutlinedButton, 'My tickets'));
+    await tapVisible(t, find.widgetWithText(TextButton, 'All my tickets'));
     await t.pumpAndSettle();
     final number = FakeBackend.numberFor(1);
     expect(find.text(number), findsWidgets);
@@ -741,7 +757,7 @@ void main() {
     final h = await pumpApp(t, FakeBackend(), hapticsOn: false);
     await goToTickets(t);
     await buyOne(t);
-    await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+    await pumpUntilFound(t, find.text('Ticket bought'));
     expect(h.haptics.events, isEmpty);
     await t.pumpAndSettle();
   });

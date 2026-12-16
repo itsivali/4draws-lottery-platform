@@ -11,9 +11,11 @@ import '../../../core/widgets/inline_banner.dart';
 import '../../../core/widgets/list_row.dart';
 import '../../../core/widgets/motion.dart';
 import '../../../core/widgets/status_pill.dart';
+import '../../tickets/application/tickets_providers.dart';
 import '../application/draws_providers.dart';
 import '../domain/draw_models.dart';
 import 'draw_copy.dart';
+import 'jackpots_panel.dart';
 
 class DrawsScreen extends ConsumerStatefulWidget {
   const DrawsScreen({super.key});
@@ -28,11 +30,19 @@ class _DrawsScreenState extends ConsumerState<DrawsScreen> {
   @override
   Widget build(BuildContext context) {
     final draws = ref.watch(drawsProvider);
+    final jackpots = ref.watch(jackpotsProvider);
     final t = Theme.of(context).textTheme;
     return PageScaffold(
       title: 'Draws',
-      onRefresh: () => ref.refresh(drawsProvider.future),
+      onRefresh: () => Future.wait([ref.refresh(drawsProvider.future), ref.refresh(jackpotsProvider.future)]),
       children: [
+        // the jackpots' balances live here (the Tickets page shows the player's tickets and their raffle numbers)
+        AsyncView(
+          value: jackpots,
+          what: 'the jackpots',
+          onRetry: () => ref.invalidate(jackpotsProvider),
+          data: (list) => list.isEmpty ? const SizedBox.shrink() : JackpotsPanel(jackpots: list),
+        ),
         Text(
           'Every ticket is one entry in the draw of the day, week, month and quarter it was bought in (Nairobi time). '
           'Winners are drawn in front of two officials, by a presenter from printed slips or from a public randomness '

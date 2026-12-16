@@ -40,27 +40,40 @@ class PurchaseStatusPanel extends StatelessWidget {
         busy: true,
         children: const [],
       ),
-      PurchaseStage.confirmed => _Panel(
+      // no big panel: a short line that the purchase went through, then the tickets the server issued
+      PurchaseStage.confirmed => Column(
         key: ValueKey('confirmed-${flow.result!.id}'),
-        icon: Icons.check_circle_rounded,
-        tone: c.success,
-        title: flow.result!.quantity == 1
-            ? 'Your ticket is in the draws'
-            : 'Your ${flow.result!.quantity} tickets are in the draws',
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Each ticket is one entry in today’s, this week’s, this month’s and this quarter’s draw. Its raffle ticket '
-            'number was issued by our server and will not change.',
-            style: t.bodyMedium,
-          ),
-          if (flow.recovered) ...[
-            const SizedBox(height: Space.sm),
-            Text(
-              'We confirmed this after the connection dropped. You were charged once.',
-              style: t.bodySmall?.copyWith(color: c.pending),
+          Semantics(
+            liveRegion: true,
+            container: true,
+            child: Row(
+              children: [
+                ExcludeSemantics(child: Icon(Icons.check_circle_rounded, size: 20, color: c.success)),
+                const SizedBox(width: Space.sm),
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      flow.result!.quantity == 1 ? 'Ticket bought' : '${flow.result!.quantity} tickets bought',
+                      style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                TextButton(onPressed: onDone, child: const Text('Done')),
+              ],
             ),
-          ],
-          const SizedBox(height: Space.md),
+          ),
+          if (flow.recovered)
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.sm),
+              child: Text(
+                'We confirmed this after the connection dropped. You were charged once.',
+                style: t.bodySmall?.copyWith(color: c.pending),
+              ),
+            ),
+          const SizedBox(height: Space.xs),
           PurchasedTickets(
             tickets: flow.result!.tickets,
             entries: flow.result!.entryCounts,
@@ -68,16 +81,12 @@ class PurchaseStatusPanel extends StatelessWidget {
           ),
           const SizedBox(height: Space.sm),
           Text(
-            'Paid ${formatKes(flow.result!.totalKes)} · balance now ${formatKes(flow.result!.balanceKes)}',
-            style: t.bodySmall,
+            'Paid ${formatKes(flow.result!.totalKes)} from your wallet · balance now ${formatKes(flow.result!.balanceKes)}',
+            style: t.bodySmall?.copyWith(color: c.inkMuted),
           ),
-          const SizedBox(height: Space.sm),
-          Wrap(
-            spacing: Space.sm,
-            children: [
-              OutlinedButton(onPressed: () => context.go('/tickets/mine'), child: const Text('My tickets')),
-              TextButton(onPressed: onDone, child: const Text('Done')),
-            ],
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(onPressed: () => context.go('/tickets/mine'), child: const Text('All my tickets')),
           ),
         ],
       ),
