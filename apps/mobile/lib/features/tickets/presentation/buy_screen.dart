@@ -13,12 +13,12 @@ import '../../../core/widgets/busy_button.dart';
 import '../../../core/widgets/confirm_sheet.dart';
 import '../../../core/widgets/content_frame.dart';
 import '../../../core/widgets/failure_text.dart';
-import '../../../core/widgets/hero_card.dart';
 import '../../../core/widgets/inline_banner.dart';
 import '../../../core/widgets/skeleton.dart';
 import '../../../core/widgets/status_pill.dart';
 import '../../account/application/account_providers.dart';
 import '../../account/domain/account_models.dart';
+import '../../draws/domain/draw_models.dart';
 import '../../wallet/application/money_flows.dart';
 import '../../wallet/application/settlement_flow.dart';
 import '../../wallet/application/wallet_providers.dart';
@@ -31,13 +31,13 @@ import '../application/purchase_controller.dart';
 import '../application/tickets_providers.dart';
 import '../domain/purchase_eligibility.dart';
 import '../domain/ticket_models.dart';
-import 'jackpot_growth.dart';
 import 'purchase_status_panel.dart';
 import 'ticket_copy.dart';
 import 'widgets/purchased_tickets.dart';
 import 'widgets/ticket_stub.dart';
 
-/// Buying numbered tickets (ADR 0043): the four jackpots, the price, how many, and the tickets once issued.
+/// The Tickets page (ADR 0043): what one ticket is (four draws, four raffle numbers), the player's latest tickets with
+/// their numbers, buying (wallet or M-Pesa) and the tickets once issued. The jackpots' money is on the Draws page.
 class BuyTicketsScreen extends ConsumerStatefulWidget {
   const BuyTicketsScreen({super.key});
 
@@ -289,12 +289,7 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    AsyncView(
-                      value: jackpots,
-                      what: 'the jackpots',
-                      onRetry: () => ref.invalidate(jackpotsProvider),
-                      data: (list) => _Jackpots(jackpots: list),
-                    ),
+                    _FourDraws(jackpots: jackpots.value, tickets: mine.value?.tickets),
                     const SizedBox(height: Space.lg),
                     PurchaseStatusPanel(
                       flow: flow,
@@ -313,36 +308,25 @@ class _BuyTicketsScreenState extends ConsumerState<BuyTicketsScreen> {
                             _MpesaPurchaseStatus(flow: mpesa.flow),
                             const SizedBox(height: Space.lg),
                           ],
+                          // the player's own tickets before anything else to read; while a purchase's result is on
+                          // screen it shows the new tickets, so the list waits until it is dismissed
+                          AsyncView(
+                            value: mine,
+                            what: 'your tickets',
+                            onRetry: () => ref.invalidate(myTicketsProvider),
+                            data: (page) =>
+                                page.tickets.isEmpty ||
+                                    flow.stage == PurchaseStage.confirmed ||
+                                    s.stage != SettlementStage.ready
+                                ? const SizedBox.shrink()
+                                : Padding(
+                                    padding: const EdgeInsets.only(bottom: Space.lg),
+                                    child: _LatestTickets(page: page),
+                                  ),
+                          ),
                           buyCard(),
                         ],
                       ),
-                    ),
-                    const SizedBox(height: Space.lg),
-                    AsyncView(
-                      value: mine,
-                      what: 'your tickets',
-                      onRetry: () => ref.invalidate(myTicketsProvider),
-                      data: (page) => page.tickets.isEmpty
-                          ? const SizedBox.shrink()
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Semantics(header: true, child: Text('Your latest tickets', style: t.titleMedium)),
-                                const SizedBox(height: Space.sm),
-                                for (final ticket in page.tickets.take(3)) ...[
-                                  TicketStub(
-                                    ticket: ticket,
-                                    compact: true,
-                                    onTap: () => context.go('/tickets/${ticket.id}'),
-                                  ),
-                                  const SizedBox(height: Space.sm),
-                                ],
-                                TextButton(
-                                  onPressed: () => context.go('/tickets/mine'),
-                                  child: const Text('All my tickets'),
-                                ),
-                              ],
-                            ),
                     ),
                     const SizedBox(height: Space.lg),
                     const _HowTicketsWork(),
@@ -374,8 +358,7 @@ class _MpesaPurchaseStatus extends StatelessWidget {
       TopUpStatus.credited when o?.status == TicketOrderStatus.bought => (
         StatusTone.success,
         n == 1 ? 'Ticket bought' : '$n tickets bought',
-        "Paid $paid with M-Pesa. ${n == 1 ? 'Your ticket is' : 'Each ticket is'} in today's, this week's, this "
-            "month's and this quarter's draw.",
+        'Paid $paid with M-Pesa. ${n == 1 ? 'Its four raffle numbers are below.' : 'Each ticket has its own four raffle numbers.'}',
       ),
       TopUpStatus.credited => (
         StatusTone.warning,
@@ -441,54 +424,157 @@ class _MpesaPurchaseStatus extends StatelessWidget {
   );
 }
 
-/// The four jackpots, each with when its current draw closes.
-class _Jackpots extends StatelessWidget {
-  const _Jackpots({required this.jackpots});
+/// One ticket, four draws, four raffle numbers: a compact, neutral card that names the four draws, when each closes,
+/// and whether the player holds an entry in it. No money: the jackpots are on the Draws page.
+class _FourDraws extends StatelessWidget {
+  const _FourDraws({required this.jackpots, required this.tickets});
 
-  final List<Jackpot> jackpots;
+  /// The current draws (for when each closes); null while loading or on an error, when the card shows the names only.
+  final List<Jackpot>? jackpots;
+
+  /// The player's latest tickets (for whether they hold an entry); null while loading.
+  final List<Ticket>? tickets;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = context.colors;
-    return HeroCard(
+    return Container(
+      padding: const EdgeInsets.all(Space.lg),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(Radii.card),
+        border: Border.all(color: c.border),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Four jackpots, one ticket', style: t.titleMedium?.copyWith(color: c.onHero)),
-          const SizedBox(height: Space.md),
-          Wrap(
-            spacing: Space.lg,
-            runSpacing: Space.md,
-            children: [
-              for (final j in jackpots)
-                SizedBox(
-                  width: 140,
-                  child: MergeSemantics(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(drawTypeShort(j.type), style: t.labelMedium?.copyWith(color: c.onHeroMuted)),
-                        Text(
-                          formatKes(j.jackpotKes),
-                          style: t.titleLarge?.copyWith(color: c.onHero, fontWeight: FontWeight.w700),
-                        ),
-                        Text(
-                          jackpotSubline(j, formatEat(j.closesAt)),
-                          style: t.bodySmall?.copyWith(color: c.onHeroMuted),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
+          Semantics(
+            header: true,
+            child: Text(fourDrawsTitle, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
           ),
-          if (addsToAll(jackpots)) ...[
-            const SizedBox(height: Space.md),
-            Text(everyTicketAdds, style: t.bodySmall?.copyWith(color: c.onHeroMuted)),
-          ],
+          const SizedBox(height: Space.xs),
+          Text(fourDrawsBody, style: t.bodySmall?.copyWith(color: c.inkMuted)),
+          const SizedBox(height: Space.md),
+          LayoutBuilder(
+            builder: (context, box) {
+              final scale = MediaQuery.textScalerOf(context).scale(1);
+              final across = box.maxWidth / scale >= 560 ? 4 : 2;
+              final width = (box.maxWidth - Space.sm * (across - 1)) / across;
+              return Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.sm,
+                children: [
+                  for (final type in DrawType.values)
+                    SizedBox(
+                      width: width,
+                      child: _DrawChip(
+                        type: type,
+                        jackpot: jackpots?.where((j) => j.type == type).firstOrNull,
+                        tickets: tickets,
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         ],
       ),
+    );
+  }
+}
+
+/// One draw on the four-draw card: its name, when its entries close, and whether the player is in it.
+class _DrawChip extends StatelessWidget {
+  const _DrawChip({required this.type, required this.jackpot, required this.tickets});
+
+  final DrawType type;
+  final Jackpot? jackpot;
+  final List<Ticket>? tickets;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = context.colors;
+    final j = jackpot;
+    final entered = j != null && tickets != null && holdsEntry(tickets!, type, j.periodStart);
+    return MergeSemantics(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
+        decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.md)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              drawTypeShort(type),
+              style: t.labelLarge?.copyWith(fontWeight: FontWeight.w700, color: c.primary),
+            ),
+            if (j != null)
+              Text('Closes ${formatEatDayTime(j.closesAt)}', style: t.bodySmall?.copyWith(color: c.inkMuted)),
+            if (j != null && tickets != null)
+              Row(
+                children: [
+                  Icon(
+                    entered ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                    size: 14,
+                    color: entered ? c.success : c.inkMuted,
+                  ),
+                  const SizedBox(width: Space.xs),
+                  Flexible(
+                    child: Text(
+                      entered ? "You're in" : 'No entry yet',
+                      style: t.labelSmall?.copyWith(
+                        color: entered ? c.success : c.inkMuted,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The player's latest tickets, each with its four raffle numbers, and the way to all of them.
+class _LatestTickets extends StatelessWidget {
+  const _LatestTickets({required this.page});
+
+  final TicketPage page;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final shown = page.tickets.take(3).toList();
+    final inPlay = page.tickets.where(stillInPlay).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Semantics(header: true, child: Text('Your latest tickets', style: t.titleMedium)),
+            ),
+            if (inPlay > 0)
+              StatusPill(
+                tone: StatusTone.pending,
+                compact: true,
+                label: page.nextBefore == null ? '$inPlay in play' : '$inPlay+ in play',
+              ),
+          ],
+        ),
+        const SizedBox(height: Space.sm),
+        for (final ticket in shown) ...[
+          TicketStub(ticket: ticket, compact: true, onTap: () => context.go('/tickets/${ticket.id}')),
+          const SizedBox(height: Space.sm),
+        ],
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(onPressed: () => context.go('/tickets/mine'), child: const Text('All my tickets')),
+        ),
+      ],
     );
   }
 }
@@ -520,21 +606,25 @@ class _HowTicketsWork extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           point(
-            Icons.confirmation_number_outlined,
-            'Each ticket has its own number, drawn at random by our server. It never changes.',
-          ),
-          point(
             Icons.event_repeat_rounded,
-            "Each ticket is one entry in today's, this week's, this month's and this quarter's draw (Nairobi time). Winning one draw does not take it out of the others.",
+            "Each ticket is one entry in today's, this week's, this month's and this quarter's draw (Nairobi time). "
+            'Winning one draw does not take it out of the others.',
           ),
           point(
-            Icons.savings_outlined,
-            'Part of every ticket grows the four jackpots. Each draw pays most of its jackpot to three winners.',
+            Icons.pin_outlined,
+            'In each draw the ticket has its own raffle number: four different numbers. In a live draw the presenter '
+            'calls the number on the slip drawn, so listen for the number of that draw.',
+            strong: true,
+          ),
+          point(
+            Icons.confirmation_number_outlined,
+            'The Unique Ticket Number identifies the ticket for good, for looking it up or verifying it. It is never '
+            'called in a draw.',
           ),
           point(
             Icons.verified_outlined,
-            'Every ticket has a draw-entry number in each of its draws. Draws are run in front of two officials, and every result is approved by two before it is published.',
-            strong: true,
+            'Draws are run in front of two officials, and every result is approved by two before it is published. '
+            'The jackpots are on the Draws page.',
           ),
           Align(
             alignment: Alignment.centerLeft,

@@ -28,14 +28,18 @@ Everything below happens in the back office under **Raffle → Live draw**, on t
 5. An admin sets the draw type to **physical** (Raffle → "New … draws" → Change), with a reason. It applies to draws
    that **open** afterwards: switch after a freeze, before the next period's first ticket. A draw already open
    finishes with its own method.
+   For every ticket to carry four *different* raffle numbers, set all four draw types to physical; each takes effect
+   at its own next period (daily the next day, weekly the next Monday, monthly the 1st, quarterly the next quarter).
+   Until then a drand draw's number is given at its freeze and may equal one of the ticket's physical numbers.
 
 ## The procedure
 
 ### Entries
 1. **Sales close** at midnight Nairobi after the period's last day. Tickets paid from then on enter the next period.
 2. **Entries freeze** a few minutes later (the worker, or *Close the draw* on the Raffle page's drand view is not
-   used for physical draws: the freeze is automatic). Each paid ticket keeps the entry number it was given at
-   payment; refunded tickets leave gaps. The manifest's SHA-256 is recorded.
+   used for physical draws: the freeze is automatic). Each paid ticket keeps the entry number (the player's
+   "raffle number" for this draw) it was given at payment; refunded tickets leave gaps, and so do numbers skipped so
+   that one ticket's raffle numbers all differ (ADR 0060 addendum 2026-12-16): a gap is never an error. The manifest's SHA-256 is recorded.
 3. **Verify the manifest**: *Preparation → Official manifest → Recompute and verify*. The server rebuilds it from the
    stored entries and compares. If it reports **DID NOT MATCH**, stop: do not print; call the engineers (incident).
    Optionally *Download* the manifest file and keep it with the draw's evidence (it names player ids: keep it private).

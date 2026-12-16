@@ -26,7 +26,8 @@ type AllocateEntryNosParams struct {
 }
 
 // takes n draw-entry numbers of a period atomically (the counter's row lock orders concurrent purchases): the
-// numbers are last_no - n + 1 .. last_no, never handed out again
+// numbers are last_no - n + 1 .. last_no, never handed out again; a number in that range that no participation takes
+// (skipped so that one ticket's numbers all differ, tickets.PlanEntryNos) stays unused for good
 func (q *Queries) AllocateEntryNos(ctx context.Context, arg AllocateEntryNosParams) (int32, error) {
 	row := q.db.QueryRow(ctx, allocateEntryNos, arg.DrawType, arg.PeriodStart, arg.N)
 	var last_no int32
@@ -428,6 +429,26 @@ func (q *Queries) LiveDrawStatus(ctx context.Context, arg LiveDrawStatusParams) 
 	return i, err
 }
 
+const lockEntryCounter = `-- name: LockEntryCounter :one
+SELECT last_no FROM draws.entry_counters
+WHERE draw_type = $1 AND period_start = $2
+FOR UPDATE
+`
+
+type LockEntryCounterParams struct {
+	DrawType    string
+	PeriodStart time.Time
+}
+
+// a period's last number handed out, its row locked until the purchase commits or rolls back: concurrent purchases
+// of the same period wait here, in the fixed order of the draw types
+func (q *Queries) LockEntryCounter(ctx context.Context, arg LockEntryCounterParams) (int32, error) {
+	row := q.db.QueryRow(ctx, lockEntryCounter, arg.DrawType, arg.PeriodStart)
+	var last_no int32
+	err := row.Scan(&last_no)
+	return last_no, err
+}
+
 const lockTicket = `-- name: LockTicket :one
 SELECT id FROM tickets.tickets WHERE id = $1 FOR UPDATE
 `
@@ -498,6 +519,23 @@ func (q *Queries) MpesaOrders(ctx context.Context, arg MpesaOrdersParams) ([]Tic
 		return nil, err
 	}
 	return items, nil
+}
+
+const openEntryCounter = `-- name: OpenEntryCounter :exec
+INSERT INTO draws.entry_counters (draw_type, period_start, last_no)
+VALUES ($1, $2, 0)
+ON CONFLICT (draw_type, period_start) DO NOTHING
+`
+
+type OpenEntryCounterParams struct {
+	DrawType    string
+	PeriodStart time.Time
+}
+
+// makes sure a period's counter exists (at 0, nothing handed out) so that LockEntryCounter can lock it
+func (q *Queries) OpenEntryCounter(ctx context.Context, arg OpenEntryCounterParams) error {
+	_, err := q.db.Exec(ctx, openEntryCounter, arg.DrawType, arg.PeriodStart)
+	return err
 }
 
 const purchaseByKey = `-- name: PurchaseByKey :one

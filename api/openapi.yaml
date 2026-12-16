@@ -6174,7 +6174,7 @@ components:
         entry_no: { type: integer }
         entry_ref:
           type: string
-          description: "The draw-entry number as printed on the slip, zero-padded (000123). Not the ticket number. A physical draw's is given at payment; a drand draw's at its freeze."
+          description: "The ticket's raffle number in this one draw, as printed on the slip and called by the presenter, zero-padded (000123); absent while a drand draw's entries are open. Not the ticket number (the Unique Ticket Number). A physical draw's is given at payment, and a ticket's physical numbers all differ from each other (ADR 0060 addendum 2026-12-16); a drand draw's at its freeze."
         won: { type: boolean, description: "A physical draw's prizes show only once two officials have approved them." }
         prize_rank: { type: integer }
         prize_kes: { type: integer }

@@ -433,31 +433,52 @@ func (s *Service) buyTx(ctx context.Context, tx pgx.Tx, userID string, quantity 
 		if err != nil {
 			return err
 		}
-		// a physical draw's entry numbers, taken atomically for the whole purchase: never reused, never reassigned
-		entryNos := map[string]int32{}
-		for _, p := range periods {
+		// a physical draw's entry numbers, taken atomically for the whole purchase: never reused, never reassigned, and
+		// the numbers on one ticket all different (PlanEntryNos). Each period's counter is locked (in the fixed order of
+		// the draw types) before any is moved, so the plan is made against the numbers this purchase really gets.
+		var physical []int
+		var last []int32
+		for i, p := range periods {
 			if !p.physical {
 				continue
 			}
-			last, err := q.AllocateEntryNos(ctx, store.AllocateEntryNosParams{DrawType: p.typ, PeriodStart: p.start, N: int32(quantity)}) //nolint:gosec // at most 100
+			if err := q.OpenEntryCounter(ctx, store.OpenEntryCounterParams{DrawType: p.typ, PeriodStart: p.start}); err != nil {
+				return err
+			}
+			l, err := q.LockEntryCounter(ctx, store.LockEntryCounterParams{DrawType: p.typ, PeriodStart: p.start})
 			if err != nil {
 				return err
 			}
-			entryNos[p.typ] = last - int32(quantity) + 1 //nolint:gosec // at most 100
+			physical, last = append(physical, i), append(last, l)
+		}
+		plan, newLast, err := PlanEntryNos(last, quantity)
+		if err != nil {
+			return err
+		}
+		column := make(map[int]int, len(physical)) // period index → its column in plan
+		for j, i := range physical {
+			p := periods[i]
+			got, err := q.AllocateEntryNos(ctx, store.AllocateEntryNosParams{DrawType: p.typ, PeriodStart: p.start, N: newLast[j] - last[j]})
+			if err != nil {
+				return err
+			}
+			if got != newLast[j] { // the row is locked: anything else is a bug, and the purchase rolls back
+				return fmt.Errorf("tickets: %s entry counter moved to %d, planned %d", p.typ, got, newLast[j])
+			}
+			column[i] = j
 		}
 		numbers := make([]string, 0, quantity)
-		for range quantity {
+		for k := range quantity {
 			id, number, err := s.issue(ctx, q, store.InsertRaffleTicketParams{UserID: userID, PurchaseID: purchaseID, ConfigID: cfg.ID,
 				PriceKes: cfg.PriceKES, PurchaseDate: day, CreatedAt: now})
 			if err != nil {
 				return err
 			}
 			numbers = append(numbers, number)
-			for _, p := range periods {
+			for i, p := range periods {
 				var entryNo pgtype.Int4
 				if p.physical {
-					entryNo = pgtype.Int4{Int32: entryNos[p.typ], Valid: true}
-					entryNos[p.typ]++
+					entryNo = pgtype.Int4{Int32: plan[k][column[i]], Valid: true}
 				}
 				if err := q.InsertTicketDraw(ctx, store.InsertTicketDrawParams{TicketID: id, DrawType: p.typ, PeriodStart: p.start, PeriodEnd: p.end,
 					EntryNo: entryNo}); err != nil {

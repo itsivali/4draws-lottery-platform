@@ -71,3 +71,9 @@ String formatEatStamp(DateTime instant) {
   final t = _eat(instant);
   return '${_days[t.weekday - 1]} ${t.day} ${_months[t.month - 1]} ${t.year} · ${formatEatClock(instant)}';
 }
+
+/// Short, with the Nairobi weekday: "Tue 27 Oct, 00:00".
+String formatEatDayTime(DateTime instant) {
+  final t = _eat(instant);
+  return '${_days[t.weekday - 1]} ${t.day} ${_months[t.month - 1]}, ${_two(t.hour)}:${_two(t.minute)}';
+}

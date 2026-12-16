@@ -49,34 +49,105 @@ Future<void> pumpIn(WidgetTester t, Widget child, {Size size = const Size(390, 1
   await t.pumpAndSettle();
 }
 
+/// A ticket whose four draws are all physical, numbered at payment (as the server sends them, out of order).
+Ticket physicalTicket({String number = '119S-E1TE-2CRB', String id = 'ticket-1', List<String>? refs}) {
+  final r = refs ?? ['000184', '001297', '000053', '001527'];
+  final json = ticketJson(id: id, number: number);
+  json['purchased_at'] = '2026-12-16T16:48:00Z';
+  json['purchase_date'] = '2026-12-16';
+  final draws = [...(json['draws']! as List<Map<String, Object?>>)];
+  for (final (i, d) in draws.indexed) {
+    draws[i] = {...d, 'selection_method': 'physical', 'entry_no': int.parse(r[i]), 'entry_ref': r[i]};
+  }
+  json['draws'] = draws.reversed.toList();
+  return Ticket.fromJson(JsonObject(json));
+}
+
 void main() {
   setUpAll(loadAppFonts);
 
-  testWidgets('the full ticket: its raffle number, when it was bought in Nairobi time, its price, what it gave each '
-      'jackpot and its four draw entries', (t) async {
-    await pumpIn(t, TicketStub(ticket: wednesdayTicket(contributions: contributionsJson())));
-    expect(find.text('RAFFLE TICKET NUMBER'), findsOneWidget);
-    expect(find.text('7K2M-9P4X-3D8Q'), findsOneWidget, reason: 'the whole number, never cut');
-    expect(find.text('PURCHASED'), findsOneWidget);
-    expect(find.text('Wednesday, 16 December 2026'), findsOneWidget, reason: "the Nairobi day's weekday");
-    expect(find.text('3:34 PM EAT'), findsOneWidget, reason: '12:34 UTC is 15:34 in Nairobi');
-    expect(find.text('KES 50'), findsOneWidget);
-    expect(find.text('JACKPOT CONTRIBUTIONS FROM THIS TICKET'), findsOneWidget);
-    for (final (draw, kes) in [('Daily', 5), ('Weekly', 3), ('Monthly', 2), ('Quarterly', 1)]) {
-      expect(find.text('KES $kes'), findsOneWidget, reason: '$draw jackpot');
-      expect(find.text(draw), findsNWidgets(2), reason: 'a contribution and a draw entry');
+  testWidgets('the full ticket leads with its four raffle numbers, then its Unique Ticket Number, when it was bought, '
+      'its price and, last and small, what it gave each jackpot', (t) async {
+    await pumpIn(t, TicketStub(ticket: physicalTicket()));
+    expect(find.text('4DRAWS RAFFLE TICKET'), findsOneWidget);
+    expect(find.bySemanticsLabel('Ticket status: In play'), findsOneWidget);
+    expect(find.text('YOUR FOUR RAFFLE NUMBERS'), findsOneWidget);
+    expect(find.text('These are the numbers used in their respective draws.'), findsOneWidget);
+    final labels = ['DAILY RAFFLE', 'WEEKLY RAFFLE', 'MONTHLY RAFFLE', 'QUARTERLY RAFFLE'];
+    final refs = ['000184', '001297', '000053', '001527'];
+    for (final (i, label) in labels.indexed) {
+      expect(find.text(label), findsOneWidget);
+      expect(find.text(refs[i]), findsOneWidget, reason: 'the whole number, leading zeros kept');
+      // each number sits in its own draw's block, under that draw's name
+      final block = find.ancestor(of: find.text(refs[i]), matching: find.byType(Container)).first;
+      expect(
+        find.descendant(of: block, matching: find.text(label)),
+        findsOneWidget,
+        reason: refs[i],
+      );
     }
-    expect(find.text('4 DRAW ENTRIES'), findsOneWidget);
-    expect(find.text('Entry 004281'), findsOneWidget, reason: 'the draw-entry number given');
-    expect(find.text('Entry no. pending'), findsNWidgets(3), reason: 'none invented for the other three');
+    // in draw order, whatever order the server sent: daily above (or left of) weekly, monthly, quarterly
+    final daily = t.getTopLeft(find.text('000184')), quarterly = t.getTopLeft(find.text('001527'));
+    expect(daily.dy < quarterly.dy || (daily.dy == quarterly.dy && daily.dx < quarterly.dx), isTrue);
+    expect(find.text('Printed on a slip and called in the live draw'), findsNWidgets(4));
+    for (final d in ['daily', 'weekly', 'monthly', 'quarterly']) {
+      expect(find.byTooltip('Copy $d raffle number'), findsOneWidget);
+    }
+    expect(find.bySemanticsLabel(RegExp('^Daily raffle number 0 0 0 1 8 4')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^Weekly raffle number 0 0 1 2 9 7')), findsOneWidget);
+
+    // the permanent number: below the four, whole, copyable, and said not to be a draw number
+    expect(find.text('UNIQUE TICKET NUMBER'), findsOneWidget);
+    expect(find.text('119S-E1TE-2CRB'), findsOneWidget);
+    expect(find.textContaining('It is not used as a draw number.'), findsOneWidget);
+    expect(find.byTooltip('Copy unique ticket number'), findsOneWidget);
+    expect(find.bySemanticsLabel('Unique ticket number 1 1 9 S   E 1 T E   2 C R B'), findsOneWidget);
+    expect(t.getTopLeft(find.text('UNIQUE TICKET NUMBER')).dy, greaterThan(t.getTopLeft(find.text('001527')).dy));
+
+    // bought 16:48 UTC = 7:48 PM in Nairobi, whatever the device's zone
+    expect(find.text('PURCHASED'), findsOneWidget);
+    expect(find.text('Wednesday, 16 December 2026'), findsOneWidget);
+    expect(find.text('7:48 PM EAT'), findsOneWidget);
+    expect(find.text('TICKET PRICE'), findsOneWidget);
+    expect(find.text('KES 50'), findsOneWidget);
+
+    // the contributions: secondary, below the purchase, as "+KES n"
+    expect(find.text('THIS TICKET CONTRIBUTES TO THE JACKPOTS'), findsOneWidget);
+    for (final (draw, kes) in [('Daily', 5), ('Weekly', 3), ('Monthly', 2), ('Quarterly', 1)]) {
+      expect(find.text('$draw: +KES $kes'), findsOneWidget);
+    }
+    expect(
+      t.getTopLeft(find.text('THIS TICKET CONTRIBUTES TO THE JACKPOTS')).dy,
+      greaterThan(t.getTopLeft(find.text('PURCHASED')).dy),
+    );
+    final numberSize = t.getSize(find.text('000184')).height;
+    expect(t.getSize(find.text('Daily: +KES 5')).height, lessThan(numberSize), reason: 'the money is smaller');
+    expect(find.textContaining('Each raffle number belongs to its respective draw.'), findsOneWidget);
     expect(find.textContaining('does not guarantee a prize'), findsOneWidget);
     // nothing of the rest of the split
     for (final word in ['charity', 'Charity', 'operator', 'Operator', 'company', 'Company', '%']) {
       expect(find.textContaining(word), findsNothing, reason: word);
     }
-    expect(find.bySemanticsLabel('Raffle ticket number 7 K 2 M   9 P 4 X   3 D 8 Q'), findsOneWidget);
-    expect(find.bySemanticsLabel(RegExp('Draw-entry number 0 0 4 2 8 1')), findsOneWidget);
-    expect(find.byTooltip('Copy ticket number'), findsOneWidget);
+  });
+
+  testWidgets('a digital draw not yet numbered says so and invents nothing', (t) async {
+    await pumpIn(t, TicketStub(ticket: wednesdayTicket(contributions: contributionsJson())));
+    expect(find.text('004281'), findsOneWidget, reason: 'the physical daily draw numbered it at payment');
+    expect(find.text('Entry number pending'), findsNWidgets(3), reason: 'none invented for the other three');
+    expect(find.text('Number assigned when entries close'), findsNWidgets(3));
+    expect(find.byTooltip('Copy weekly raffle number'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('^Weekly raffle number pending')), findsOneWidget);
+    expect(find.text('7K2M-9P4X-3D8Q'), findsOneWidget);
+  });
+
+  testWidgets('a digital draw\'s number shows once its entries close, as the server stored it', (t) async {
+    final json = ticketJson();
+    final draws = [...(json['draws']! as List<Map<String, Object?>>)];
+    draws[1] = {...draws[1], 'draw_status': 'frozen', 'entry_no': 7, 'entry_ref': '000007'};
+    json['draws'] = draws;
+    await pumpIn(t, TicketStub(ticket: Ticket.fromJson(JsonObject(json))));
+    expect(find.text('000007'), findsOneWidget);
+    expect(find.text('Your entry number in the digital draw'), findsOneWidget);
   });
 
   testWidgets('a ticket from a server that does not send contributions still shows, without the jackpot figures', (
@@ -84,64 +155,118 @@ void main() {
   ) async {
     await pumpIn(t, TicketStub(ticket: wednesdayTicket()));
     expect(find.text('7K2M-9P4X-3D8Q'), findsOneWidget);
-    expect(find.text('JACKPOT CONTRIBUTIONS FROM THIS TICKET'), findsNothing);
-    expect(find.text('4 DRAW ENTRIES'), findsOneWidget);
+    expect(find.text('THIS TICKET CONTRIBUTES TO THE JACKPOTS'), findsNothing);
+    expect(find.text('YOUR FOUR RAFFLE NUMBERS'), findsOneWidget);
   });
 
-  testWidgets('in a list the ticket is short: number, when bought and its draws', (t) async {
-    await pumpIn(t, TicketStub(ticket: wednesdayTicket(contributions: contributionsJson()), compact: true));
-    expect(find.text('7K2M-9P4X-3D8Q'), findsOneWidget);
-    expect(find.text('Wed 16 Dec 2026 · 3:34 PM EAT · KES 50'), findsOneWidget);
-    expect(find.text('4 DRAW ENTRIES'), findsOneWidget);
-    expect(find.text('JACKPOT CONTRIBUTIONS FROM THIS TICKET'), findsNothing);
+  testWidgets('refunded, won, results pending and completed tickets say so on the header', (t) async {
+    Ticket withStatuses(String status, {bool won = false, String ticketStatus = 'paid'}) {
+      final json = ticketJson();
+      json['status'] = ticketStatus;
+      json['draws'] = [
+        for (final (i, d) in (json['draws']! as List<Map<String, Object?>>).indexed)
+          {
+            ...d,
+            'draw_status': status,
+            if (won && i == 0) ...{'won': true, 'prize_rank': 1, 'prize_kes': 1250},
+          },
+      ];
+      return Ticket.fromJson(JsonObject(json));
+    }
+
+    for (final (ticket, label) in [
+      (withStatuses('open', ticketStatus: 'refunded'), 'Refunded'),
+      (withStatuses('approved', won: true), 'Won KES 1,250'),
+      (withStatuses('conducted'), 'Results pending'),
+      (withStatuses('approved'), 'Completed'),
+    ]) {
+      await pumpIn(t, TicketStub(ticket: ticket));
+      expect(find.bySemanticsLabel('Ticket status: $label'), findsOneWidget, reason: label);
+    }
   });
 
-  testWidgets('on a small phone at large text the ticket does not overflow', (t) async {
+  testWidgets('in a list the ticket is short: its state, four raffle numbers, Unique Ticket Number and when bought', (
+    t,
+  ) async {
+    await pumpIn(t, TicketStub(ticket: physicalTicket(), compact: true, onTap: () {}));
+    expect(find.text('RAFFLE NUMBERS'), findsOneWidget);
+    for (final (label, ref) in [
+      ('DAILY', '000184'),
+      ('WEEKLY', '001297'),
+      ('MONTHLY', '000053'),
+      ('QUARTERLY', '001527'),
+    ]) {
+      expect(find.text(label), findsOneWidget);
+      expect(find.text(ref), findsOneWidget);
+    }
+    expect(find.text('UNIQUE TICKET NUMBER'), findsOneWidget);
+    expect(find.text('119S-E1TE-2CRB'), findsOneWidget);
+    expect(find.text('Wed 16 Dec 2026 · 7:48 PM EAT · KES 50'), findsOneWidget);
+    expect(find.text('View ticket'), findsOneWidget);
+    expect(find.text('THIS TICKET CONTRIBUTES TO THE JACKPOTS'), findsNothing);
+    expect(t.getTopLeft(find.text('001527')).dy, lessThan(t.getTopLeft(find.text('119S-E1TE-2CRB')).dy));
+  });
+
+  testWidgets('on a small phone at large text, and on a wide screen, the ticket does not overflow', (t) async {
     for (final compact in [false, true]) {
-      await pumpIn(
-        t,
-        TicketStub(
-          ticket: wednesdayTicket(contributions: contributionsJson()),
-          compact: compact,
-        ),
-        size: const Size(320, 2400),
-        textScale: 1.6,
-      );
-      expect(t.takeException(), isNull);
-      expect(find.text('7K2M-9P4X-3D8Q'), findsOneWidget);
+      for (final (size, scale) in [
+        (const Size(320, 3200), 1.6),
+        (const Size(320, 2400), 1.0),
+        (const Size(1000, 1600), 1.0),
+      ]) {
+        await pumpIn(
+          t,
+          TicketStub(ticket: physicalTicket(), compact: compact),
+          size: size,
+          textScale: scale,
+        );
+        expect(t.takeException(), isNull, reason: '$size at $scale');
+        expect(find.text('119S-E1TE-2CRB'), findsOneWidget);
+        expect(find.text('001527'), findsOneWidget);
+      }
     }
   });
 
   testWidgets('one ticket bought shows as the full ticket', (t) async {
-    final ticket = wednesdayTicket(contributions: contributionsJson());
+    final ticket = physicalTicket();
     await pumpIn(t, PurchasedTickets(tickets: [ticket], entries: EntryCounts.of([ticket]), paidKes: 50));
-    expect(find.text('RAFFLE TICKET NUMBER'), findsOneWidget);
-    expect(find.text('JACKPOT CONTRIBUTIONS FROM THIS TICKET'), findsOneWidget);
+    expect(find.text('YOUR FOUR RAFFLE NUMBERS'), findsOneWidget);
+    expect(find.text('UNIQUE TICKET NUMBER'), findsOneWidget);
+    expect(find.text('THIS TICKET CONTRIBUTES TO THE JACKPOTS'), findsOneWidget);
     expect(find.text('Total draw participations'), findsNothing);
   });
 
-  testWidgets('three tickets bought: how many, what was paid, when, the entries in each draw and every number', (
-    t,
-  ) async {
-    final p = TicketPurchase.fromJson(
-      JsonObject(
-        purchaseJson(
-          tickets: [
-            ticketJson(id: 'a', number: 'AAAA-AAAA-AAA1'),
-            ticketJson(id: 'b', number: 'BBBB-BBBB-BBB2'),
-            ticketJson(id: 'c', number: 'CCCC-CCCC-CCC3'),
-          ],
-        ),
-      ),
-    );
-    await pumpIn(t, PurchasedTickets(tickets: p.tickets, entries: p.entryCounts, paidKes: p.totalKes));
+  testWidgets('three tickets bought: how many, what was paid, when, the entries in each draw, and each ticket with '
+      'its own four numbers', (t) async {
+    final tickets = [
+      physicalTicket(id: 'a', number: 'AAAA-AAAA-AAA1', refs: ['000184', '001297', '000053', '001527']),
+      physicalTicket(id: 'b', number: 'BBBB-BBBB-BBB2', refs: ['000185', '001298', '000054', '001528']),
+      physicalTicket(id: 'c', number: 'CCCC-CCCC-CCC3', refs: ['000186', '001299', '000055', '001529']),
+    ];
+    await pumpIn(t, PurchasedTickets(tickets: tickets, entries: EntryCounts.of(tickets), paidKes: 150));
     expect(find.text('3 tickets purchased'), findsOneWidget);
     expect(find.text('Paid KES 150'), findsOneWidget);
-    expect(find.text('Monday, 26 October 2026 · 10:00 AM EAT'), findsOneWidget);
+    expect(find.text('Wednesday, 16 December 2026 · 7:48 PM EAT'), findsOneWidget);
+    for (final d in ['Daily', 'Weekly', 'Monthly', 'Quarterly']) {
+      expect(find.text('$d raffle'), findsOneWidget);
+    }
     expect(find.text('3 entries'), findsNWidgets(4), reason: 'three in each of the four draws');
     expect(find.text('12'), findsOneWidget, reason: 'twelve participations in all');
-    for (final n in ['AAAA-AAAA-AAA1', 'BBBB-BBBB-BBB2', 'CCCC-CCCC-CCC3']) {
+    for (final (n, refs) in [
+      ('AAAA-AAAA-AAA1', ['000184', '001297', '000053', '001527']),
+      ('BBBB-BBBB-BBB2', ['000185', '001298', '000054', '001528']),
+      ('CCCC-CCCC-CCC3', ['000186', '001299', '000055', '001529']),
+    ]) {
       expect(find.text(n), findsOneWidget);
+      // each ticket's numbers are inside that ticket's own stub
+      final stub = find.ancestor(of: find.text(n), matching: find.byType(TicketStub));
+      for (final r in refs) {
+        expect(
+          find.descendant(of: stub, matching: find.text(r)),
+          findsOneWidget,
+          reason: '$n $r',
+        );
+      }
     }
     expect(find.textContaining('not a guaranteed prize'), findsOneWidget);
     await t.tap(find.text('BBBB-BBBB-BBB2'));

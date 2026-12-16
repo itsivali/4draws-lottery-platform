@@ -82,7 +82,7 @@ class PurchaseSummary extends StatelessWidget {
           Text('Paid ${formatKes(paidKes)}', style: t.bodyMedium),
           Text('${formatEatLongDate(purchasedAt)} · ${formatEatClock(purchasedAt)}', style: t.bodySmall),
           const SizedBox(height: Space.md),
-          ExcludeSemantics(child: Text('DRAW ENTRIES', style: label)),
+          ExcludeSemantics(child: Text('RAFFLE ENTRIES', style: label)),
           const SizedBox(height: Space.xs),
           for (final type in DrawType.values)
             MergeSemantics(
@@ -90,7 +90,7 @@ class PurchaseSummary extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: Space.xxs),
                 child: Row(
                   children: [
-                    Expanded(child: Text(drawTypeShort(type), style: t.bodyMedium)),
+                    Expanded(child: Text('${drawTypeShort(type)} raffle', style: t.bodyMedium)),
                     Text(
                       entries.of(type) == 1 ? '1 entry' : '${entries.of(type)} entries',
                       style: t.bodyMedium?.copyWith(
@@ -119,7 +119,8 @@ class PurchaseSummary extends StatelessWidget {
           ),
           const SizedBox(height: Space.sm),
           Text(
-            'Each ticket is one entry in each of the four draws. More tickets mean more entries, not a guaranteed prize.',
+            'Each ticket below has its own four raffle numbers, one for each draw. More tickets mean more entries, not a '
+            'guaranteed prize.',
             style: t.bodySmall?.copyWith(color: c.inkMuted),
           ),
         ],

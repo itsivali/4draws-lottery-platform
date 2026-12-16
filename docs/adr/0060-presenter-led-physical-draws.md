@@ -183,3 +183,48 @@ digital draw's entries are still open; none is invented). Three things stay dist
 - the **physical slip**: printed per eligible entry of one physical draw, anonymous as before: no name, phone number,
   payment reference or raffle ticket number.
 Nothing in slip printing, manifests, counting, approvals, entry numbering or selection changed.
+
+## Addendum (2026-12-16, later): four different raffle numbers on every ticket
+The owner asked that a ticket's four raffle numbers (its draw-entry numbers, now called **raffle numbers** in the
+apps) all differ, so that a player can never confuse the number of one draw with another's, while each draw keeps
+its own sequence.
+
+**Allocation (`tickets.PlanEntryNos`, in the purchase transaction).** For each physical period of the purchase, in the
+fixed order daily, weekly, monthly, quarterly, the purchase makes sure the period's `draws.entry_counters` row exists
+(`OpenEntryCounter`) and locks it (`LockEntryCounter`, `SELECT … FOR UPDATE`): concurrent purchases of a period wait
+there exactly as they waited on the old upsert, and always in the same order, so they cannot deadlock. Then, ticket by
+ticket and draw by draw in that order, a ticket takes its draw's next number; if that number is already one of the
+same ticket's earlier numbers it is **skipped** and the next taken. Each counter is then moved once
+(`AllocateEntryNos`) to its period's highest number, and the purchase checks that it landed where planned.
+- **Scope is unchanged:** a number is unique within its draw type and period (the unique index on
+  `ticket_draws (draw_type, period_start, entry_no)` is untouched), so per draw and per re-run. There is no global
+  counter: a draw's sequence depends only on its own sales, and on the same tickets' other numbers when they collide.
+- **A skipped number is never used.** The counter moves past it, so no later ticket (of this purchase or any other)
+  can take it; it is a gap in the draw's sequence, like a refunded ticket's number. Manifests, slips, print batches
+  and verifiers already work on the numbers actually held (first, last, count), not on 1..n, so nothing there changed.
+  Example: the first ticket ever bought with all four draws physical gets daily 000001, weekly 000002 (weekly 1
+  skipped), monthly 000003, quarterly 000004; the next ticket in those periods gets 000002, 000003, 000004, 000005.
+  Skips are rare after that: the daily counter restarts every day and the others keep climbing.
+- **Unchanged:** a failed or rolled-back purchase takes no number (counter moves and participation rows roll back
+  together); an idempotent replay or a repeated M-Pesa credit returns the original tickets and numbers and takes none;
+  a refund leaves its numbers unused; nothing is ever renumbered; append-only entries, manifests, hashes, slips,
+  reconciliation, two-official controls and selection are as before.
+- **Drand draws are outside the guarantee.** A drand draw still numbers its entries 1..n at its freeze (that list is
+  what the drand verifier hashes), so a drand number may equal one of the same ticket's physical numbers or another
+  drand draw's number. The guarantee is complete when all four draw types are physical. Switching is an admin action
+  per draw type and takes effect only for draws that open afterwards (the method is fixed when a draw opens); it is
+  an operational step, not part of this change.
+
+**What the presenter calls.** In a draw of one type, only that draw's raffle number: it is the number printed on the
+slip, held in the frozen manifest and shown on the player's ticket under that draw's name. The Unique Ticket Number
+(ADR 0059), the player, the phone number and the payment reference never appear on a slip.
+
+**Player apps (2026-12-16).** One ticket component (`ticket_stub.dart`) leads with the four raffle numbers, each
+under its draw's name (pending, never invented, while a drand draw's entries are open), then the Unique Ticket
+Number, the purchase time and price, and, small, the jackpot contributions. The Tickets page no longer shows the
+jackpots' balances (they are on the Draws page) or a large confirmation panel. See docs/architecture/player-ticket.md.
+
+Tests: `internal/tickets/entries_test.go` (the plan, including counters that would collide, exhaustion and 20,000
+random cases), `internal/tickets/four_numbers_integration_test.go` (rollback, replay, refund, repeated M-Pesa credit,
+concurrent buyers), `internal/draws/four_numbers_integration_test.go` (daily and weekly manifests and slips carry
+exactly the numbers the tickets show, and no ticket number).

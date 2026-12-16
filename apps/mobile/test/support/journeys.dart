@@ -28,7 +28,7 @@ Future<void> ticketJourney(WidgetTester t, {Size? size}) async {
   await tapVisible(t, find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'));
   await t.pumpAndSettle();
   await t.tap(find.widgetWithText(FilledButton, 'Buy for KES 50'));
-  await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+  await pumpUntilFound(t, find.text('Ticket bought'));
   await tapVisible(t, find.text('Done'));
   await t.pumpAndSettle();
 
@@ -42,7 +42,7 @@ Future<void> ticketJourney(WidgetTester t, {Size? size}) async {
   await t.tap(find.text('Home').last);
   await t.pump(const Duration(seconds: 2));
   await t.tap(find.text('Tickets').last);
-  await pumpUntilFound(t, find.text('Your ticket is in the draws'));
+  await pumpUntilFound(t, find.text('Ticket bought'));
   expect(backend.tickets, hasLength(2));
   expect(backend.balance, 200);
 

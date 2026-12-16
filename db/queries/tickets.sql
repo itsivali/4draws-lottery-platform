@@ -38,9 +38,23 @@ RETURNING id;
 INSERT INTO tickets.ticket_draws (ticket_id, draw_type, period_start, period_end, entry_no)
 VALUES (sqlc.arg(ticket_id), sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(period_end), sqlc.narg(entry_no));
 
+-- name: OpenEntryCounter :exec
+-- makes sure a period's counter exists (at 0, nothing handed out) so that LockEntryCounter can lock it
+INSERT INTO draws.entry_counters (draw_type, period_start, last_no)
+VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), 0)
+ON CONFLICT (draw_type, period_start) DO NOTHING;
+
+-- name: LockEntryCounter :one
+-- a period's last number handed out, its row locked until the purchase commits or rolls back: concurrent purchases
+-- of the same period wait here, in the fixed order of the draw types
+SELECT last_no FROM draws.entry_counters
+WHERE draw_type = sqlc.arg(draw_type) AND period_start = sqlc.arg(period_start)
+FOR UPDATE;
+
 -- name: AllocateEntryNos :one
 -- takes n draw-entry numbers of a period atomically (the counter's row lock orders concurrent purchases): the
--- numbers are last_no - n + 1 .. last_no, never handed out again
+-- numbers are last_no - n + 1 .. last_no, never handed out again; a number in that range that no participation takes
+-- (skipped so that one ticket's numbers all differ, tickets.PlanEntryNos) stays unused for good
 INSERT INTO draws.entry_counters AS c (draw_type, period_start, last_no)
 VALUES (sqlc.arg(draw_type), sqlc.arg(period_start), sqlc.arg(n)::int)
 ON CONFLICT (draw_type, period_start) DO UPDATE SET last_no = c.last_no + EXCLUDED.last_no

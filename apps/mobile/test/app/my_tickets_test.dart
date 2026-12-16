@@ -17,16 +17,19 @@ Future<void> openMyTickets(WidgetTester t) async {
 void main() {
   setUpAll(loadAppFonts);
 
-  testWidgets('My tickets sums up what is in play and won, and every ticket shows its four draws', (t) async {
+  testWidgets('My tickets sums up what is in play and won, and every ticket shows its four raffle numbers', (t) async {
     await openMyTickets(t);
     expect(find.text('3'), findsOneWidget, reason: 'three tickets');
     expect(find.text('2'), findsOneWidget, reason: 'two still in a draw');
     expect(find.text('KES 188'), findsOneWidget, reason: 'won so far');
-    for (final draw in ['Daily', 'Weekly', 'Monthly', 'Quarterly']) {
-      expect(find.text(draw), findsNWidgets(3), reason: 'each ticket names its $draw draw');
+    for (final draw in ['DAILY', 'WEEKLY', 'MONTHLY', 'QUARTERLY']) {
+      expect(find.text(draw), findsNWidgets(3), reason: 'each ticket names its $draw raffle number');
     }
-    expect(find.text('Q4 · Oct – Dec'), findsNWidgets(2));
-    expect(find.text('Won KES 188'), findsNWidgets(2), reason: 'on the band and on the daily draw');
+    expect(find.text('RAFFLE NUMBERS'), findsNWidgets(3));
+    expect(find.text('UNIQUE TICKET NUMBER'), findsNWidgets(3), reason: 'each with its own permanent number');
+    expect(find.text('View ticket'), findsNWidgets(3));
+    expect(find.text('Won KES 188'), findsOneWidget, reason: 'on the header');
+    expect(find.text('Won'), findsNWidgets(2), reason: 'the filter, and the daily raffle number that won');
     expect(find.text('Fri 11 Dec · 1 ticket'), findsOneWidget, reason: 'grouped by the day they were bought');
   });
 
@@ -44,7 +47,7 @@ void main() {
     await t.tap(find.widgetWithText(ChoiceChip, 'All drawn'));
     await t.pumpAndSettle();
     expect(find.text('3HZE-1T8V-PMA4'), findsOneWidget);
-    expect(find.text('Not a winner'), findsNWidgets(4));
+    expect(find.text('Completed'), findsOneWidget, reason: 'all four of its draws are drawn');
   });
 
   testWidgets('a ticket lists its four draws with their periods and when each is drawn', (t) async {
@@ -57,7 +60,7 @@ void main() {
     expect(find.text('1 Oct – 31 Dec 2026'), findsOneWidget);
   });
 
-  testWidgets('a physical draw shows the ticket its draw-entry number, and no result before approval (ADR 0060)', (
+  testWidgets('a physical draw shows the ticket its raffle number, and no result before approval (ADR 0060)', (
     t,
   ) async {
     final ticket = ticketJson(id: 'ticket-p', number: 'P4YS-1CAL-0001');
@@ -77,11 +80,12 @@ void main() {
     await t.tap(find.widgetWithText(TextButton, 'My tickets'));
     await t.pumpAndSettle();
     expect(find.text('P4YS-1CAL-0001'), findsOneWidget);
-    expect(find.text('Entry 001247'), findsOneWidget, reason: 'the number on its slip, beside the ticket number');
-    expect(find.text('Drawn · results being approved'), findsOneWidget, reason: 'never "not a winner" before approval');
+    expect(find.text('001247'), findsOneWidget, reason: 'the number on its slip, as the daily raffle number');
+    expect(find.textContaining('Not a winner'), findsNothing, reason: 'never "not a winner" before approval');
     await t.tap(find.text('P4YS-1CAL-0001'));
     await t.pumpAndSettle();
-    expect(find.text('Draw-entry number 001247 · on its printed slip in this draw'), findsOneWidget);
+    expect(find.text('Drawn · results being approved'), findsOneWidget, reason: 'never "not a winner" before approval');
+    expect(find.text('Raffle number 001247 · on its printed slip in this draw'), findsOneWidget);
     expect(find.textContaining('live by a presenter'), findsOneWidget);
   });
 }
