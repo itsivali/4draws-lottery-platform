@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.7.0...v1.8.0) (2026-12-16)
+
+
+### Features
+
+* **draws:** a physical draw can fall back to the digital pick, decided by two officials ([#56](https://github.com/itsivali/4draws-lottery-platform/issues/56)) ([e408e2f](https://github.com/itsivali/4draws-lottery-platform/commit/e408e2f7917e64dfd7e6fa4e72768db136ad8ff6))
+
 ## [1.7.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.6.0...v1.7.0) (2026-12-16)
 
 
