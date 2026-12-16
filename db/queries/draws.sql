@@ -202,11 +202,21 @@ WHERE p.draw_type = sqlc.arg(draw_type) AND p.period_start = sqlc.arg(period_sta
 ORDER BY p.entry_no NULLS FIRST, t.id;
 
 -- name: FreezePhysical :exec
+-- the sealed seed, its commitment and the drand round are the digital fallback's (ADR 0061): unused unless two
+-- officials fall back before the round
 UPDATE draws.draws
    SET status = 'frozen', entry_list_hash = sqlc.arg(entry_list_hash), frozen_at = sqlc.arg(at), updated_at = sqlc.arg(at),
        pool_rule_id = sqlc.arg(pool_rule_id), pool_base_kes = sqlc.arg(pool_base_kes), prize_fund_kes = sqlc.arg(prize_fund_kes),
-       company_share_kes = sqlc.arg(company_share_kes)
+       company_share_kes = sqlc.arg(company_share_kes), seed_commit = sqlc.arg(seed_commit), seed_enc = sqlc.arg(seed_enc),
+       beacon_round = sqlc.arg(beacon_round)
  WHERE id = sqlc.arg(id) AND status = 'open' AND selection_method = 'physical';
+
+-- name: SetFallback :exec
+-- two officials have fallen back to the digital pick: the draw is signed, to be drawn from its round (ADR 0061)
+UPDATE draws.draws
+   SET status = 'signed', fallback_at = sqlc.arg(at), fallback_reason = sqlc.arg(reason), updated_at = sqlc.arg(at)
+ WHERE id = sqlc.arg(id) AND status = 'frozen' AND selection_method = 'physical' AND fallback_at IS NULL
+   AND seed_commit IS NOT NULL;
 
 -- name: ManifestEntries :many
 -- a frozen draw's entries with what the manifest hashes, in entry order

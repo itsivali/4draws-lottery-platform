@@ -170,7 +170,15 @@ func (s *Service) reconcileDraw(ctx context.Context, q *store.Queries, d store.D
 				r.flag("physical_records", d.ID, c.Check+": "+c.Detail)
 			}
 		}
-		return s.reconcileFigures(ctx, q, d, js, r)
+		if err := s.reconcileFigures(ctx, q, d, js, r); err != nil || !FellBack(d) {
+			return err
+		}
+		// drawn digitally from the manifest (ADR 0061): its certificate recomputes like a digital draw's
+		users, numbers := make([]string, len(entries)), make([]string, len(entries))
+		for i, e := range entries {
+			users[i], numbers[i] = e.UserID, e.TicketNumber
+		}
+		return s.reconcileCertificate(ctx, q, d, r, entries, users, numbers)
 	}
 	h := sha256.New()
 	users := make([]string, len(entries))
@@ -284,6 +292,9 @@ func (s *Service) reconcileCertificate(ctx context.Context, q *store.Queries, d 
 		r.flag("beacon_invalid", d.ID, err.Error())
 	}
 	wins, err := recompute(d.ID, cert, seed, users, numbers)
+	if err == nil && FellBack(d) {
+		wins = atEntryNumbers(wins, entryNos(entries))
+	}
 	switch {
 	case errors.Is(err, errNotReproducible):
 		r.flag("winners_not_reproducible", d.ID, err.Error())

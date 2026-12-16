@@ -330,6 +330,12 @@ func (s *Service) CancelPhysical(ctx context.Context, drawID, reason, operator s
 const PhysicalCertificateVersion = "physical/v1"
 
 // PhysicalStatement says what the certificate proves and what it does not.
+// FallbackStatement is a fallen-back physical draw's statement (ADR 0061).
+const FallbackStatement = "This draw was to be drawn by a presenter from printed slips. Its ceremony could not go ahead, so two " +
+	"draw officials, before its drand round and before any slip was drawn, had the server draw it instead: the winners " +
+	"were picked from the frozen manifest's entries with the company seed committed at the freeze and the public drand " +
+	"round fixed then, exactly as a digital draw is, and approved by two officials."
+
 const PhysicalStatement = "The winners of this draw were selected by a presenter who drew printed slips, one for each entry of the " +
 	"frozen manifest, from a drum; two officials recorded and confirmed each number drawn, and the platform checked it against the " +
 	"manifest. This certificate lets anyone check that the digital records agree: the manifest hash, the print batch, each " +
@@ -701,6 +707,30 @@ func (s *Service) verifyTx(ctx context.Context, q *store.Queries, drawID string)
 	}
 	check("manifest hash recomputes", ok, "recorded "+m.ManifestHash+", computed "+hash)
 	check("manifest entry count", n == int(m.EntryCount), "recorded "+strconv.Itoa(int(m.EntryCount))+", stored entries "+strconv.Itoa(n))
+	if FellBack(d) {
+		// drawn digitally from the manifest (ADR 0061): no slip may have been drawn, two officials decided it before the
+		// round; the certificate recomputes like a digital draw's (reconcileCertificate)
+		v.Statement = FallbackStatement
+		signs, err := q.Signoffs(ctx, d.ID)
+		if err != nil {
+			return Verification{}, err
+		}
+		officials := map[string]bool{}
+		for _, so := range signs {
+			if so.Step == "fallback" {
+				officials[so.Official] = true
+			}
+		}
+		check("fallback decided by two different officials", len(officials) >= Officials, strconv.Itoa(len(officials))+" official(s)")
+		check("fallback decided before the drand round", d.FallbackAt.Before(s.roundTime(d)), "")
+		check("certificate is the manifest's", d.EntryListHash != nil && *d.EntryListHash == m.ManifestHash, "")
+		sels, err := q.Selections(ctx, d.ID)
+		if err != nil {
+			return Verification{}, err
+		}
+		check("no slip was drawn", len(sels) == 0, strconv.Itoa(len(sels))+" selection(s) recorded")
+		return finish(v), nil
+	}
 	sess, err := q.SessionOf(ctx, d.ID)
 	hasSession := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

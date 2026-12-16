@@ -615,8 +615,9 @@ const freezePhysical = `-- name: FreezePhysical :exec
 UPDATE draws.draws
    SET status = 'frozen', entry_list_hash = $1, frozen_at = $2, updated_at = $2,
        pool_rule_id = $3, pool_base_kes = $4, prize_fund_kes = $5,
-       company_share_kes = $6
- WHERE id = $7 AND status = 'open' AND selection_method = 'physical'
+       company_share_kes = $6, seed_commit = $7, seed_enc = $8,
+       beacon_round = $9
+ WHERE id = $10 AND status = 'open' AND selection_method = 'physical'
 `
 
 type FreezePhysicalParams struct {
@@ -626,9 +627,14 @@ type FreezePhysicalParams struct {
 	PoolBaseKes     *int64
 	PrizeFundKes    *int64
 	CompanyShareKes *int64
+	SeedCommit      *string
+	SeedEnc         []byte
+	BeaconRound     *int64
 	ID              string
 }
 
+// the sealed seed, its commitment and the drand round are the digital fallback's (ADR 0061): unused unless two
+// officials fall back before the round
 func (q *Queries) FreezePhysical(ctx context.Context, arg FreezePhysicalParams) error {
 	_, err := q.db.Exec(ctx, freezePhysical,
 		arg.EntryListHash,
@@ -637,13 +643,16 @@ func (q *Queries) FreezePhysical(ctx context.Context, arg FreezePhysicalParams) 
 		arg.PoolBaseKes,
 		arg.PrizeFundKes,
 		arg.CompanyShareKes,
+		arg.SeedCommit,
+		arg.SeedEnc,
+		arg.BeaconRound,
 		arg.ID,
 	)
 	return err
 }
 
 const getDraw = `-- name: GetDraw :one
-SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes, selection_method FROM draws.draws WHERE id = $1
+SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes, selection_method, fallback_at, fallback_reason FROM draws.draws WHERE id = $1
 `
 
 func (q *Queries) GetDraw(ctx context.Context, id string) (DrawsDraw, error) {
@@ -673,6 +682,8 @@ func (q *Queries) GetDraw(ctx context.Context, id string) (DrawsDraw, error) {
 		&i.PrizeFundKes,
 		&i.CompanyShareKes,
 		&i.SelectionMethod,
+		&i.FallbackAt,
+		&i.FallbackReason,
 	)
 	return i, err
 }
@@ -1310,7 +1321,7 @@ func (q *Queries) ListPoolRules(ctx context.Context) ([]DrawsPoolRule, error) {
 }
 
 const liveDraw = `-- name: LiveDraw :one
-SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes, selection_method FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided'
+SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes, selection_method, fallback_at, fallback_reason FROM draws.draws WHERE draw_type = $1 AND period_start = $2 AND status <> 'voided'
 `
 
 type LiveDrawParams struct {
@@ -1346,12 +1357,14 @@ func (q *Queries) LiveDraw(ctx context.Context, arg LiveDrawParams) (DrawsDraw, 
 		&i.PrizeFundKes,
 		&i.CompanyShareKes,
 		&i.SelectionMethod,
+		&i.FallbackAt,
+		&i.FallbackReason,
 	)
 	return i, err
 }
 
 const lockDraw = `-- name: LockDraw :one
-SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes, selection_method FROM draws.draws WHERE id = $1 FOR UPDATE
+SELECT id, draw_type, period_start, period_end, status, seed_commit, seed_enc, revealed_seed, beacon_round, beacon_value, entry_list_hash, certificate_json, certificate_hash, frozen_at, voided_reason, rerun_of, created_at, updated_at, pool_rule_id, pool_base_kes, prize_fund_kes, company_share_kes, selection_method, fallback_at, fallback_reason FROM draws.draws WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockDraw(ctx context.Context, id string) (DrawsDraw, error) {
@@ -1381,6 +1394,8 @@ func (q *Queries) LockDraw(ctx context.Context, id string) (DrawsDraw, error) {
 		&i.PrizeFundKes,
 		&i.CompanyShareKes,
 		&i.SelectionMethod,
+		&i.FallbackAt,
+		&i.FallbackReason,
 	)
 	return i, err
 }
@@ -2633,6 +2648,25 @@ type SetBatchRevokedParams struct {
 
 func (q *Queries) SetBatchRevoked(ctx context.Context, arg SetBatchRevokedParams) error {
 	_, err := q.db.Exec(ctx, setBatchRevoked, arg.By, arg.At, arg.ID)
+	return err
+}
+
+const setFallback = `-- name: SetFallback :exec
+UPDATE draws.draws
+   SET status = 'signed', fallback_at = $1, fallback_reason = $2, updated_at = $1
+ WHERE id = $3 AND status = 'frozen' AND selection_method = 'physical' AND fallback_at IS NULL
+   AND seed_commit IS NOT NULL
+`
+
+type SetFallbackParams struct {
+	At     *time.Time
+	Reason *string
+	ID     string
+}
+
+// two officials have fallen back to the digital pick: the draw is signed, to be drawn from its round (ADR 0061)
+func (q *Queries) SetFallback(ctx context.Context, arg SetFallbackParams) error {
+	_, err := q.db.Exec(ctx, setFallback, arg.At, arg.Reason, arg.ID)
 	return err
 }
 

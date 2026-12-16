@@ -13,6 +13,7 @@ class Participation {
     this.entryNo,
     this.entryRef,
     this.selectionMethod = 'drand',
+    this.fellBack = false,
     this.prizeRank,
     this.prizeKes,
   });
@@ -27,6 +28,7 @@ class Participation {
     entryNo: j.intOrNull('entry_no'),
     entryRef: j.strOrNull('entry_ref'),
     selectionMethod: j.strOrNull('selection_method') ?? 'drand',
+    fellBack: j.raw['fell_back'] == true,
     prizeRank: j.intOrNull('prize_rank'),
     prizeKes: j.intOrNull('prize_kes'),
   );
@@ -47,6 +49,10 @@ class Participation {
 
   /// drand (winners picked by the server from public randomness) or physical (a presenter draws printed slips).
   final String selectionMethod;
+
+  /// A physical draw whose live ceremony could not go ahead, drawn by the server instead (ADR 0061). Its raffle
+  /// numbers are unchanged.
+  final bool fellBack;
   final int? prizeRank;
   final int? prizeKes;
 

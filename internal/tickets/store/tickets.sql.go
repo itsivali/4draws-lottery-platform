@@ -841,11 +841,11 @@ func (q *Queries) SpentSince(ctx context.Context, arg SpentSinceParams) (int64, 
 const ticketParticipation = `-- name: TicketParticipation :many
 SELECT p.draw_type, p.period_start, p.period_end,
        coalesce(d.id::text, '')::text AS draw_id, coalesce(d.status, 'scheduled')::text AS draw_status,
-       coalesce(d.selection_method, 'drand')::text AS selection_method,
+       coalesce(d.selection_method, 'drand')::text AS selection_method, (d.fallback_at IS NOT NULL)::bool AS fell_back,
        coalesce(e.entry_no, p.entry_no, 0)::int AS entry_no, coalesce(m.number_width, 0)::int AS number_width,
        coalesce(r.prize_rank, 0)::int AS prize_rank, coalesce(r.amount_kes, 0)::bigint AS prize_kes
 FROM tickets.ticket_draws p
-LEFT JOIN LATERAL (SELECT x.id, x.status, x.selection_method FROM draws.draws x
+LEFT JOIN LATERAL (SELECT x.id, x.status, x.selection_method, x.fallback_at FROM draws.draws x
                    WHERE x.draw_type = p.draw_type AND x.period_start = p.period_start
                    ORDER BY (x.status = 'voided'), x.created_at DESC LIMIT 1) d ON true
 LEFT JOIN draws.draw_entries e ON e.draw_id = d.id AND e.ticket_id = p.ticket_id
@@ -862,6 +862,7 @@ type TicketParticipationRow struct {
 	DrawID          string
 	DrawStatus      string
 	SelectionMethod string
+	FellBack        bool
 	EntryNo         int32
 	NumberWidth     int32
 	PrizeRank       int32
@@ -870,7 +871,7 @@ type TicketParticipationRow struct {
 
 // a ticket's four draws: the live (or, if every one was voided, the latest) draw of each period, its entry number
 // there (a physical draw's from payment, a drand draw's from its freeze) and its prize. A physical draw's prizes show
-// only once two officials have approved them (ADR 0060).
+// only once two officials have approved them (ADR 0060); fell_back says it was drawn digitally instead (ADR 0061).
 func (q *Queries) TicketParticipation(ctx context.Context, ticketID string) ([]TicketParticipationRow, error) {
 	rows, err := q.db.Query(ctx, ticketParticipation, ticketID)
 	if err != nil {
@@ -887,6 +888,7 @@ func (q *Queries) TicketParticipation(ctx context.Context, ticketID string) ([]T
 			&i.DrawID,
 			&i.DrawStatus,
 			&i.SelectionMethod,
+			&i.FellBack,
 			&i.EntryNo,
 			&i.NumberWidth,
 			&i.PrizeRank,

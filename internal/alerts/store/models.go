@@ -279,6 +279,8 @@ type DrawsDraw struct {
 	PrizeFundKes    *int64
 	CompanyShareKes *int64
 	SelectionMethod string
+	FallbackAt      *time.Time
+	FallbackReason  *string
 }
 
 type DrawsDrawEntry struct {

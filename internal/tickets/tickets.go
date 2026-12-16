@@ -146,9 +146,11 @@ type Participation struct {
 	// draw's from its freeze. Not the ticket number.
 	EntryRef        string `json:"entry_ref,omitempty"`
 	SelectionMethod string `json:"selection_method"` // drand, or physical (ADR 0060)
-	Won             bool   `json:"won"`
-	PrizeRank       int    `json:"prize_rank,omitempty"`
-	PrizeKES        int64  `json:"prize_kes,omitempty"`
+	// FellBack: a physical draw whose ceremony could not go ahead, drawn by the server instead (ADR 0061)
+	FellBack  bool  `json:"fell_back,omitempty"`
+	Won       bool  `json:"won"`
+	PrizeRank int   `json:"prize_rank,omitempty"`
+	PrizeKES  int64 `json:"prize_kes,omitempty"`
 }
 
 // JackpotContributions is what one ticket gave each of the four jackpots, from the ticket configuration it was sold
@@ -585,7 +587,7 @@ func (s *Service) load(ctx context.Context, q *store.Queries, key string) (Ticke
 	for _, p := range rows {
 		part := Participation{DrawType: p.DrawType, PeriodStart: p.PeriodStart.Format(time.DateOnly),
 			PeriodEnd: p.PeriodEnd.Format(time.DateOnly), DrawID: p.DrawID, DrawStatus: p.DrawStatus, EntryNo: int(p.EntryNo),
-			SelectionMethod: p.SelectionMethod, Won: p.PrizeRank > 0, PrizeRank: int(p.PrizeRank), PrizeKES: p.PrizeKes}
+			SelectionMethod: p.SelectionMethod, FellBack: p.FellBack, Won: p.PrizeRank > 0, PrizeRank: int(p.PrizeRank), PrizeKES: p.PrizeKes}
 		if p.EntryNo > 0 {
 			width := int(p.NumberWidth)
 			if width == 0 {

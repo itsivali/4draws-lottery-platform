@@ -36,6 +36,7 @@ var physicalRoutes = []struct {
 	{http.MethodPost, "/v1/staff/physical/exceptions/" + someID + "/resolve", false},
 	{http.MethodPost, "/v1/staff/physical/draws/" + someID + "/complete", false},
 	{http.MethodPost, "/v1/staff/physical/draws/" + someID + "/approve", false},
+	{http.MethodPost, "/v1/staff/physical/draws/" + someID + "/fallback", false}, // ADR 0061: officials only, never admins
 }
 
 func TestPhysicalAPI_OnlyDrawOfficialsRunTheDrawAndNobodyIsImplied(t *testing.T) {

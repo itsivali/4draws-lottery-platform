@@ -75,7 +75,8 @@ export function RafflePage() {
   // so several can be in progress at once (and a last drand draw beside the first physical one); the official picks
   const inProgress = (recent.data?.draws ?? []).filter((d) => d.status === 'frozen' || d.status === 'signed' || d.status === 'conducted').reverse()
   const current = inProgress.find((d) => d.id === chosen) ?? inProgress[0] ?? (recent.data?.draws ?? []).find((d) => d.id === board.data?.draw_id) ?? null
-  const physical = current?.selection_method === 'physical'
+  // a physical draw that fell back to the digital pick (ADR 0061) is finished with the digital steps
+  const physical = current?.selection_method === 'physical' && !current.fallback_at
 
   const run = async (f: () => Promise<unknown>, after?: (r: unknown) => void) => {
     setProblem(null)
@@ -122,6 +123,14 @@ export function RafflePage() {
             ) : null}
           </div>
         </Step>
+        {d.fallback_at ? (
+          <Step n={2} title="Two officials fell back to the digital pick" state={state(2)} icon={PenLine}>
+            <p className="m-0 text-sm text-muted-foreground">
+              This physical draw’s ceremony could not go ahead. On {eat(d.fallback_at)}, before its drand round, two draw officials had the server
+              draw it instead: “{d.fallback_reason}”. Their decision stands for the two signatures.
+            </p>
+          </Step>
+        ) : (
         <Step n={2} title="Two officials sign" state={state(2)} icon={PenLine}>
           <p className="m-0 text-sm text-muted-foreground">
             {count(d, 'sign')} of 2 signatures. Each official signs from their own back office, before the drand round
@@ -132,6 +141,7 @@ export function RafflePage() {
               confirmLabel: 'Sign', success: 'Signature recorded.', act: () => api.post(`/v1/staff/draws/${d.id}/sign`) })
           }}><PenLine aria-hidden="true" /> Sign</Button></div>
         </Step>
+        )}
         <Step n={3} title="Reveal the winning tickets" state={state(3)} icon={Sparkles}>
           <p className="m-0 text-sm text-muted-foreground">
             {d.drand_round_at ? <>The drand round is out at <strong className="text-foreground">{eat(d.drand_round_at)}</strong>. </> : null}
@@ -201,7 +211,7 @@ export function RafflePage() {
               {inProgress.map((d) => (
                 <Button key={d.id} type="button" size="sm" variant={d.id === current?.id ? 'default' : 'outline'} aria-pressed={d.id === current?.id}
                   onClick={() => { setChosen(d.id); setProblem(null) }}>
-                  {d.reference ?? period(d)} · {d.selection_method === 'physical' ? 'physical' : 'digital'} · {d.status === 'frozen' ? 'closed' : d.status === 'signed' ? (d.selection_method === 'physical' ? 'authorised' : 'signed') : 'awaiting approval'}
+                  {d.reference ?? period(d)} · {d.selection_method === 'physical' ? (d.fallback_at ? 'physical, drawn digitally' : 'physical') : 'digital'} · {d.status === 'frozen' ? 'closed' : d.status === 'signed' ? (d.selection_method === 'physical' && !d.fallback_at ? 'authorised' : 'signed') : 'awaiting approval'}
                 </Button>
               ))}
             </div>

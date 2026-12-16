@@ -48,9 +48,24 @@ type certificate struct {
 		Weight       int64  `json:"weight"`
 		AmountKES    int64  `json:"amount_kes"`
 		EntryNo      int    `json:"entry_no"`
+		Position     int    `json:"position"` // a fallen-back physical draw's (ADR 0061): the pick among its entries
 		TicketNumber string `json:"ticket_number"`
 		UserID       string `json:"-"`
 	} `json:"prizes"`
+	// Fallback is present when a physical draw was drawn digitally instead (ADR 0061): its entries are its manifest's,
+	// in number order, and entry_list_hash is the manifest's SHA-256.
+	Fallback *struct {
+		Reason      string `json:"reason"`
+		ConfirmedAt string `json:"confirmed_at"`
+	} `json:"fallback"`
+}
+
+// at is where a prize's entry was picked: its entry number, or for a fallen-back physical draw its position.
+func (c certificate) at(i int) int {
+	if c.Fallback != nil {
+		return c.Prizes[i].Position
+	}
+	return c.Prizes[i].EntryNo
 }
 
 type entry struct {
@@ -99,7 +114,19 @@ func runDraw(args []string, out io.Writer) error {
 		return fmt.Errorf("certificate: %w", err)
 	}
 	var entries []entry
-	if *entriesPath != "" {
+	switch {
+	case c.Fallback != nil:
+		say("a physical draw drawn digitally instead (fallback): %q", c.Fallback.Reason)
+		if *entriesPath != "" {
+			return fmt.Errorf("a fallen-back physical draw's entries are its manifest: pass -manifest, not -entries")
+		}
+		if *manifestPath != "" {
+			if entries, err = readFallbackManifest(*manifestPath, c); err != nil {
+				return err
+			}
+			say("manifest ok: %d entries hash to %s; each prize names the entry at its position", len(entries), c.EntryListHash)
+		}
+	case *entriesPath != "":
 		if entries, err = readEntries(*entriesPath, c); err != nil {
 			return err
 		}
@@ -243,9 +270,12 @@ func checkPicks(c certificate, seed []byte, entries []entry) (int, int, error) {
 	h.Write([]byte(c.DrawID))
 	key := h.Sum(nil)
 
-	later := map[int]int{} // entry number → its rank, for prizes not reached yet
-	for _, p := range c.Prizes {
-		later[p.EntryNo] = p.Rank
+	later := map[int]int{} // where a prize not reached yet was picked → its rank
+	for i, p := range c.Prizes {
+		if at := c.at(i); at < 1 || at > c.Entries {
+			return 0, 0, mismatch("rank %d is certified at %d, outside 1..%d", p.Rank, at, c.Entries)
+		}
+		later[c.at(i)] = p.Rank
 	}
 	// who holds an entry: the entry list says; without it the entry stands for its holder
 	who := func(no int, certified string) string {
@@ -263,28 +293,29 @@ func checkPicks(c certificate, seed []byte, entries []entry) (int, int, error) {
 	r := 0
 	for i := 0; r < len(c.Prizes); i++ {
 		if i > 10*c.Entries+1000 {
-			return 0, 0, mismatch("rank %d's entry %d is not among the picks", c.Prizes[r].Rank, c.Prizes[r].EntryNo)
+			return 0, 0, mismatch("rank %d's pick %d is not among the picks", c.Prizes[r].Rank, c.at(r))
 		}
 		p := pick(key, i, uint64(c.Entries)) //nolint:gosec // a positive entry count
 		prize := c.Prizes[r]
 		switch {
-		case p == prize.EntryNo:
+		case p == c.at(r):
 			u := who(p, prize.UserID)
 			if won[u] {
 				return 0, 0, mismatch("pick %d (entry %d) is certified for a player who already won", i, p)
 			}
-			if entries != nil && entries[p-1].TicketNumber != prize.TicketNumber {
-				return 0, 0, mismatch("rank %d names ticket %s, but entry %d is ticket %s", prize.Rank, prize.TicketNumber, p, entries[p-1].TicketNumber)
+			if entries != nil && (entries[p-1].TicketNumber != prize.TicketNumber || (c.Fallback != nil && entries[p-1].EntryNo != prize.EntryNo)) {
+				return 0, 0, mismatch("rank %d names ticket %s (entry %d), but pick %d is ticket %s (entry %d)", prize.Rank, prize.TicketNumber, prize.EntryNo, p,
+					entries[p-1].TicketNumber, entries[p-1].EntryNo)
 			}
 			won[u], wonEntry[p] = true, true
 			delete(later, p)
 			r++
 		case later[p] != 0:
 			// that player had not won yet, so this pick would have given them the current rank
-			return 0, 0, mismatch("pick %d landed on entry %d before rank %d went to entry %d", i, p, prize.Rank, prize.EntryNo)
+			return 0, 0, mismatch("pick %d landed on %d before rank %d went to %d", i, p, prize.Rank, c.at(r))
 		case entries != nil:
 			if !won[entries[p-1].UserID] {
-				return 0, 0, mismatch("pick %d landed on entry %d of a player who had not won, but rank %d went to entry %d", i, p, prize.Rank, prize.EntryNo)
+				return 0, 0, mismatch("pick %d landed on %d, a player who had not won, but rank %d went to %d", i, p, prize.Rank, c.at(r))
 			}
 			confirmed++
 		case wonEntry[p]:
@@ -342,4 +373,39 @@ func split(total int64, weights []int64) ([]int64, error) {
 		rems[best] = -1
 	}
 	return parts, nil
+}
+
+// readFallbackManifest reads a fallen-back physical draw's pm1 manifest, checks it is the one its certificate hashes,
+// and returns its entries in number order: entry i (from 1) is position i, carrying its own entry number.
+func readFallbackManifest(path string, c certificate) ([]entry, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // the user names the file to check
+	if err != nil {
+		return nil, err
+	}
+	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) != c.EntryListHash {
+		return nil, mismatch("the manifest file does not hash to the certificate's entry_list_hash %s", c.EntryListHash)
+	}
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 1<<16), 1<<20)
+	if !sc.Scan() || !strings.HasPrefix(sc.Text(), "pm1|"+c.DrawID+"|") {
+		return nil, mismatch("the manifest's header is not this draw's")
+	}
+	var out []entry
+	prev := 0
+	for sc.Scan() {
+		f := strings.Split(sc.Text(), "|")
+		n, err := strconv.Atoi(f[0])
+		if len(f) != 7 || err != nil || n <= prev || f[6] != "eligible" {
+			return nil, mismatch("manifest line %q is not canonical", sc.Text())
+		}
+		prev = n
+		out = append(out, entry{EntryNo: n, TicketNumber: f[2], TicketID: f[3], UserID: f[4]})
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) != c.Entries {
+		return nil, mismatch("the manifest holds %d entries, the certificate says %d", len(out), c.Entries)
+	}
+	return out, nil
 }

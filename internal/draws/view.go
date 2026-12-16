@@ -31,6 +31,11 @@ type Draw struct {
 	CertificateHash string          `json:"certificate_hash,omitempty"`
 	VoidedReason    string          `json:"voided_reason,omitempty"`
 	RerunOf         string          `json:"rerun_of,omitempty"`
+	// FallbackAt is when two officials had a physical draw drawn digitally instead (ADR 0061); FallbackBy is the round
+	// after which it no longer can (a physical draw frozen with a sealed seed).
+	FallbackAt     *time.Time `json:"fallback_at,omitempty"`
+	FallbackReason string     `json:"fallback_reason,omitempty"`
+	FallbackBy     *time.Time `json:"fallback_by,omitempty"`
 	// the jackpot figures fixed at the freeze (ADR 0043)
 	PoolBaseKES     *int64    `json:"pool_base_kes,omitempty"`
 	PrizeFundKES    *int64    `json:"prize_fund_kes,omitempty"`
@@ -79,7 +84,11 @@ func (s *Service) Get(ctx context.Context, id string) (Draw, error) {
 	if d.BeaconRound != nil {
 		t := s.roundTime(d)
 		out.RoundAt = &t
+		if d.SelectionMethod == MethodPhysical && d.FallbackAt == nil && d.Status == "frozen" {
+			out.FallbackBy = &t
+		}
 	}
+	out.FallbackAt, out.FallbackReason = d.FallbackAt, deref(d.FallbackReason)
 	if out.Reference, err = reference(ctx, q, d); err != nil {
 		return Draw{}, err
 	}

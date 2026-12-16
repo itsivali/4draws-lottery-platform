@@ -118,6 +118,7 @@ String drawPeriodShort(Participation p) => switch (p.type) {
 /// (Nairobi); a physical draw at its ceremony, announced by 4draws.
 String drawDayText(Participation p) {
   final d = p.periodEnd.add(const Duration(days: 1));
+  if (p.physical && p.fellBack) return 'digitally, as the live draw could not go ahead';
   return p.physical ? 'from ${formatDay(d)}, live by a presenter' : '${formatDay(d)}, 9:00';
 }
 
@@ -125,8 +126,11 @@ String drawDayText(Participation p) {
 String raffleLabel(DrawType t) => '${drawTypeShort(t).toUpperCase()} RAFFLE';
 
 /// Under a raffle number: what the number is for in that draw.
-String raffleNumberNote(Participation p) =>
-    p.physical ? 'Printed on a slip and called in the live draw' : 'Your entry number in the digital draw';
+String raffleNumberNote(Participation p) => p.physical && p.fellBack
+    ? 'Drawn digitally instead: the live draw could not go ahead'
+    : p.physical
+    ? 'Printed on a slip and called in the live draw'
+    : 'Your entry number in the digital draw';
 
 /// In place of a raffle number not given yet: a digital draw numbers its entries when they close; none is invented
 /// before then.
@@ -166,6 +170,7 @@ String raffleSemantics(Participation p) => p.entryRef == null
   return switch (p.drawStatus) {
     'scheduled' || 'open' => (StatusTone.pending, Icons.hourglass_top_rounded, 'In the draw'),
     'frozen' when p.physical => (StatusTone.pending, Icons.lock_clock_rounded, 'Entries closed · slips printed'),
+    'signed' when p.physical && p.fellBack => (StatusTone.pending, Icons.memory_rounded, 'To be drawn digitally'),
     'signed' when p.physical => (StatusTone.pending, Icons.lock_clock_rounded, 'Ready to draw'),
     'frozen' || 'signed' => (StatusTone.pending, Icons.lock_clock_rounded, 'Entries closed'),
     'conducted' when p.physical => (StatusTone.pending, Icons.fact_check_outlined, 'Drawn · results being approved'),
@@ -193,6 +198,7 @@ String drawTypeShort(DrawType t) => switch (t) {
   if (p.won) return (StatusTone.success, 'Won prize ${p.prizeRank} · ${formatKes(p.prizeKes ?? 0)}');
   return switch (p.drawStatus) {
     'scheduled' || 'open' => (StatusTone.neutral, 'In the draw'),
+    'signed' when p.physical && p.fellBack => (StatusTone.pending, 'Entries closed · drawn digitally instead of live'),
     'frozen' || 'signed' when p.physical => (StatusTone.pending, 'Entries closed · drawn live by a presenter'),
     'frozen' || 'signed' => (StatusTone.pending, 'Entries closed · drawn at 9:00'),
     'conducted' when p.physical => (StatusTone.pending, 'Drawn · results being approved'),

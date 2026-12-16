@@ -269,7 +269,9 @@ func TestPhysical_DrawNowInSandboxFreezesAPhysicalDrawWithoutARound(t *testing.T
 	}
 	e.buy(t, e.player(t, 500), 1)
 	d := must(e.svc.FreezeEarly(ctx))(t)
-	if d.Status != "frozen" || d.SelectionMethod != draws.MethodPhysical || d.RoundAt != nil || d.SeedCommit != "" {
+	// no round to be drawn from: only the digital fallback's sealed seed and round, 24 hours out (ADR 0061)
+	if d.Status != "frozen" || d.SelectionMethod != draws.MethodPhysical || d.SeedCommit == "" || d.RoundAt == nil ||
+		d.FallbackBy == nil || d.RoundAt.Before(e.now(t).Add(draws.FallbackWindow)) || d.FallbackAt != nil {
 		t.Fatalf("early physical freeze %+v", d)
 	}
 	// the upcoming feed then shows tomorrow's daily draw, which the next tickets enter

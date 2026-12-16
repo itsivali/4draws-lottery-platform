@@ -1,6 +1,6 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import {
-  Ban, CheckCircle2, ClipboardCheck, Download, ExternalLink, FileCheck2, FileText, Monitor, PackageCheck, Printer, RefreshCw, Search,
+  Ban, CheckCircle2, ClipboardCheck, Cpu, Download, ExternalLink, FileCheck2, FileText, Monitor, PackageCheck, Printer, RefreshCw, Search,
   ShieldCheck, Trash2, Trophy, XCircle,
 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -108,6 +108,7 @@ export function PhysicalPanel({ drawId }: { drawId: string }) {
           const signs = d.signoffs.filter((x) => x.step === 'sign')
           const approvals = d.signoffs.filter((x) => x.step === 'approve')
           const cancels = d.signoffs.filter((x) => x.step === 'void')
+          const fallbacks = d.signoffs.filter((x) => x.step === 'fallback')
           const mine = (list: { official?: string }[]) => list.some((x) => x.official === `staff:${me.id}`)
           const prepDone = s.checklist.filter((c) => !c.key.endsWith('_authorisation')).every((c) => c.done)
           return (
@@ -236,6 +237,34 @@ export function PhysicalPanel({ drawId }: { drawId: string }) {
                           ) : null}
                         </>
                       ) : <p className="m-0 text-sm text-muted-foreground">{active ? 'The batch is approved: prepare the drum.' : 'Prepare the drum once a print batch is approved.'}</p>}
+                    </Card>
+                  ) : null}
+
+                  {d.status === 'frozen' && d.fallback_by ? (
+                    <Card title="Digital fallback" icon={Cpu}>
+                      <p className="m-0 text-sm text-muted-foreground">
+                        If the ceremony cannot go ahead, two officials can have the server draw this draw instead, until{' '}
+                        <strong className="text-foreground">{eat(d.fallback_by)}</strong>: the winners are then picked from this manifest
+                        with the seed sealed at the close and that drand round, exactly as a digital draw is, and approved by two officials.
+                        It is only possible before the draw is authorised, and it cannot be undone. The certificate and the apps say so.
+                      </p>
+                      {fallbacks[0] ? (
+                        <p className="m-0 text-sm">
+                          <strong>{who(s, fallbacks[0].official)}</strong> asked to fall back ({eat(fallbacks[0].signed_at)}). A second official confirms it.
+                        </p>
+                      ) : null}
+                      {official ? (
+                        <div><Button type="button" size="sm" variant="outline" disabled={busy || mine(fallbacks)} onClick={() => {
+                          ask({
+                            title: fallbacks.length ? `Confirm the digital fallback of ${d.reference}?` : `Ask to fall back ${d.reference} to the digital pick?`,
+                            body: <><p>{fallbacks.length ? 'You are the second official: the draw is then drawn by the server from its drand round, not from the drum.' : 'A second, different official must confirm it.'}</p>
+                              <p>Do this only when the ceremony cannot go ahead (no venue, no officials, equipment). Any printed slips must still be revoked and destroyed.</p></>,
+                            fields: [{ name: 'reason', label: 'Reason', required: true }], confirmLabel: fallbacks.length ? 'Confirm the fallback' : 'Ask to fall back', danger: true,
+                            success: fallbacks.length ? 'The draw will be drawn digitally from its drand round.' : 'Recorded. A second official confirms it.',
+                            act: (v) => api.post(`${base}/fallback`, { reason: v.reason }),
+                          })
+                        }}><Cpu aria-hidden="true" /> {fallbacks.length ? 'Confirm the fallback' : 'Fall back to the digital pick'}</Button></div>
+                      ) : null}
                     </Card>
                   ) : null}
 
@@ -411,7 +440,7 @@ function Evidence({ s, who }: { s: PhysicalState; who: (op?: string | null) => s
   for (const c of s.manifest?.checks ?? []) rows.push({ at: c.checked_at, what: `Manifest recomputed: ${c.ok ? 'matched' : 'DID NOT MATCH'}`, by: c.checked_by })
   for (const b of s.batches) for (const e of b.events) rows.push({ at: e.at, what: `${b.reference}: ${e.action.replaceAll('_', ' ')}`, by: e.actor })
   for (const e of s.session?.events ?? []) rows.push({ at: e.at, what: `Session ${e.action}${e.reason ? `: ${e.reason}` : ''}`, by: e.actor })
-  for (const so of s.draw.signoffs) rows.push({ at: so.signed_at, what: so.step === 'sign' ? 'Authorised' : so.step === 'approve' ? 'Approved the results' : 'Cancelled', by: so.official ?? '' })
+  for (const so of s.draw.signoffs) rows.push({ at: so.signed_at, what: so.step === 'sign' ? 'Authorised' : so.step === 'approve' ? 'Approved the results' : so.step === 'fallback' ? 'Fell back to the digital pick' : 'Cancelled', by: so.official ?? '' })
   for (const x of s.selections) {
     rows.push({ at: x.recorded_at, what: `Slip ${x.seq} recorded: ${x.entry_ref}`, by: x.recorded_by })
     if (x.confirmed_at) rows.push({ at: x.confirmed_at, what: `Slip ${x.seq} confirmed`, by: x.confirmed_by ?? '' })

@@ -90,7 +90,8 @@ func trimmed(s string, maxLen int) (string, bool) {
 	return s, s != "" && len([]rune(s)) <= maxLen
 }
 
-// lockPhysical locks a physical draw.
+// lockPhysical locks a physical draw that is still drawn from the drum: one that fell back to the digital pick
+// (ADR 0061) takes no physical step again.
 func lockPhysical(ctx context.Context, q *store.Queries, drawID string) (store.DrawsDraw, error) {
 	d, err := lock(ctx, q, drawID)
 	if err != nil {
@@ -98,6 +99,9 @@ func lockPhysical(ctx context.Context, q *store.Queries, drawID string) (store.D
 	}
 	if d.SelectionMethod != MethodPhysical {
 		return d, ErrMethod
+	}
+	if d.FallbackAt != nil {
+		return d, ErrFellBack
 	}
 	return d, nil
 }
@@ -205,7 +209,8 @@ func contains(xs []string, x string) bool {
 // Freeze and manifest
 
 // freezePhysical fixes a physical draw's entries under the numbers given at payment, hashes the manifest and
-// reserves the prize fund. No seed and no drand round: the winners will come from the drum.
+// reserves the prize fund. The winners will come from the drum; it also seals a seed and fixes a drand round
+// FallbackWindow ahead, used only if two officials fall back to the digital pick before then (ADR 0061).
 func (s *Service) freezePhysical(ctx context.Context, tx pgx.Tx, d store.DrawsDraw, now time.Time) (bool, error) {
 	q := store.New(tx)
 	tickets, err := q.PeriodTicketsPhysical(ctx, store.PeriodTicketsPhysicalParams{DrawType: d.DrawType, PeriodStart: d.PeriodStart})
@@ -242,13 +247,18 @@ func (s *Service) freezePhysical(ctx context.Context, tx pgx.Tx, d store.DrawsDr
 	if err != nil {
 		return false, err
 	}
+	enc, commit, err := s.sealSeed(d.ID)
+	if err != nil {
+		return false, err
+	}
+	round := int64(s.fallbackRound(now))                                                                                            //nolint:gosec // drand rounds stay far below 2^63
 	if _, err := q.InsertManifest(ctx, store.InsertManifestParams{DrawID: d.ID, Format: ManifestFormat, EntryCount: int32(len(me)), //nolint:gosec // bounded by MaxEntryNo
 		FirstNo: int32(me[0].EntryNo), LastNo: int32(me[len(me)-1].EntryNo), NumberWidth: int16(h.Width), ManifestHash: hash, //nolint:gosec // bounded
 		Generator: ManifestGenerator, FrozenAt: now}); err != nil {
 		return false, err
 	}
 	return false, q.FreezePhysical(ctx, store.FreezePhysicalParams{EntryListHash: &hash, At: &now, PoolRuleID: &rule.ID, PoolBaseKes: &f.Base,
-		PrizeFundKes: &f.PrizeFund, CompanyShareKes: &f.CompanyShare, ID: d.ID})
+		PrizeFundKes: &f.PrizeFund, CompanyShareKes: &f.CompanyShare, SeedCommit: &commit, SeedEnc: enc, BeaconRound: &round, ID: d.ID})
 }
 
 // manifestOf builds the canonical manifest of a draw from its stored entries.
