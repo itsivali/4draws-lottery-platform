@@ -18,6 +18,23 @@ void main() {
     expect(formatKes(-100, signed: true), '−KES 100');
   });
 
+  test('Nairobi time comes from the time zone database: Africa/Nairobi, EAT, three hours ahead all year', () {
+    expect(nairobi.name, 'Africa/Nairobi');
+    for (final instant in [
+      DateTime.utc(2026, 1, 15, 12),
+      DateTime.utc(2026, 7, 15, 12),
+      DateTime.utc(2030, 3, 31, 1),
+    ]) {
+      final z = nairobi.timeZone(instant.millisecondsSinceEpoch);
+      expect(z.abbreviation, 'EAT', reason: '$instant');
+      expect(z.offset, const Duration(hours: 3), reason: '$instant');
+      expect(z.isDst, isFalse, reason: '$instant');
+    }
+    // a local DateTime (whatever zone the device is in) is shown by its instant, not its wall clock
+    final local = DateTime.utc(2026, 12, 16, 16, 48).toLocal();
+    expect(formatEatClock(local), '7:48 PM EAT');
+  });
+
   test('times are shown in Nairobi time (EAT, UTC+3, no daylight saving), whatever the device zone', () {
     final t = DateTime.utc(2026, 10, 26, 21, 30);
     expect(formatEat(t), '27 Oct 2026, 00:30 EAT');
