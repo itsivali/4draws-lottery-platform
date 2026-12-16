@@ -213,7 +213,8 @@ func (s *Service) Schedule(ctx context.Context) error {
 		return err
 	})
 	each("signed", func(d store.DrawsDraw) error {
-		if d.SelectionMethod == MethodPhysical || now.Before(s.roundTime(d)) {
+		// a physical draw is drawn at its ceremony, unless it fell back to the digital pick (ADR 0061)
+		if !drawnDigitally(d) || now.Before(s.roundTime(d)) {
 			return nil
 		}
 		_, err := s.Conduct(ctx, d.ID)
@@ -319,20 +320,15 @@ func (s *Service) freezeTx(ctx context.Context, tx pgx.Tx, d store.DrawsDraw, no
 	if err != nil {
 		return false, err
 	}
-	seed := make([]byte, 32)
-	if _, err := rand.Read(seed); err != nil {
-		return false, err
-	}
-	enc, err := s.keys.Encrypt(seed, seedAAD(d.ID))
+	enc, commit, err := s.sealSeed(d.ID)
 	if err != nil {
 		return false, err
 	}
-	commit := sha256.Sum256(seed)
 	if round == 0 {
 		round = s.roundFor(d.PeriodEnd, now)
 	}
 	r := int64(round) //nolint:gosec // drand rounds stay far below 2^63
-	return false, q.Freeze(ctx, store.FreezeParams{EntryListHash: strPtr(hex.EncodeToString(h.Sum(nil))), SeedCommit: strPtr(hex.EncodeToString(commit[:])),
+	return false, q.Freeze(ctx, store.FreezeParams{EntryListHash: strPtr(hex.EncodeToString(h.Sum(nil))), SeedCommit: &commit,
 		SeedEnc: enc, BeaconRound: &r, At: &now, PoolRuleID: &rule.ID, PoolBaseKes: &f.Base, PrizeFundKes: &f.PrizeFund,
 		CompanyShareKes: &f.CompanyShare, ID: d.ID})
 }
@@ -371,6 +367,21 @@ func (s *Service) reserve(ctx context.Context, tx pgx.Tx, d store.DrawsDraw) (st
 }
 
 func seedAAD(drawID string) []byte { return []byte("draws.seed:" + drawID) }
+
+// sealSeed draws a fresh 32-byte company seed for a draw and returns it encrypted (only the server can read it) and
+// its hex SHA-256 commitment, published at the freeze and checked when the seed is revealed.
+func (s *Service) sealSeed(drawID string) ([]byte, string, error) {
+	seed := make([]byte, 32)
+	if _, err := rand.Read(seed); err != nil {
+		return nil, "", err
+	}
+	enc, err := s.keys.Encrypt(seed, seedAAD(drawID))
+	if err != nil {
+		return nil, "", err
+	}
+	commit := sha256.Sum256(seed)
+	return enc, hex.EncodeToString(commit[:]), nil
+}
 
 func strPtr(s string) *string { return &s }
 
@@ -555,6 +566,7 @@ type Certificate struct {
 	Weights         []int          `json:"weights"`
 	Prizes          []CertifiedWin `json:"prizes"`
 	Algorithm       string         `json:"algorithm"`
+	Fallback        *CertFallback  `json:"fallback,omitempty"` // a physical draw drawn digitally instead (ADR 0061)
 }
 
 // CertifiedWin is one awarded rank. UserID is the winner, known to the platform and never written to the certificate.
@@ -563,8 +575,35 @@ type CertifiedWin struct {
 	Weight       int    `json:"weight"`
 	AmountKES    int64  `json:"amount_kes"`
 	EntryNo      int    `json:"entry_no"`
+	Position     int    `json:"position,omitempty"` // a fallen-back physical draw's: the picked position among its entries (ADR 0061)
 	TicketNumber string `json:"ticket_number"`
 	UserID       string `json:"-"`
+}
+
+// CertFallback is, in a physical draw's certificate, the record that it fell back to the digital pick (ADR 0061).
+type CertFallback struct {
+	At             time.Time `json:"confirmed_at"`
+	Reason         string    `json:"reason"`
+	ManifestFormat string    `json:"manifest_format"`
+}
+
+// entryNos lists the entries' numbers, in entry order.
+func entryNos(entries []store.EntriesRow) []int {
+	out := make([]int, len(entries))
+	for i, e := range entries {
+		out[i] = int(e.EntryNo)
+	}
+	return out
+}
+
+// atEntryNumbers turns picked positions (1-based, in entry order) into the entries' own numbers, keeping each position.
+func atEntryNumbers(wins []CertifiedWin, nos []int) []CertifiedWin {
+	out := make([]CertifiedWin, len(wins))
+	for i, w := range wins {
+		w.Position, w.EntryNo = w.EntryNo, nos[w.EntryNo-1]
+		out[i] = w
+	}
+	return out
 }
 
 // Algorithm describes, in the certificate, how the winners are drawn and paid.
@@ -694,7 +733,7 @@ func (s *Service) Conduct(ctx context.Context, drawID string) (Draw, error) {
 	} else if err != nil {
 		return Draw{}, err
 	}
-	if d.SelectionMethod != MethodDrand {
+	if !drawnDigitally(d) {
 		return Draw{}, ErrMethod
 	}
 	if d.Status != "signed" || d.BeaconRound == nil {
@@ -774,6 +813,10 @@ func (s *Service) certify(ctx context.Context, q *store.Queries, d store.DrawsDr
 		Beacon: b, ChainHash: s.beacon.Chain().Hash, PoolRuleVersion: int(rule.Version), PoolBaseKES: derefInt(d.PoolBaseKes),
 		PayoutBps: int(rule.PayoutBps), CompanyBps: int(rule.CompanyBps), PrizeFundKES: derefInt(d.PrizeFundKes),
 		CompanyShareKES: derefInt(d.CompanyShareKes), Weights: weights, Algorithm: Algorithm}
+	if FellBack(d) {
+		cert.Algorithm = FallbackAlgorithm
+		cert.Fallback = &CertFallback{At: *d.FallbackAt, Reason: deref(d.FallbackReason), ManifestFormat: ManifestFormat}
+	}
 	users := make([]string, len(entries))
 	numbers := make([]string, len(entries))
 	for i, e := range entries {
@@ -784,6 +827,9 @@ func (s *Service) certify(ctx context.Context, q *store.Queries, d store.DrawsDr
 		if err := q.InsertResult(ctx, store.InsertResultParams{DrawID: d.ID, EntryID: entries[w.EntryNo-1].ID, PrizeRank: int32(w.Rank), AmountKes: w.AmountKES, CreatedAt: now}); err != nil { //nolint:gosec // ranks are small
 			return Certificate{}, err
 		}
+	}
+	if FellBack(d) {
+		wins = atEntryNumbers(wins, entryNos(entries)) // a manifest's numbers have gaps: name the entry, keep the position
 	}
 	cert.Prizes = wins
 	return cert, nil
@@ -805,7 +851,7 @@ func (s *Service) approve(ctx context.Context, drawID, official, method string) 
 		if err != nil {
 			return err
 		}
-		if d.SelectionMethod != method {
+		if (method == MethodDrand) != drawnDigitally(d) { // a physical draw that fell back is approved as a digital one
 			return ErrMethod
 		}
 		if d.Status != "conducted" {

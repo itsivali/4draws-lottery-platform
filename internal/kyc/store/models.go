@@ -279,6 +279,8 @@ type DrawsDraw struct {
 	PrizeFundKes    pgtype.Int8
 	CompanyShareKes pgtype.Int8
 	SelectionMethod string
+	FallbackAt      *time.Time
+	FallbackReason  *string
 }
 
 type DrawsDrawEntry struct {

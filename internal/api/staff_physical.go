@@ -78,6 +78,9 @@ func physicalError(w http.ResponseWriter, err error) {
 		{draws.ErrNotAllDrawn, m{http.StatusConflict, "not-all-drawn", "Prizes remain to be drawn"}},
 		{draws.ErrEntryNumber, m{http.StatusBadRequest, "invalid-number", "Enter the number exactly as printed, with its leading zeros"}},
 		{draws.ErrReason, m{http.StatusBadRequest, "reason-required", "A reason is required"}},
+		{draws.ErrFellBack, m{http.StatusConflict, "fell-back", "The draw fell back to the digital pick: it is no longer drawn from the drum"}},
+		{draws.ErrNoFallback, m{http.StatusConflict, "no-fallback", "This draw was frozen without a sealed seed and cannot fall back"}},
+		{draws.ErrTooLate, m{http.StatusConflict, "too-late", "The fallback's drand round is published: the draw can no longer fall back"}},
 		{draws.ErrInput, m{http.StatusBadRequest, "invalid", "Invalid input"}},
 		{draws.ErrOpenException, m{http.StatusConflict, "open-exception", "A draw exception is still open"}},
 		{draws.ErrManifest, m{http.StatusConflict, "manifest", "The manifest is not consistent: investigate before going on"}},
@@ -278,7 +281,8 @@ func (h *handlers) physicalPrepare(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, s)
 }
 
-var drawSteps = []string{"manifest-verify", "prepare-witness", "authorise", "start", "pause", "resume", "release", "complete", "approve", "cancel"}
+var drawSteps = []string{"manifest-verify", "prepare-witness", "authorise", "start", "pause", "resume", "release", "complete", "approve", "cancel",
+	"fallback"}
 
 func (h *handlers) physicalDrawStep(step string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -312,6 +316,8 @@ func (h *handlers) physicalDrawStep(step string) http.HandlerFunc {
 			out, err = svc.ApprovePhysical(ctx, id, op)
 		case "cancel":
 			out, err = svc.CancelPhysical(ctx, id, in.Reason, op)
+		case "fallback": // ADR 0061: the first official asks, a second confirms; then it is drawn digitally
+			out, err = svc.Fallback(ctx, id, op, in.Reason)
 		}
 		if err != nil {
 			physicalError(w, err)

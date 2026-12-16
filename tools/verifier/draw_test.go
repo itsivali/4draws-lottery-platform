@@ -174,3 +174,63 @@ func TestSplit_MatchesTheServer(t *testing.T) {
 		t.Error("a zero weight accepted")
 	}
 }
+
+// A physical draw drawn digitally instead (ADR 0061): the golden fallback certificate and its manifest, whose entry
+// numbers have gaps, so each prize names an entry number that is not its picked position.
+const (
+	fallbackCert     = "../../internal/draws/testdata/fallback_certificate.json"
+	fallbackManifest = "../../internal/draws/testdata/fallback_manifest.txt"
+)
+
+func TestDraw_VerifiesAFallenBackPhysicalDrawWithItsManifest(t *testing.T) {
+	var out bytes.Buffer
+	if err := run([]string{"draw", "-certificate", fallbackCert, "-manifest", fallbackManifest}, &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	for _, want := range []string{"drawn digitally instead (fallback)", "manifest ok: 12 entries", "beacon ok", "seed commitment ok", "winners ok: 3 prizes",
+		"0 unconfirmed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in\n%s", want, out.String())
+		}
+	}
+	// without the manifest the picks are still checked, by position
+	out.Reset()
+	if err := run([]string{"draw", "-certificate", fallbackCert}, &out); err != nil || !strings.Contains(out.String(), "winners ok") {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	// its entries are its manifest, never a 1..n entry list
+	if err := run([]string{"draw", "-certificate", fallbackCert, "-entries", goldenEntries}, &out); err == nil {
+		t.Fatal("accepted an entry list for a fallen-back draw")
+	}
+}
+
+func TestDraw_AFallenBackDrawsTamperedPrizesAreCaught(t *testing.T) {
+	raw, err := os.ReadFile(fallbackCert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(map[string]any){
+		"another entry number at the same position": func(c map[string]any) {
+			prize(c, 0)["entry_no"] = prize(c, 0)["entry_no"].(float64) + 1
+		},
+		"another position": func(c map[string]any) {
+			p := prize(c, 0)["position"].(float64)
+			prize(c, 0)["position"] = float64(int(p)%12 + 1)
+		},
+	} {
+		var c map[string]any
+		if err := json.Unmarshal(raw, &c); err != nil {
+			t.Fatal(err)
+		}
+		change(c)
+		b, _ := json.Marshal(c)
+		path := filepath.Join(t.TempDir(), "cert.json")
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := run([]string{"draw", "-certificate", path, "-manifest", fallbackManifest}, &out); err == nil || !strings.Contains(err.Error(), "MISMATCH") {
+			t.Errorf("%s: %v\n%s", name, err, out.String())
+		}
+	}
+}

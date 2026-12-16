@@ -5484,6 +5484,27 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/draws/{id}/fallback:
+    post:
+      operationId: staffPhysicalFallback
+      tags: [back-office]
+      summary: "Fall a physical draw back to the digital pick (ADR 0061)"
+      description: "Role: `draw_official` (never implied by admin or staff). When the ceremony cannot go ahead: the first official asks, a second different official confirms, each with a reason. Only while the draw is frozen (not yet authorised, so no slip drawn) and before its fallback drand round (`fallback_by`, 24 hours after the freeze); a draw frozen without a sealed seed cannot (409 no-fallback). The confirmation counts as the two signatures: the server draws it from the manifest at that round, two officials approve it (`POST /v1/staff/draws/{id}/approve`), and it never takes a physical step again (409 fell-back). Permanent; audited."
+      security: [{ staffBearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, maxLength: 500 } } }
+      responses:
+        "200": { description: "The draw: still frozen after the first official, signed with fallback_at after the second." }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/physical/draws/{id}/selections:
     post:
       operationId: staffPhysicalRecord
@@ -6171,6 +6192,7 @@ components:
         draw_id: { type: string }
         draw_status: { type: string, enum: [scheduled, open, frozen, signed, conducted, approved, paid, voided] }
         selection_method: { type: string, enum: [drand, physical], description: "physical: winners are drawn by hand from printed slips (ADR 0060)." }
+        fell_back: { type: boolean, description: "A physical draw whose ceremony could not go ahead, drawn by the server instead (ADR 0061). The raffle numbers are unchanged." }
         entry_no: { type: integer }
         entry_ref:
           type: string
@@ -6472,6 +6494,9 @@ components:
         certificate_hash: { type: [string, "null"] }
         voided_reason: { type: [string, "null"] }
         rerun_of: { type: [string, "null"] }
+        fallback_at: { type: string, format: date-time, description: "A physical draw drawn digitally instead: when two officials decided it (ADR 0061)." }
+        fallback_reason: { type: string, description: "The confirming official's reason for the fallback." }
+        fallback_by: { type: string, format: date-time, description: "A frozen physical draw: until when it may still fall back (its drand round, 24 hours after the freeze)." }
         pool_base_kes: { type: [integer, "null"], description: "The jackpot's balance taken at the freeze (ADR 0043)." }
         prize_fund_kes: { type: [integer, "null"], description: "What the winners share: pool_base × payout_bps / 10000, rounded down." }
         company_share_kes: { type: [integer, "null"], description: "What the company takes: pool_base × company_bps / 10000." }

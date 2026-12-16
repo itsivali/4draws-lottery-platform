@@ -50,8 +50,12 @@ type drawJSON struct {
 	PoolBaseKES     *int64          `json:"pool_base_kes"`
 	PrizeFundKES    *int64          `json:"prize_fund_kes"`
 	CompanyShareKES *int64          `json:"company_share_kes"`
-	Signoffs        []signoffJSON   `json:"signoffs"`
-	Results         []resultJSON    `json:"results"`
+	// a physical draw's digital fallback (ADR 0061): when two officials decided it and why, and until when it is possible
+	FallbackAt     *time.Time    `json:"fallback_at,omitempty"`
+	FallbackReason *string       `json:"fallback_reason,omitempty"`
+	FallbackBy     *time.Time    `json:"fallback_by,omitempty"`
+	Signoffs       []signoffJSON `json:"signoffs"`
+	Results        []resultJSON  `json:"results"`
 }
 
 func optStr(s string) *string {
@@ -67,7 +71,7 @@ func toDrawJSON(d draws.Draw) drawJSON {
 		RevealedSeed: optStr(d.RevealedSeed), Beacon: json.RawMessage("null"), CertificateHash: optStr(d.CertificateHash),
 		VoidedReason: optStr(d.VoidedReason), RerunOf: optStr(d.RerunOf),
 		PoolBaseKES: d.PoolBaseKES, PrizeFundKES: d.PrizeFundKES, CompanyShareKES: d.CompanyShareKES, Signoffs: make([]signoffJSON, 0, len(d.Signoffs)),
-		Results: make([]resultJSON, 0, len(d.Results))}
+		Results: make([]resultJSON, 0, len(d.Results)), FallbackAt: d.FallbackAt, FallbackReason: optStr(d.FallbackReason), FallbackBy: d.FallbackBy}
 	if d.BeaconRound != 0 {
 		out.DrandRound = &d.BeaconRound
 	}

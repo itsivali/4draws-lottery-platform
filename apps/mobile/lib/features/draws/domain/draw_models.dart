@@ -57,6 +57,7 @@ class Draw {
     required this.freezeAt,
     required this.entries,
     this.selectionMethod = 'drand',
+    this.fallbackAt,
     this.reference,
     this.entryListHash,
     this.seedCommit,
@@ -83,6 +84,7 @@ class Draw {
     freezeAt: j.instant('freeze_at'),
     entries: j.integer('entries'),
     selectionMethod: j.strOrNull('selection_method') ?? 'drand',
+    fallbackAt: j.instantOrNull('fallback_at'),
     reference: j.strOrNull('reference'),
     entryListHash: j.strOrNull('entry_list_hash'),
     seedCommit: j.strOrNull('seed_commit'),
@@ -121,6 +123,13 @@ class Draw {
   final String? reference;
 
   bool get physical => selectionMethod == 'physical';
+
+  /// When two officials had a physical draw drawn by the server instead, its ceremony unable to go ahead (ADR 0061).
+  final DateTime? fallbackAt;
+
+  /// The server picks this draw's winners from its seed and drand round: a digital draw, or a physical one that fell
+  /// back. A physical draw's seed and round are otherwise only its fallback's, never used.
+  bool get drawnDigitally => !physical || fallbackAt != null;
   final int? drandRound;
   final DateTime? drandRoundAt;
   final String? revealedSeed;

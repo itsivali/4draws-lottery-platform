@@ -46,7 +46,7 @@ export interface Draw {
   freeze_at: string
   entries: number
   drand_round_at: string | null
-  signoffs: { step: 'sign' | 'approve' | 'void'; attestation: string; signed_at: string }[]
+  signoffs: { step: 'sign' | 'approve' | 'void' | 'fallback'; attestation: string; signed_at: string; official?: string }[]
   results: { rank: number; amount_kes: number; entry_no: number; ticket_number: string }[]
   voided_reason: string | null
   /** the jackpot figures fixed at the freeze (ADR 0043) */
@@ -57,6 +57,11 @@ export interface Draw {
   seed_commit: string | null
   drand_round: number | null
   certificate_hash: string | null
+  /** a physical draw drawn digitally instead (ADR 0061): when two officials decided it, and why */
+  fallback_at?: string | null
+  fallback_reason?: string | null
+  /** a frozen physical draw with a sealed seed: the last moment it can still fall back (its drand round) */
+  fallback_by?: string | null
 }
 
 /** A ticket's place in one of its four draws. */
@@ -913,7 +918,7 @@ export interface DrawException {
   resolution?: string; resolution_note?: string; resolved_by?: string; resolved_at?: string
 }
 export interface PhysicalState {
-  draw: Omit<Draw, 'signoffs'> & { signoffs: { step: 'sign' | 'approve' | 'void'; official?: string; attestation: string; signed_at: string }[] }
+  draw: Omit<Draw, 'signoffs'> & { signoffs: { step: 'sign' | 'approve' | 'void' | 'fallback'; official?: string; attestation: string; signed_at: string }[] }
   manifest: Manifest | null; batches: PrintBatch[]; session: DrawSession | null; checklist: CheckItem[]; positions: Position[]
   current_rank?: number; selections: Selection[]; exceptions: DrawException[]; players: number; remaining_entries: number
   can_complete: boolean; names: Record<string, string>

@@ -73,8 +73,10 @@ class _DrawBody extends ConsumerWidget {
                 facts: [
                   FactRow(label: 'Entries close', value: formatEat(draw.freezeAt)),
                   if (draw.status != DrawStatus.open) FactRow(label: 'Entries', value: '${draw.entries}'),
-                  if (draw.drandRoundAt != null)
+                  if (draw.drandRoundAt != null && draw.drawnDigitally)
                     FactRow(label: 'Drawn with the public beacon at', value: formatEat(draw.drandRoundAt!)),
+                  if (draw.fallbackAt != null)
+                    const FactRow(label: 'Drawn', value: 'Digitally, as the live draw could not go ahead'),
                   if (draw.voidedReason != null) FactRow(label: 'Voided because', value: draw.voidedReason!),
                 ],
               ),
@@ -209,8 +211,10 @@ class _DrawBody extends ConsumerWidget {
                         if (draw.reference != null) ('Draw reference', draw.reference!),
                         if (draw.entryListHash != null)
                           (draw.physical ? 'Manifest hash' : 'Entry list hash', draw.entryListHash!),
-                        if (draw.seedCommit != null) ('Seed commitment', draw.seedCommit!),
-                        if (draw.drandRound != null) ('drand round', '${draw.drandRound}'),
+                        if (draw.seedCommit != null)
+                          (draw.drawnDigitally ? 'Seed commitment' : 'Fallback seed commitment', draw.seedCommit!),
+                        if (draw.drandRound != null)
+                          (draw.drawnDigitally ? 'drand round' : 'Fallback drand round', '${draw.drandRound}'),
                         if (draw.revealedSeed != null) ('Revealed seed', draw.revealedSeed!),
                         if (draw.beacon != null) ('Beacon randomness', draw.beacon!.randomness),
                         if (draw.certificateHash != null) ('Certificate SHA-256', draw.certificateHash!),

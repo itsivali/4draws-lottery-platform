@@ -273,4 +273,23 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('ticket b'), findsOneWidget, reason: 'each ticket opens in full');
   });
+
+  testWidgets('a physical draw that fell back to the digital pick says so and keeps its raffle number', (t) async {
+    final json = ticketJson(number: '119S-E1TE-2CRB');
+    final draws = [...(json['draws']! as List<Map<String, Object?>>)];
+    draws[0] = {
+      ...draws[0],
+      'draw_status': 'signed',
+      'selection_method': 'physical',
+      'fell_back': true,
+      'entry_no': 184,
+      'entry_ref': '000184',
+    };
+    json['draws'] = draws;
+    await pumpIn(t, TicketStub(ticket: Ticket.fromJson(JsonObject(json))));
+    expect(find.text('000184'), findsOneWidget, reason: 'the same raffle number');
+    expect(find.text('Drawn digitally instead: the live draw could not go ahead'), findsOneWidget);
+    expect(find.textContaining('To be drawn digitally'), findsOneWidget);
+    expect(find.textContaining('Ready to draw'), findsNothing);
+  });
 }

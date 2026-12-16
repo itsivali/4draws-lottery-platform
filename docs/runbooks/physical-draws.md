@@ -117,6 +117,21 @@ re-run can be authorised. Once no exception is open, *Lift the hold* (paused), t
 
 Before the ceremony starts, a draw can be cancelled by two officials (*Cancel the draw* on the Preparation tab).
 
+## When the ceremony cannot go ahead: the digital fallback (ADR 0061)
+Every physical draw frozen from v1.8 seals a company seed and fixes a drand round 24 hours after its freeze (shown as
+"until" on the *Digital fallback* card of the draw's panel). Before that moment, and only while the draw is still
+**closed** (not authorised, so no slip drawn):
+1. One draw official presses *Fall back to the digital pick* and gives the reason (venue lost, officials or equipment
+   unavailable).
+2. A second, different draw official confirms it, with their reason. The draw is now signed; it cannot be drawn from
+   the drum, cancelled or fall back again.
+3. At the round the server draws it from the manifest (or press *Reveal the winning tickets* on the Live draw page once
+   the round is out), exactly as a digital draw: the same raffle numbers, the seed sealed at the freeze.
+4. Two officials approve it on the Live draw page; only then are its results public.
+5. Revoke and destroy any printed slips (Print batches) as usual.
+If nobody falls it back before the round, it stays a physical draw and waits for its ceremony. A draw frozen before
+v1.8 has no sealed seed and cannot fall back: cancel and re-run it instead (*Cancel the draw*).
+
 ## Rehearsal (sandbox)
 On the sandbox deployment, with practice money: set the daily method to physical, buy a few tickets from test
 accounts, use *Draw now (sandbox)* or wait for the cut-off, and run every step above with real paper (slips and the

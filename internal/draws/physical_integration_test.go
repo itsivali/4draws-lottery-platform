@@ -107,7 +107,9 @@ func TestPhysical_FullCeremonyFromPaymentToPublishedResult(t *testing.T) {
 	if strings.Join(refs["a"], ",") != "000001,000003,000005" || strings.Join(refs["b"], ",") != "000002" || strings.Join(refs["c"], ",") != "000004,000006" {
 		t.Fatalf("entry numbers %v", refs)
 	}
-	if d.SelectionMethod != draws.MethodPhysical || d.Reference != "DLY-20261214" || d.SeedCommit != "" || d.RoundAt != nil || d.Entries != 6 {
+	// drawn from the drum: its sealed seed and round are only the digital fallback's, 24 hours out (ADR 0061)
+	if d.SelectionMethod != draws.MethodPhysical || d.Reference != "DLY-20261214" || d.SeedCommit == "" || d.RevealedSeed != "" ||
+		d.RoundAt == nil || d.RoundAt.Before(d.FreezeAt.Add(draws.FallbackWindow)) || d.FallbackBy == nil || d.Entries != 6 {
 		t.Fatalf("frozen physical draw %+v", d)
 	}
 	weekly := e.draw(t, "weekly", "2026-12-14", "open")
