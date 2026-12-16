@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.6.0...v1.7.0) (2026-12-16)
+
+
+### Features
+
+* **tickets:** four different raffle numbers on every ticket, and a ticket that leads with them ([#54](https://github.com/itsivali/4draws-lottery-platform/issues/54)) ([3274c4d](https://github.com/itsivali/4draws-lottery-platform/commit/3274c4d80c304ae311e8901f22b2c7907b879063))
+
 ## [1.6.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.5.0...v1.6.0) (2026-12-16)
 
 
