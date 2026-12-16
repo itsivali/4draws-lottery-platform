@@ -36,3 +36,31 @@ was issued. Staff and support should be able to read it; players should not noti
 - Tickets issued before this change keep their numbers; the back office shows nothing for them.
 - Anyone who learned the layout could read the hour from a number. That reveals no more than the ticket's own purchase
   time, which its owner already sees.
+
+## Addendum (2026-12-16): the raffle ticket players see, and staff checks
+
+The owner asked for every ticket to read as an official raffle ticket. What changed, and what did not:
+
+- **The number is the Raffle Ticket Number.** The same `XXXX-XXXX-XXXX` number, generator, layout, epoch and check
+  character as above; no new identifier. It is the ticket's for good: purchase, refund, support, draw history.
+- **What it carries: year, month, day and Nairobi hour, nothing finer.** The weekday is not stored: it is worked out
+  from the decoded date with Go's calendar (`InspectNumber(...).Issued.Weekday()`), so it can never disagree with the
+  date. The hour is enough to tell a genuine number from a typo or an invention without a database lookup; minutes
+  and seconds would cost random bits (fewer than 35 left per hour) and add nothing support needs.
+- **The exact purchase time is the record's, not the number's.** `purchased_at` on the ticket and its purchase is the
+  server's clock at the purchase transaction (wallet: when it commits; M-Pesa: in the transaction that credits the
+  confirmed payment, never when the prompt was sent). All tickets of a purchase share it, a replay returns it, a
+  refund keeps it. The apps print it in Nairobi time with its weekday ("Wednesday, 16 December 2026 · 3:34 PM EAT").
+- **Staff check** (`GET /v1/staff/ticket-numbers/{number}`) now says which check failed (`reason`: format, checksum or
+  date; `format_ok`, `checksum_ok`, `date_ok`) and, for a valid number, the `encoded` year, month, day, weekday and
+  hour beside `issued_at`. The back office says the number carries the hour only.
+- **Older tickets are not flagged.** A number from before this ADR is 60 random bits; about 1 in 120 pass the check
+  and name some hour by chance. A ticket bought before `tickets.NumbersCarryTimeSince` (14 December 2026, set late on
+  purpose: v1.2.0 was deployed by 13 December) whose number does not name its purchase hour gets no `number_says`, so
+  the back office never shows it as a mismatch. Its number is unchanged and works everywhere.
+- **Year range.** The year field holds 2026–2057; in 2058 it would wrap to 2026. Before then, extend without touching
+  issued numbers: decode the year as the 32-year era closest to the ticket's `purchased_at` (staff checks of a bare
+  number would report the year modulo 32 and say so), or move to a new epoch only for numbers issued from 2058 with a
+  documented cut-over like the one above.
+
+Players never see the layout; the number is printed as it is.

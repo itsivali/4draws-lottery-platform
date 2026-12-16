@@ -36,3 +36,38 @@ String formatPeriod(DateTime start, DateTime end) {
       : '${start.day} ${_months[start.month - 1]} ${start.year}';
   return '$startText – $endText';
 }
+
+const _monthsLong = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+const _daysLong = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+/// The Nairobi calendar date of an instant, in full: "Wednesday, 16 December 2026". The weekday is the Nairobi day's.
+String formatEatLongDate(DateTime instant) {
+  final t = _eat(instant);
+  return '${_daysLong[t.weekday - 1]}, ${t.day} ${_monthsLong[t.month - 1]} ${t.year}';
+}
+
+/// The Nairobi time of an instant on a 12-hour clock: "3:34 PM EAT", "12:05 AM EAT".
+String formatEatClock(DateTime instant) {
+  final t = _eat(instant);
+  final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+  return '$h:${_two(t.minute)} ${t.hour < 12 ? 'AM' : 'PM'} EAT';
+}
+
+/// Short, for lists: "Wed 16 Dec 2026 · 3:34 PM EAT".
+String formatEatStamp(DateTime instant) {
+  final t = _eat(instant);
+  return '${_days[t.weekday - 1]} ${t.day} ${_months[t.month - 1]} ${t.year} · ${formatEatClock(instant)}';
+}

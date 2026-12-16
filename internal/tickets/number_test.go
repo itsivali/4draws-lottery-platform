@@ -146,3 +146,149 @@ func TestDecodeNumber_CatchesATypoAndRefusesWhatIsNotAnIssuedNumber(t *testing.T
 		}
 	}
 }
+
+// craft writes a number from its twelve values, computing the check character as the generator does, so tests can
+// build numbers that name impossible dates.
+func craft(v [tickets.NumberLen]int) string {
+	const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	sum := 0
+	for i := range tickets.NumberLen - 1 {
+		sum += (2*i + 1) * v[i]
+	}
+	v[11] = sum & 31
+	var b strings.Builder
+	for i, x := range v {
+		if i > 0 && i%4 == 0 {
+			b.WriteByte('-')
+		}
+		b.WriteByte(alphabet[x])
+	}
+	return b.String()
+}
+
+// fields lays out year (less 2026), month, day and hour with zero random characters (positions as in number.go).
+func fields(year, month, day, hour int) [tickets.NumberLen]int {
+	return [tickets.NumberLen]int{0, year & 31, 0, day & 31, 0, hour & 31, month & 31, 0, 0, 0, 0, 0}
+}
+
+// The number names the Nairobi hour whatever zone the instant is given in; the weekday follows from the date.
+func TestInspectNumber_NairobiDateHourAndWeekday(t *testing.T) {
+	lagos := time.FixedZone("WAT", 1*3600)
+	la := time.FixedZone("PST", -8*3600)
+	for _, c := range []struct {
+		at                     time.Time
+		year, month, day, hour int
+		weekday                time.Weekday
+	}{
+		{time.Date(2026, 12, 16, 15, 34, 12, 0, eat), 2026, 12, 16, 15, time.Wednesday},
+		{time.Date(2026, 12, 16, 12, 34, 12, 0, time.UTC), 2026, 12, 16, 15, time.Wednesday},
+		{time.Date(2026, 12, 16, 20, 59, 59, 0, time.UTC), 2026, 12, 16, 23, time.Wednesday}, // last second of the day in Nairobi
+		{time.Date(2026, 12, 16, 21, 0, 0, 0, time.UTC), 2026, 12, 17, 0, time.Thursday},     // midnight in Nairobi, still the 16th in UTC
+		{time.Date(2026, 12, 16, 13, 0, 0, 0, la), 2026, 12, 17, 0, time.Thursday},           // 21:00 UTC from Los Angeles
+		{time.Date(2026, 12, 16, 13, 59, 59, 0, lagos), 2026, 12, 16, 15, time.Wednesday},    // hour boundary
+		{time.Date(2026, 12, 16, 14, 0, 0, 0, lagos), 2026, 12, 16, 16, time.Wednesday},
+		{time.Date(2027, 1, 31, 21, 0, 0, 0, time.UTC), 2027, 2, 1, 0, time.Monday},   // month boundary
+		{time.Date(2026, 12, 31, 21, 30, 0, 0, time.UTC), 2027, 1, 1, 0, time.Friday}, // year boundary
+		{time.Date(2028, 2, 29, 9, 0, 0, 0, eat), 2028, 2, 29, 9, time.Tuesday},       // leap day
+		{time.Date(2057, 12, 31, 23, 0, 0, 0, eat), 2057, 12, 31, 23, time.Monday},    // the last year the field holds
+	} {
+		n, err := tickets.NewNumberAt(c.at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tickets.InspectNumber(n)
+		if !got.Valid() || got.Reason() != "" || got.Number != n {
+			t.Fatalf("%v: %s inspected as %+v", c.at, n, got)
+		}
+		at := got.Issued
+		if at.Year() != c.year || int(at.Month()) != c.month || at.Day() != c.day || at.Hour() != c.hour || at.Minute() != 0 ||
+			at.Weekday() != c.weekday || at.Location().String() != "Africa/Nairobi" {
+			t.Fatalf("%v: %s names %v (%s), want %d-%02d-%02d %02d:00 %s", c.at, n, at, at.Weekday(), c.year, c.month, c.day, c.hour, c.weekday)
+		}
+	}
+}
+
+// Each way a number can fail is told apart, so support can say why: its shape, its check character, or its date.
+func TestInspectNumber_SaysWhyANumberIsRefused(t *testing.T) {
+	good := craft(fields(0, 12, 16, 15))
+	if c := tickets.InspectNumber(good); !c.Valid() || c.Issued.Weekday() != time.Wednesday {
+		t.Fatalf("crafted Wednesday 16 December 2026: %+v", c)
+	}
+	for in, want := range map[string]string{
+		"":                                 tickets.NumberBadFormat,
+		"7K2M-9P4X-3D8":                    tickets.NumberBadFormat, // a character missing
+		"7K2M-9P4X-3D8QQ":                  tickets.NumberBadFormat, // one too many
+		"7K2M-9P4X-3D8U":                   tickets.NumberBadFormat, // U is not in the alphabet
+		"7K2M-9P4X-3D8Q!":                  tickets.NumberBadFormat,
+		craft(fields(0, 2, 30, 10)):        tickets.NumberBadDate, // 30 February
+		craft(fields(1, 2, 29, 10)):        tickets.NumberBadDate, // 29 February 2027, not a leap year
+		craft(fields(0, 4, 31, 10)):        tickets.NumberBadDate, // 31 April
+		craft(fields(0, 0, 10, 10)):        tickets.NumberBadDate, // month 0
+		craft(fields(0, 13, 10, 10)):       tickets.NumberBadDate, // month 13
+		craft(fields(0, 12, 0, 10)):        tickets.NumberBadDate, // day 0
+		craft(fields(0, 12, 16, 24)):       tickets.NumberBadDate, // hour 24
+		craft(fields(0, 12, 16, 31)):       tickets.NumberBadDate, // hour 31
+		good[:13] + other(good[13]):        tickets.NumberBadChecksum,
+		strings.ToLower(good):              "",
+		strings.ReplaceAll(good, "-", " "): "",
+	} {
+		c := tickets.InspectNumber(in)
+		if c.Reason() != want || c.Valid() != (want == "") {
+			t.Errorf("%q: reason %q valid %v, want %q", in, c.Reason(), c.Valid(), want)
+		}
+		if want == tickets.NumberBadChecksum && (!c.Format || c.Checksum || c.Date) {
+			t.Errorf("%q: %+v", in, c)
+		}
+		if want == tickets.NumberBadDate && (!c.Format || !c.Checksum || c.Date || !c.Issued.IsZero()) {
+			t.Errorf("%q: %+v", in, c)
+		}
+	}
+	// O, I and L typed for 0, 1 and 1 are read as those
+	n := craft(fields(0, 12, 16, 15))
+	typed := strings.NewReplacer("0", "O", "1", "l").Replace(n)
+	if c := tickets.InspectNumber(typed); !c.Valid() || c.Number != n {
+		t.Fatalf("%q typed as %q: %+v", n, typed, c)
+	}
+}
+
+func other(b byte) string {
+	if b == '0' {
+		return "1"
+	}
+	return "0"
+}
+
+// A number from before ADR 0059 was 60 random bits: it keeps working as a ticket number, but most do not decode, and
+// the few that pass by chance are no more common than the odds allow (about 1 in 120).
+func TestInspectNumber_OlderRandomNumbersMostlyDoNotDecode(t *testing.T) {
+	const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	decoded := 0
+	const n = 20_000
+	for i := range n {
+		var v [tickets.NumberLen]int
+		x := uint64(i)*0x9E3779B97F4A7C15 + 12345
+		for j := range v {
+			x ^= x << 13
+			x ^= x >> 7
+			x ^= x << 17
+			v[j] = int(x & 31)
+		}
+		var b strings.Builder
+		for j, c := range v {
+			if j > 0 && j%4 == 0 {
+				b.WriteByte('-')
+			}
+			b.WriteByte(alphabet[c])
+		}
+		c := tickets.InspectNumber(b.String())
+		if !c.Format {
+			t.Fatalf("%s: an older number is still a well-formed ticket number", b.String())
+		}
+		if c.Valid() {
+			decoded++
+		}
+	}
+	if decoded > n/60 { // expected about n/120
+		t.Fatalf("%d of %d random numbers decoded", decoded, n)
+	}
+}

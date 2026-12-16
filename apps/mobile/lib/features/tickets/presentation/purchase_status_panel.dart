@@ -7,7 +7,7 @@ import '../../../core/formatting/money.dart';
 import '../../../core/widgets/failure_text.dart';
 import '../../../core/widgets/icon_disc.dart';
 import '../application/purchase_controller.dart';
-import 'widgets/ticket_stub.dart';
+import 'widgets/purchased_tickets.dart';
 
 /// Tells the player, in words, where a purchase stands, and shows the tickets once the server issued them.
 class PurchaseStatusPanel extends StatelessWidget {
@@ -49,8 +49,8 @@ class PurchaseStatusPanel extends StatelessWidget {
             : 'Your ${flow.result!.quantity} tickets are in the draws',
         children: [
           Text(
-            'Each ticket is one entry in today’s, this week’s, this month’s and this quarter’s draw. Its number was drawn '
-            'at random by our server and will not change.',
+            'Each ticket is one entry in today’s, this week’s, this month’s and this quarter’s draw. Its raffle ticket '
+            'number was issued by our server and will not change.',
             style: t.bodyMedium,
           ),
           if (flow.recovered) ...[
@@ -61,10 +61,12 @@ class PurchaseStatusPanel extends StatelessWidget {
             ),
           ],
           const SizedBox(height: Space.md),
-          for (final ticket in flow.result!.tickets) ...[
-            TicketStub(ticket: ticket, compact: true, onTap: () => context.go('/tickets/${ticket.id}')),
-            const SizedBox(height: Space.sm),
-          ],
+          PurchasedTickets(
+            tickets: flow.result!.tickets,
+            entries: flow.result!.entryCounts,
+            paidKes: flow.result!.totalKes,
+          ),
+          const SizedBox(height: Space.sm),
           Text(
             'Paid ${formatKes(flow.result!.totalKes)} · balance now ${formatKes(flow.result!.balanceKes)}',
             style: t.bodySmall,

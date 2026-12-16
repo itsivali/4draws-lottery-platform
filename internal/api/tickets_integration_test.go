@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -48,6 +49,35 @@ func (e *env) canBuy(t *testing.T, s session, gross int64) {
 	}
 }
 
+// noSplit fails when a player's answer carries any part of the split but the jackpots' shares: the operator's and
+// charity's shares and the pool rules stay in the back office.
+func noSplit(t *testing.T, raw string) {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, c := range x {
+				for _, bad := range []string{"operator", "charity", "company", "config_id", "bps", "split"} {
+					if strings.Contains(k, bad) {
+						t.Fatalf("a player's answer carries %q: %s", k, raw)
+					}
+				}
+				walk(c)
+			}
+		case []any:
+			for _, c := range x {
+				walk(c)
+			}
+		}
+	}
+	walk(v)
+}
+
 func TestAPI_TicketJourneyFromPurchaseToDetails(t *testing.T) {
 	e := setup(t)
 	s := e.signIn(t)
@@ -65,6 +95,29 @@ func TestAPI_TicketJourneyFromPurchaseToDetails(t *testing.T) {
 	number := first["ticket_number"].(string)
 	if len(number) != 14 || len(first["draws"].([]any)) != 4 || first["status"] != "paid" {
 		t.Fatalf("ticket %v", first)
+	}
+	// the ticket says what it gave each jackpot (the seeded split) and the purchase how many entries it holds
+	if c, _ := first["jackpot_contributions"].(map[string]any); c["daily_kes"] != float64(14) || c["weekly_kes"] != float64(11) ||
+		c["monthly_kes"] != float64(8) || c["quarterly_kes"] != float64(7) {
+		t.Fatalf("contributions %v", first["jackpot_contributions"])
+	}
+	if n, _ := r.Body["entries"].(map[string]any); n["daily"] != float64(3) || n["weekly"] != float64(3) || n["monthly"] != float64(3) ||
+		n["quarterly"] != float64(3) || n["total"] != float64(12) {
+		t.Fatalf("entries %v", r.Body["entries"])
+	}
+	// one instant, with its offset, for the purchase and every ticket in it
+	if at, err := time.Parse(time.RFC3339Nano, first["purchased_at"].(string)); err != nil || first["purchased_at"] != r.Body["purchased_at"] ||
+		!at.Equal(time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)) || first["purchase_date"] != "2026-10-21" ||
+		r.Body["tickets"].([]any)[2].(map[string]any)["purchased_at"] != r.Body["purchased_at"] {
+		t.Fatalf("purchased at %v / %v", first["purchased_at"], r.Body["purchased_at"])
+	}
+	noSplit(t, r.Raw)
+	for _, path := range []string{"/v1/tickets", "/v1/tickets/" + number, "/v1/tickets/config", "/v1/jackpots"} {
+		got := e.do(t, http.MethodGet, path, s.access, nil)
+		if got.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, got.Code, got.Raw)
+		}
+		noSplit(t, got.Raw)
 	}
 	// the same request again (a lost answer on a slow network) returns the same tickets and charges nothing
 	again := e.doKey(t, http.MethodPost, "/v1/tickets", s.access, "buy-1", map[string]any{"quantity": 3})
@@ -347,12 +400,23 @@ func TestStaffAPI_ATicketNumberSaysWhenItWasIssued(t *testing.T) {
 		t.Fatalf("staff list: %d %s", list.Code, list.Raw)
 	}
 	c := e.do(t, http.MethodGet, "/v1/staff/ticket-numbers/"+strings.ToLower(strings.ReplaceAll(number, "-", "")), tok, nil)
-	if c.Code != http.StatusOK || c.Body["valid"] != true || c.Body["number"] != number || c.Body["issued_at"] != "2026-10-21T15:00:00+03:00" {
+	if c.Code != http.StatusOK || c.Body["valid"] != true || c.Body["number"] != number || c.Body["issued_at"] != "2026-10-21T15:00:00+03:00" ||
+		c.Body["format_ok"] != true || c.Body["checksum_ok"] != true || c.Body["date_ok"] != true || c.Body["reason"] != nil {
 		t.Fatalf("check: %d %s", c.Code, c.Raw)
 	}
+	// the date and hour it carries, and the weekday worked out from the date (21 October 2026 is a Wednesday)
+	if enc, _ := c.Body["encoded"].(map[string]any); enc["year"] != float64(2026) || enc["month"] != float64(10) || enc["day"] != float64(21) ||
+		enc["hour"] != float64(15) || enc["weekday"] != "Wednesday" {
+		t.Fatalf("encoded: %s", c.Raw)
+	}
 	typo := number[:len(number)-1] + map[bool]string{true: "1", false: "0"}[number[len(number)-1] == '0']
-	if c := e.do(t, http.MethodGet, "/v1/staff/ticket-numbers/"+typo, tok, nil); c.Code != http.StatusOK || c.Body["valid"] != false {
+	if c := e.do(t, http.MethodGet, "/v1/staff/ticket-numbers/"+typo, tok, nil); c.Code != http.StatusOK || c.Body["valid"] != false ||
+		c.Body["reason"] != "checksum" || c.Body["format_ok"] != true || c.Body["checksum_ok"] != false || c.Body["encoded"] != nil || c.Body["issued_at"] != nil {
 		t.Fatalf("a typo: %d %s", c.Code, c.Raw)
+	}
+	if c := e.do(t, http.MethodGet, "/v1/staff/ticket-numbers/ABC", tok, nil); c.Code != http.StatusOK || c.Body["valid"] != false ||
+		c.Body["reason"] != "format" || c.Body["number"] != "" {
+		t.Fatalf("not a number: %d %s", c.Code, c.Raw)
 	}
 	if c := e.do(t, http.MethodGet, "/v1/staff/ticket-numbers/"+number, "", nil); c.Code != http.StatusUnauthorized {
 		t.Fatalf("without staff: %d", c.Code)

@@ -866,7 +866,9 @@ func (q *Queries) TicketParticipation(ctx context.Context, ticketID string) ([]T
 
 const ticketRow = `-- name: TicketRow :one
 SELECT t.id, t.user_id, t.ticket_number, t.purchase_id, t.price_kes, t.status, t.created_at, t.purchase_date,
-       c.version AS config_version, t.config_id, t.refunded_at, t.refunded_by, t.refund_reason
+       c.version AS config_version, t.config_id, t.refunded_at, t.refunded_by, t.refund_reason,
+       -- what this ticket gave each jackpot: its own configuration's, never the one in force now
+       c.daily_kes, c.weekly_kes, c.monthly_kes, c.quarterly_kes
 FROM tickets.tickets t JOIN tickets.ticket_configs c ON c.id = t.config_id
 WHERE t.id::text = $1::text OR t.ticket_number = $1::text
 `
@@ -885,6 +887,10 @@ type TicketRowRow struct {
 	RefundedAt    *time.Time
 	RefundedBy    *string
 	RefundReason  *string
+	DailyKes      int64
+	WeeklyKes     int64
+	MonthlyKes    int64
+	QuarterlyKes  int64
 }
 
 func (q *Queries) TicketRow(ctx context.Context, key string) (TicketRowRow, error) {
@@ -904,6 +910,10 @@ func (q *Queries) TicketRow(ctx context.Context, key string) (TicketRowRow, erro
 		&i.RefundedAt,
 		&i.RefundedBy,
 		&i.RefundReason,
+		&i.DailyKes,
+		&i.WeeklyKes,
+		&i.MonthlyKes,
+		&i.QuarterlyKes,
 	)
 	return i, err
 }

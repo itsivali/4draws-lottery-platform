@@ -172,3 +172,14 @@ ceremony (docs/runbooks/physical-draws.md, "Rehearsal"), grant `draw_official` t
 `auditor` to whoever runs the public screen), have the draw rules and the exception outcomes approved by the owner
 and, where required, the regulator (the owner approved them on 2026-12-15), and prepare the venue, drum, printer and
 evidence storage. Rehearsed end to end on 2026-12-15, locally and on the live sandbox (scripts/rehearse-physical-draw.py).
+
+## Addendum (2026-12-16): the player's ticket and the slip stay apart
+The player's ticket (ADR 0059 addendum) now shows its **Raffle Ticket Number**, when it was bought, what it gave each
+jackpot, and its four **draw entries**, each with its draw-entry number once given ("Entry no. pending" while a
+digital draw's entries are still open; none is invented). Three things stay distinct:
+- the **Raffle Ticket Number**: the ticket's own identity; never drawn, never printed on a slip;
+- the **draw-entry number**: the ticket's number in one draw (a physical draw's taken at payment, a digital draw's at
+  its freeze): this is what a presenter draws and calls;
+- the **physical slip**: printed per eligible entry of one physical draw, anonymous as before: no name, phone number,
+  payment reference or raffle ticket number.
+Nothing in slip printing, manifests, counting, approvals, entry numbering or selection changed.
