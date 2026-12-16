@@ -55,7 +55,7 @@ func Migrated(t *testing.T) string {
 }
 
 func startShared(ctx context.Context) error {
-	c, err := postgres.Run(ctx, "postgres:16-alpine",
+	c, err := postgres.Run(ctx, Image,
 		postgres.WithDatabase("postgres"),
 		postgres.WithUsername("lottery"),
 		postgres.WithPassword("lottery"),
