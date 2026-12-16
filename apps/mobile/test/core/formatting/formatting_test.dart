@@ -25,6 +25,23 @@ void main() {
     expect(formatEat(DateTime.parse('2026-10-26T10:05:00+03:00')), '26 Oct 2026, 10:05 EAT');
   });
 
+  test('a purchase time in full, Nairobi day and 12-hour clock: the weekday is the Nairobi date\'s', () {
+    final t = DateTime.utc(2026, 12, 16, 12, 34, 56);
+    expect(formatEatLongDate(t), 'Wednesday, 16 December 2026');
+    expect(formatEatClock(t), '3:34 PM EAT');
+    expect(formatEatStamp(t), 'Wed 16 Dec 2026 · 3:34 PM EAT');
+    // 21:05 UTC on the 16th is 00:05 on Thursday the 17th in Nairobi
+    final late = DateTime.utc(2026, 12, 16, 21, 5);
+    expect(formatEatLongDate(late), 'Thursday, 17 December 2026');
+    expect(formatEatClock(late), '12:05 AM EAT');
+    expect(formatEatClock(DateTime.parse('2026-12-16T12:00:00+03:00')), '12:00 PM EAT');
+    expect(formatEatLongDate(DateTime.parse('2026-12-31T23:59:59+03:00')), 'Thursday, 31 December 2026');
+    expect(formatEatLongDate(DateTime.utc(2026, 12, 31, 21)), 'Friday, 1 January 2027');
+    expect(formatEatLongDate(DateTime.utc(2028, 2, 29, 6)), 'Tuesday, 29 February 2028');
+    // the same instant given in another zone reads the same
+    expect(formatEatClock(DateTime.parse('2026-12-16T04:34:00-08:00')), '3:34 PM EAT');
+  });
+
   test('calendar dates (play days, draw periods) are not shifted by time zones', () {
     expect(formatDay(DateTime.utc(2026, 10, 26)), 'Mon 26 Oct');
     expect(formatPeriod(DateTime.utc(2026, 10, 1), DateTime.utc(2026, 10, 31)), '1 – 31 Oct 2026');

@@ -126,8 +126,9 @@ describe('tickets', () => {
     const user = userEvent.setup()
     const stamped: Ticket = { ...ticket, ticket_number: 'K7QM-W2ZD-9XHT', number_says: { issued_at: '2026-12-04T12:00:00+03:00', matches: true } }
     const route = (_m: string, url: URL) => {
-      if (url.pathname === '/v1/staff/ticket-numbers/K7QM-W2ZD-9XHT') return { status: 200, body: { number: 'K7QM-W2ZD-9XHT', valid: true, issued_at: '2026-12-04T12:00:00+03:00' } }
-      if (url.pathname.startsWith('/v1/staff/ticket-numbers/')) return { status: 200, body: { number: 'K7QM-W2ZD-9XH0', valid: false } }
+      if (url.pathname === '/v1/staff/ticket-numbers/K7QM-W2ZD-9XHT') return { status: 200, body: { number: 'K7QM-W2ZD-9XHT', valid: true, issued_at: '2026-12-04T12:00:00+03:00', encoded: { year: 2026, month: 12, day: 4, weekday: 'Friday', hour: 12 } } }
+      if (url.pathname === '/v1/staff/ticket-numbers/K7QM-W2ZD-9XHU') return { status: 200, body: { number: '', valid: false, reason: 'format' } }
+      if (url.pathname.startsWith('/v1/staff/ticket-numbers/')) return { status: 200, body: { number: 'K7QM-W2ZD-9XH0', valid: false, reason: 'checksum' } }
       return { status: 200, body: { tickets: url.searchParams.get('number') === 'K7QM-W2ZD-9XH0' ? [] : [stamped], next_before: null } }
     }
     renderSignedIn(<TicketsPage />, { roles: ['staff'], route })
@@ -136,11 +137,18 @@ describe('tickets', () => {
 
     await user.type(screen.getByRole('textbox', { name: /Ticket number/ }), 'k7qm-w2zd-9xht')
     await user.click(screen.getByRole('button', { name: 'Search' }))
-    expect(await screen.findByText(/is a 4draws ticket number issued/)).toHaveTextContent('4 Dec 2026, 12:00–13:00 EAT')
+    const said = await screen.findByText(/is a 4draws ticket number issued/)
+    expect(said).toHaveTextContent('Friday, 4 Dec 2026, 12:00–13:00 EAT')
+    expect(said).toHaveTextContent(/carries the hour only/)
 
     await user.clear(screen.getByRole('textbox', { name: /Ticket number/ }))
     await user.type(screen.getByRole('textbox', { name: /Ticket number/ }), 'K7QM-W2ZD-9XH0')
     await user.click(screen.getByRole('button', { name: 'Search' }))
     expect(await screen.findByText(/is not a number 4draws issued/)).toBeInTheDocument()
+
+    await user.clear(screen.getByRole('textbox', { name: /Ticket number/ }))
+    await user.type(screen.getByRole('textbox', { name: /Ticket number/ }), 'K7QM-W2ZD-9XHU')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    expect(await screen.findByText(/cannot be a ticket number/)).toBeInTheDocument()
   })
 })

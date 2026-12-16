@@ -58,6 +58,80 @@ class Participation {
       : drawStatus == 'conducted' || drawStatus == 'approved' || drawStatus == 'paid';
 }
 
+/// What one ticket gave each of the four jackpots, in shillings, under the configuration it was sold under (an old
+/// ticket keeps its figures after the split changes). The server sends nothing else of the split.
+class JackpotContributions {
+  const JackpotContributions({
+    required this.dailyKes,
+    required this.weeklyKes,
+    required this.monthlyKes,
+    required this.quarterlyKes,
+  });
+
+  factory JackpotContributions.fromJson(JsonObject j) => JackpotContributions(
+    dailyKes: j.integer('daily_kes'),
+    weeklyKes: j.integer('weekly_kes'),
+    monthlyKes: j.integer('monthly_kes'),
+    quarterlyKes: j.integer('quarterly_kes'),
+  );
+
+  final int dailyKes;
+  final int weeklyKes;
+  final int monthlyKes;
+  final int quarterlyKes;
+
+  /// What the ticket gave one draw type's jackpot.
+  int of(DrawType t) => switch (t) {
+    DrawType.daily => dailyKes,
+    DrawType.weekly => weeklyKes,
+    DrawType.monthly => monthlyKes,
+    DrawType.quarterly => quarterlyKes,
+  };
+}
+
+/// How many draw entries a set of tickets holds in each kind of draw, counted from their participation records: one
+/// ticket is one entry in each of the four draws.
+class EntryCounts {
+  const EntryCounts({required this.daily, required this.weekly, required this.monthly, required this.quarterly});
+
+  factory EntryCounts.fromJson(JsonObject j) => EntryCounts(
+    daily: j.integer('daily'),
+    weekly: j.integer('weekly'),
+    monthly: j.integer('monthly'),
+    quarterly: j.integer('quarterly'),
+  );
+
+  /// Counted from the tickets' own draws (for a server that does not send the counts).
+  factory EntryCounts.of(Iterable<Ticket> tickets) {
+    final n = {for (final t in DrawType.values) t: 0};
+    for (final t in tickets) {
+      for (final p in t.draws) {
+        n[p.type] = n[p.type]! + 1;
+      }
+    }
+    return EntryCounts(
+      daily: n[DrawType.daily]!,
+      weekly: n[DrawType.weekly]!,
+      monthly: n[DrawType.monthly]!,
+      quarterly: n[DrawType.quarterly]!,
+    );
+  }
+
+  final int daily;
+  final int weekly;
+  final int monthly;
+  final int quarterly;
+
+  int get total => daily + weekly + monthly + quarterly;
+
+  int of(DrawType t) => switch (t) {
+    DrawType.daily => daily,
+    DrawType.weekly => weekly,
+    DrawType.monthly => monthly,
+    DrawType.quarterly => quarterly,
+  };
+}
+
 /// A numbered ticket: its number was drawn at random by the server and never changes.
 class Ticket {
   const Ticket({
@@ -70,6 +144,7 @@ class Ticket {
     required this.purchaseDate,
     required this.draws,
     this.refundedAt,
+    this.jackpotContributions,
   });
 
   factory Ticket.fromJson(JsonObject j) => Ticket(
@@ -82,6 +157,9 @@ class Ticket {
     purchaseDate: j.date('purchase_date'),
     draws: j.list('draws', Participation.fromJson),
     refundedAt: j.instantOrNull('refunded_at'),
+    jackpotContributions: j.raw['jackpot_contributions'] == null
+        ? null
+        : JackpotContributions.fromJson(j.object('jackpot_contributions')),
   );
 
   final String id;
@@ -95,6 +173,9 @@ class Ticket {
   final DateTime purchaseDate;
   final List<Participation> draws;
   final DateTime? refundedAt;
+
+  /// What this ticket gave each jackpot; null from a server that does not say.
+  final JackpotContributions? jackpotContributions;
 
   bool get refunded => status == 'refunded';
 
@@ -116,7 +197,7 @@ enum TicketOrderStatus {
 
 /// The tickets a top-up was asked for ("Buy with M-Pesa"), and what became of them.
 class TicketOrder {
-  const TicketOrder({required this.quantity, required this.status, this.reason, this.tickets = const []});
+  const TicketOrder({required this.quantity, required this.status, this.reason, this.tickets = const [], this.entries});
 
   factory TicketOrder.fromJson(JsonObject j) => TicketOrder(
     quantity: j.integer('quantity'),
@@ -127,6 +208,7 @@ class TicketOrder {
     },
     reason: j.strOrNull('reason'),
     tickets: j.raw['tickets'] == null ? const [] : j.list('tickets', Ticket.fromJson),
+    entries: j.raw['entries'] == null ? null : EntryCounts.fromJson(j.object('entries')),
   );
 
   final int quantity;
@@ -136,6 +218,10 @@ class TicketOrder {
   /// draw_closing, not_on_sale, account, too_late, not_paid or error.
   final String? reason;
   final List<Ticket> tickets;
+  final EntryCounts? entries;
+
+  /// The draw entries the bought tickets hold: the server's count, else counted from the tickets.
+  EntryCounts get entryCounts => entries ?? EntryCounts.of(tickets);
 }
 
 /// One purchase of one or more tickets, as the server answered it.
@@ -149,6 +235,7 @@ class TicketPurchase {
     required this.tickets,
     required this.balanceKes,
     this.replayed = false,
+    this.entries,
   });
 
   factory TicketPurchase.fromJson(JsonObject j, {bool replayed = false}) => TicketPurchase(
@@ -160,6 +247,7 @@ class TicketPurchase {
     tickets: j.list('tickets', Ticket.fromJson),
     balanceKes: j.integer('balance_kes'),
     replayed: replayed,
+    entries: j.raw['entries'] == null ? null : EntryCounts.fromJson(j.object('entries')),
   );
 
   final String id;
@@ -172,6 +260,10 @@ class TicketPurchase {
 
   /// The same purchase answered again (a retry with its key): nothing new was charged.
   final bool replayed;
+  final EntryCounts? entries;
+
+  /// The draw entries the purchase holds: the server's count, else counted from its tickets.
+  EntryCounts get entryCounts => entries ?? EntryCounts.of(tickets);
 }
 
 /// The price and limits in force, and how many tickets the player may still buy today.

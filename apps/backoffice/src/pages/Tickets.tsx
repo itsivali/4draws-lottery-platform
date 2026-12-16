@@ -58,8 +58,12 @@ function NumberCheckPanel({ number }: { number: string }) {
           <p className="m-0">
             <span className="font-mono font-semibold">{c.number || number}</span>
             {c.valid && c.issued_at
-              ? <> is a 4draws ticket number issued <strong>{hourOf(c.issued_at)}</strong>.</>
-              : <> is not a number 4draws issued since ticket numbers began carrying their time: a mistyped character, a ticket from before 11 December 2026, or not one of ours.</>}
+              ? <> is a 4draws ticket number issued on <strong>{c.encoded?.weekday ? `${c.encoded.weekday}, ` : ''}{hourOf(c.issued_at)}</strong>. The number carries the hour only; the exact time of purchase is on the ticket below.</>
+              : c.reason === 'format'
+                ? <> cannot be a ticket number: it needs 12 letters and digits (no I, L, O or U).</>
+                : c.reason === 'date'
+                  ? <> passes the check character but names no real date and hour: it was not issued by 4draws, or it is a ticket from before 11 December 2026.</>
+                  : <> is not a number 4draws issued since ticket numbers began carrying their time: a mistyped character, a ticket from before 11 December 2026, or not one of ours.</>}
           </p>
         </div>
       )}

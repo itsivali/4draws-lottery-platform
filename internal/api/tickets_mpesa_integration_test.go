@@ -59,6 +59,13 @@ func TestAPI_ATicketBoughtWithMPesaIsIssuedWhenThePaymentIsCredited(t *testing.T
 		t.Fatalf("replay: %d %s (jobs %v)", again.Code, again.Raw, e.pay.jobs)
 	}
 
+	// while the prompt waits, nothing is issued
+	if mine := e.do(t, http.MethodGet, "/v1/tickets", s.access, nil); len(mine.Body["tickets"].([]any)) != 0 {
+		t.Fatalf("a ticket before the payment: %s", mine.Raw)
+	}
+	// M-Pesa confirms 9 minutes after the prompt: the ticket is bought then, not when it was asked for
+	asked, _ := e.clk.Now(t.Context(), nil)
+	e.clk.Advance(9 * time.Minute)
 	e.paid(t, id, "QJ7XK2M9PL", 50)
 
 	got := e.do(t, http.MethodGet, "/v1/payments/"+id, s.access, nil)
@@ -72,6 +79,16 @@ func TestAPI_ATicketBoughtWithMPesaIsIssuedWhenThePaymentIsCredited(t *testing.T
 	if len(number) != 14 || len(ticket["draws"].([]any)) != 4 || ticket["status"] != "paid" || ticket["purchased_at"] == nil {
 		t.Fatalf("ticket: %v", ticket)
 	}
+	if bought, _ := time.Parse(time.RFC3339Nano, ticket["purchased_at"].(string)); !bought.Equal(asked.Add(9 * time.Minute)) {
+		t.Fatalf("purchased at %v, want the credit's instant, 9 minutes after %v", ticket["purchased_at"], asked)
+	}
+	if entries, _ := order["entries"].(map[string]any); entries["total"] != float64(4) || entries["daily"] != float64(1) {
+		t.Fatalf("order entries: %s", got.Raw)
+	}
+	if c, _ := ticket["jackpot_contributions"].(map[string]any); c["daily_kes"] == nil || c["quarterly_kes"] == nil {
+		t.Fatalf("contributions: %v", ticket)
+	}
+	noSplit(t, got.Raw)
 	mine := e.do(t, http.MethodGet, "/v1/tickets", s.access, nil)
 	if list, _ := mine.Body["tickets"].([]any); len(list) != 1 || list[0].(map[string]any)["ticket_number"] != number {
 		t.Fatalf("my tickets: %s", mine.Raw)

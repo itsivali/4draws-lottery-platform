@@ -124,6 +124,14 @@ String drawDayText(Participation p) {
 /// A participation's draw-entry number, for a tile: "Entry 001247".
 String? entryLabel(Participation p) => p.entryRef == null ? null : 'Entry ${p.entryRef}';
 
+/// In place of a draw-entry number not given yet: a digital draw numbers its entries when they close; none is
+/// invented before then.
+const entryPending = 'Entry no. pending';
+
+/// Whether a draw-entry number is still to come: the draw has not closed its entries. (A closed draw without one, from
+/// before draw-entry numbers, shows none rather than "pending".)
+bool entryAwaited(Participation p) => p.entryRef == null && const {'scheduled', 'open'}.contains(p.drawStatus);
+
 /// Where a ticket stands in one draw, as an icon, a tone and a few words for a tile.
 (StatusTone, IconData, String) participationTile(Participation p) {
   if (p.won) return (StatusTone.success, Icons.emoji_events_rounded, 'Won ${formatKes(p.prizeKes ?? 0)}');

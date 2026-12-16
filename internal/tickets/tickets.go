@@ -151,6 +151,49 @@ type Participation struct {
 	PrizeKES        int64  `json:"prize_kes,omitempty"`
 }
 
+// JackpotContributions is what one ticket gave each of the four jackpots, from the ticket configuration it was sold
+// under (never the one in force now, so an old ticket keeps its figures after the split changes). It is the only part of
+// the split a player sees: the operator's and charity's shares stay in the back office.
+type JackpotContributions struct {
+	DailyKES     int64 `json:"daily_kes"`
+	WeeklyKES    int64 `json:"weekly_kes"`
+	MonthlyKES   int64 `json:"monthly_kes"`
+	QuarterlyKES int64 `json:"quarterly_kes"`
+}
+
+// EntryCounts is how many entries a set of tickets holds in each kind of draw, counted from their participation
+// records (one ticket: one in each, four in all).
+type EntryCounts struct {
+	Daily     int `json:"daily"`
+	Weekly    int `json:"weekly"`
+	Monthly   int `json:"monthly"`
+	Quarterly int `json:"quarterly"`
+	Total     int `json:"total"`
+}
+
+// CountEntries counts the participations of the given tickets by draw type.
+func CountEntries(ts []Ticket) EntryCounts {
+	var c EntryCounts
+	for _, t := range ts {
+		for _, p := range t.Draws {
+			switch p.DrawType {
+			case "daily":
+				c.Daily++
+			case "weekly":
+				c.Weekly++
+			case "monthly":
+				c.Monthly++
+			case "quarterly":
+				c.Quarterly++
+			default:
+				continue
+			}
+			c.Total++
+		}
+	}
+	return c
+}
+
 // Ticket is one numbered ticket.
 type Ticket struct {
 	ID            string `json:"id"`
@@ -166,6 +209,8 @@ type Ticket struct {
 	RefundedAt    *time.Time      `json:"refunded_at,omitempty"`
 	RefundReason  string          `json:"refund_reason,omitempty"`
 	Draws         []Participation `json:"draws"`
+	// JackpotContributions is what this ticket gave the four jackpots, under its own configuration version.
+	JackpotContributions JackpotContributions `json:"jackpot_contributions"`
 }
 
 // Purchase is one purchase of one or more tickets.
@@ -176,8 +221,10 @@ type Purchase struct {
 	TotalKES    int64     `json:"total_kes"`
 	PurchasedAt time.Time `json:"purchased_at"`
 	Tickets     []Ticket  `json:"tickets"`
-	BalanceKES  int64     `json:"balance_kes"`
-	Replayed    bool      `json:"replayed"` // the key was used before: nothing new was charged
+	// Entries is how many entries the purchase's tickets hold in each draw, from their participation records.
+	Entries    EntryCounts `json:"entries"`
+	BalanceKES int64       `json:"balance_kes"`
+	Replayed   bool        `json:"replayed"` // the key was used before: nothing new was charged
 }
 
 // Config is a ticket configuration version.
@@ -492,6 +539,7 @@ func (s *Service) loadPurchase(ctx context.Context, q *store.Queries, p store.Ti
 		}
 		out.Tickets = append(out.Tickets, t)
 	}
+	out.Entries = CountEntries(out.Tickets)
 	return out, nil
 }
 
@@ -504,7 +552,8 @@ func (s *Service) load(ctx context.Context, q *store.Queries, key string) (Ticke
 	}
 	t := Ticket{ID: r.ID, Number: r.TicketNumber, UserID: r.UserID, PurchaseID: r.PurchaseID, PriceKES: r.PriceKes, Status: r.Status,
 		PurchasedAt: r.CreatedAt, PurchaseDate: r.PurchaseDate.Format(time.DateOnly), ConfigVersion: int(r.ConfigVersion),
-		RefundedAt: r.RefundedAt, Draws: []Participation{}, configID: r.ConfigID}
+		RefundedAt: r.RefundedAt, Draws: []Participation{}, configID: r.ConfigID,
+		JackpotContributions: JackpotContributions{DailyKES: r.DailyKes, WeeklyKES: r.WeeklyKes, MonthlyKES: r.MonthlyKes, QuarterlyKES: r.QuarterlyKes}}
 	if r.RefundReason != nil {
 		t.RefundReason = *r.RefundReason
 	}

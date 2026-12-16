@@ -50,6 +50,43 @@ void main() {
     expect(old.perTicketKes, isNull);
   });
 
+  test('a ticket says what it gave each jackpot; an older server that does not is still read', () {
+    final t = Ticket.fromJson(JsonObject(ticketJson()));
+    expect(t.jackpotContributions!.dailyKes, 5);
+    expect(DrawType.values.map(t.jackpotContributions!.of), [5, 3, 2, 1]);
+    expect(t.purchasedAt, DateTime.utc(2026, 10, 26, 7));
+    final old = Ticket.fromJson(JsonObject(ticketJson()..remove('jackpot_contributions')));
+    expect(old.jackpotContributions, isNull);
+    expect(old.number, '4D7K-M2QX-9H3A');
+  });
+
+  test('a purchase holds four entries for every ticket: from the server, or counted from the tickets', () {
+    final three = [
+      for (final id in ['a', 'b', 'c']) ticketJson(id: id),
+    ];
+    final p = TicketPurchase.fromJson(JsonObject(purchaseJson(tickets: three)));
+    expect([p.entryCounts.daily, p.entryCounts.weekly, p.entryCounts.monthly, p.entryCounts.quarterly], [3, 3, 3, 3]);
+    expect(p.entryCounts.total, 12);
+    final older = TicketPurchase.fromJson(JsonObject(purchaseJson(tickets: three)..remove('entries')));
+    expect(older.entries, isNull);
+    expect(older.entryCounts.total, 12);
+    for (final n in [1, 2, 3, 5]) {
+      final c = EntryCounts.of([for (var i = 0; i < n; i++) Ticket.fromJson(JsonObject(ticketJson()))]);
+      expect([c.daily, c.weekly, c.monthly, c.quarterly, c.total], [n, n, n, n, 4 * n]);
+    }
+    final order = TicketOrder.fromJson(
+      JsonObject({
+        'quantity': 1,
+        'status': 'bought',
+        'tickets': [ticketJson()],
+        'entries': entriesJson(1),
+      }),
+    );
+    expect(order.entryCounts.total, 4);
+    final waiting = TicketOrder.fromJson(JsonObject({'quantity': 2, 'status': 'waiting'}));
+    expect(waiting.entryCounts.total, 0, reason: 'no ticket, no entry, until M-Pesa confirms');
+  });
+
   test('a won draw counts toward what the ticket has won', () {
     final json = ticketJson();
     (json['draws']! as List<Map<String, Object?>>)[0] = {

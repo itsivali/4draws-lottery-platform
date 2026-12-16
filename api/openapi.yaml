@@ -3369,7 +3369,8 @@ paths:
       summary: What a ticket number says (ADR 0059), whether or not such a ticket exists
       description: |
         Reads the hour a number says it was issued, Nairobi time. `valid` is false for a number with a wrong check
-        character (a typo), one from before ADR 0059, or one 4draws never issued.
+        character (a typo), one from before ADR 0059, or one 4draws never issued; `reason` says which check failed.
+        The number carries the hour only: the exact purchase time is in the ticket's record.
       security: [{ staffBearer: [] }]
       parameters: [{ name: number, in: path, required: true, schema: { type: string }, description: "As typed: case, hyphens and spaces do not matter." }]
       responses:
@@ -3383,7 +3384,21 @@ paths:
                 properties:
                   number: { type: string, description: "The number as stored (XXXX-XXXX-XXXX), or empty when it cannot be one." }
                   valid: { type: boolean }
-                  issued_at: { type: string, format: date-time }
+                  reason: { type: string, enum: [format, checksum, date], description: "Absent when valid. format: not 12 characters of the alphabet; checksum: the check character disagrees; date: the fields are not a real date and hour." }
+                  format_ok: { type: boolean }
+                  checksum_ok: { type: boolean }
+                  date_ok: { type: boolean }
+                  issued_at: { type: string, format: date-time, description: "The start of the hour the number names, Nairobi time." }
+                  encoded:
+                    type: object
+                    description: The date and hour the number carries (Nairobi). The weekday is worked out from the date; it is not stored in the number.
+                    required: [year, month, day, weekday, hour]
+                    properties:
+                      year: { type: integer }
+                      month: { type: integer, minimum: 1, maximum: 12 }
+                      day: { type: integer, minimum: 1, maximum: 31 }
+                      weekday: { type: string, enum: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday] }
+                      hour: { type: integer, minimum: 0, maximum: 23 }
         "401": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
   /v1/staff/tickets/{ticket}/refund:
@@ -6178,6 +6193,29 @@ components:
         refunded_at: { type: string, format: date-time }
         refund_reason: { type: string }
         draws: { type: array, items: { $ref: "#/components/schemas/Participation" } }
+        jackpot_contributions: { $ref: "#/components/schemas/JackpotContributions" }
+    JackpotContributions:
+      type: object
+      description: |
+        What one ticket gave each of the four jackpots, in whole shillings, under the ticket configuration it was sold
+        under (not the one in force now). This is the only part of the split a player is sent: the operator's and
+        charity's shares are not published.
+      required: [daily_kes, weekly_kes, monthly_kes, quarterly_kes]
+      properties:
+        daily_kes: { type: integer }
+        weekly_kes: { type: integer }
+        monthly_kes: { type: integer }
+        quarterly_kes: { type: integer }
+    EntryCounts:
+      type: object
+      description: How many draw entries a set of tickets holds in each kind of draw, counted from their participation records (four for every ticket).
+      required: [daily, weekly, monthly, quarterly, total]
+      properties:
+        daily: { type: integer }
+        weekly: { type: integer }
+        monthly: { type: integer }
+        quarterly: { type: integer }
+        total: { type: integer }
     StaffTicket:
       allOf:
         - { $ref: "#/components/schemas/Ticket" }
@@ -6189,7 +6227,9 @@ components:
               type: object
               description: |
                 When the ticket's number says it was issued (ADR 0059): the start of the hour, Nairobi time, and whether
-                the purchase was made in that hour. Absent for numbers issued before ADR 0059.
+                the purchase was made in that hour. Absent for numbers issued before ADR 0059, and for a ticket bought
+                before 14 December 2026 whose number does not match (an older random number that passes the check by
+                chance is not a fake).
               required: [issued_at, matches]
               properties:
                 issued_at: { type: string, format: date-time }
@@ -6204,6 +6244,7 @@ components:
         total_kes: { type: integer }
         purchased_at: { type: string, format: date-time }
         tickets: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
+        entries: { $ref: "#/components/schemas/EntryCounts" }
         balance_kes: { type: integer }
         replayed: { type: boolean }
     TicketConfig:
@@ -6612,6 +6653,7 @@ components:
             status: { type: string, enum: [waiting, bought, not_bought] }
             reason: { type: string }
             tickets: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
+            entries: { $ref: "#/components/schemas/EntryCounts" }
     MoneyBounds:
       type: object
       required: [min_kes, max_kes]

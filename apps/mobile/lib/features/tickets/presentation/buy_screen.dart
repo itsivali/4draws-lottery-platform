@@ -34,6 +34,7 @@ import '../domain/ticket_models.dart';
 import 'jackpot_growth.dart';
 import 'purchase_status_panel.dart';
 import 'ticket_copy.dart';
+import 'widgets/purchased_tickets.dart';
 import 'widgets/ticket_stub.dart';
 
 /// Buying numbered tickets (ADR 0043): the four jackpots, the price, how many, and the tickets once issued.
@@ -410,15 +411,17 @@ class _MpesaPurchaseStatus extends StatelessWidget {
       below: (x) => switch (x) {
         TopUp(
           status: TopUpStatus.credited,
-          ticketOrder: TicketOrder(status: TicketOrderStatus.bought, :final tickets),
+          ticketOrder: final TicketOrder order && TicketOrder(status: TicketOrderStatus.bought),
         ) =>
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final ticket in tickets) ...[
-                TicketStub(ticket: ticket, onTap: () => context.go('/tickets/${ticket.id}')),
-                const SizedBox(height: Space.sm),
-              ],
+              PurchasedTickets(
+                tickets: order.tickets,
+                entries: order.entryCounts,
+                paidKes: order.tickets.fold(0, (a, t) => a + t.priceKes),
+              ),
+              const SizedBox(height: Space.sm),
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(onPressed: () => context.go('/tickets/mine'), child: const Text('All my tickets')),

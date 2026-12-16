@@ -45,6 +45,8 @@ type MpesaOrder struct {
 	// low_balance, draw_closing, not_on_sale, too_late, account or error
 	Reason  string   `json:"reason,omitempty"`
 	Tickets []Ticket `json:"tickets,omitempty"`
+	// Entries, once bought, is how many entries the tickets hold in each draw.
+	Entries *EntryCounts `json:"entries,omitempty"`
 }
 
 // MpesaQuote is what an M-Pesa order of quantity tickets asks the player to pay now: the price of the tickets less the
@@ -224,6 +226,8 @@ func (s *Service) MpesaOrders(ctx context.Context, userID string, paymentIDs []s
 				}
 				o.Tickets = append(o.Tickets, t)
 			}
+			c := CountEntries(o.Tickets)
+			o.Entries = &c
 		}
 		out[r.PaymentID] = o
 	}

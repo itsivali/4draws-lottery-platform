@@ -23,7 +23,8 @@ const NumberLen = 12
 //
 //	0 r0   1 year+r0   2 r1   3 day+r1   |   4 r2   5 hour+r2   6 month+r3   7 r3   |   8 r4   9 r5   10 r6   11 check
 //
-// year is the year less 2026 (until 2057). check is the sum of (2×position+1) times
+// year is the year less 2026, so it reads correctly from 2026 to 2057; a later year would wrap to 2026 (ADR 0059 notes
+// how to extend it without invalidating issued numbers). check is the sum of (2×position+1) times
 // each of the first 11 values, mod 32. The weights are odd, so every mistyped single character changes it, and the
 // check character is as uniformly distributed as the rest.
 const epochYear = 2026
@@ -76,14 +77,54 @@ func check(v [NumberLen]int) int {
 	return sum & 31
 }
 
-// DecodeNumber reads when a ticket number says it was issued: the start of its hour, in Nairobi time. ok is
-// false when the number is malformed, its check character is wrong, or its fields are not a real time (a number issued
-// before ADR 0059, or mistyped).
-func DecodeNumber(number string) (issued time.Time, ok bool) {
-	n := NormalizeNumber(number)
-	if n == "" {
-		return time.Time{}, false
+// NumbersCarryTimeSince is an instant by which every server issued numbers that carry their time (ADR 0059; deployed
+// with v1.2.0 by 2026-12-13). It is deliberately late: a ticket bought before it may hold an older, fully random
+// number, which by chance (about 1 in 120) passes the check character and names some hour, so staff tools must not
+// read a mismatch on such a ticket as a sign of fraud.
+var NumbersCarryTimeSince = time.Date(2026, 12, 14, 0, 0, 0, 0, nairobi)
+
+// Why a number does not say when it was issued.
+const (
+	NumberBadFormat   = "format"   // not 12 characters of the alphabet
+	NumberBadChecksum = "checksum" // a mistyped character, an older number, or not one of ours
+	NumberBadDate     = "date"     // the check character agrees but the fields are not a real date and hour
+)
+
+// NumberCheck is what a ticket number says about itself (ADR 0059), for staff. Issued is the start of the hour it names
+// in Nairobi time, not the exact purchase time: that is only in the ticket's purchase record.
+type NumberCheck struct {
+	Number   string    // as stored (XXXX-XXXX-XXXX); "" when the input cannot be a number
+	Format   bool      // 12 characters of Crockford's base32
+	Checksum bool      // the check character agrees with the other eleven
+	Date     bool      // the year, month, day and hour fields name a real hour
+	Issued   time.Time // when all three hold
+}
+
+// Valid reports whether the number names the hour it was issued.
+func (c NumberCheck) Valid() bool { return c.Format && c.Checksum && c.Date }
+
+// Reason is NumberBadFormat, NumberBadChecksum or NumberBadDate, or "" for a valid number.
+func (c NumberCheck) Reason() string {
+	switch {
+	case !c.Format:
+		return NumberBadFormat
+	case !c.Checksum:
+		return NumberBadChecksum
+	case !c.Date:
+		return NumberBadDate
 	}
+	return ""
+}
+
+// InspectNumber checks a number as a person typed it: its shape, its check character and the date and hour it names.
+// The weekday is not stored in the number; it follows from the date (Issued.Weekday()).
+func InspectNumber(number string) NumberCheck {
+	n := NormalizeNumber(number)
+	out := NumberCheck{Number: n}
+	if n == "" {
+		return out
+	}
+	out.Format = true
 	var v [NumberLen]int
 	i := 0
 	for _, r := range n {
@@ -94,21 +135,31 @@ func DecodeNumber(number string) (issued time.Time, ok bool) {
 		i++
 	}
 	if check(v) != v[11] {
-		return time.Time{}, false
+		return out
 	}
+	out.Checksum = true
 	sub := func(a, b int) int { return (a - b + 32) & 31 }
 	year := epochYear + sub(v[1], v[0])
 	day := sub(v[3], v[2])
 	hour := sub(v[5], v[4])
 	month := sub(v[6], v[7])
 	if month < 1 || month > 12 || day < 1 || hour > 23 {
-		return time.Time{}, false
+		return out
 	}
 	t := time.Date(year, time.Month(month), day, hour, 0, 0, 0, nairobi)
 	if t.Day() != day { // 31 February and the like
-		return time.Time{}, false
+		return out
 	}
-	return t, true
+	out.Date, out.Issued = true, t
+	return out
+}
+
+// DecodeNumber reads when a ticket number says it was issued: the start of its hour, in Nairobi time. ok is
+// false when the number is malformed, its check character is wrong, or its fields are not a real time (a number issued
+// before ADR 0059, or mistyped).
+func DecodeNumber(number string) (issued time.Time, ok bool) {
+	c := InspectNumber(number)
+	return c.Issued, c.Valid()
 }
 
 // NormalizeNumber turns what a person typed into the stored form: upper case, the hyphens restored, and the

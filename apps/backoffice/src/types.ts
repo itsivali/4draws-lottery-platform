@@ -97,7 +97,15 @@ export interface Ticket {
 export interface NumberCheck {
   number: string
   valid: boolean
+  /** which check failed: the shape, the check character, or the date and hour it names */
+  reason?: 'format' | 'checksum' | 'date'
+  format_ok?: boolean
+  checksum_ok?: boolean
+  date_ok?: boolean
+  /** the start of the hour it names, Nairobi time: not the exact purchase time */
   issued_at?: string
+  /** the date and hour it carries; the weekday is worked out from the date */
+  encoded?: { year: number; month: number; day: number; weekday: string; hour: number }
 }
 
 export type Pool = 'daily' | 'weekly' | 'monthly' | 'quarterly'

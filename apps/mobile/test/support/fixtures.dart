@@ -11,6 +11,23 @@ List<Map<String, Object?>> participationJson() => [
     {'draw_type': type, 'period_start': start, 'period_end': end, 'draw_status': 'open', 'won': false},
 ];
 
+/// What one ticket gives each jackpot under the configuration in force in these fixtures.
+Map<String, Object?> contributionsJson({int daily = 5, int weekly = 3, int monthly = 2, int quarterly = 1}) => {
+  'daily_kes': daily,
+  'weekly_kes': weekly,
+  'monthly_kes': monthly,
+  'quarterly_kes': quarterly,
+};
+
+/// The entries of [tickets] tickets, as the server counts them.
+Map<String, Object?> entriesJson(int tickets) => {
+  'daily': tickets,
+  'weekly': tickets,
+  'monthly': tickets,
+  'quarterly': tickets,
+  'total': 4 * tickets,
+};
+
 Map<String, Object?> ticketJson({
   String id = 'ticket-1',
   String number = '4D7K-M2QX-9H3A',
@@ -24,6 +41,7 @@ Map<String, Object?> ticketJson({
   'purchased_at': '2026-10-26T10:00:00+03:00',
   'purchase_date': '2026-10-26',
   'draws': participationJson(),
+  'jackpot_contributions': contributionsJson(),
 };
 
 Map<String, Object?> purchaseJson({String id = 'pur-1', List<Map<String, Object?>>? tickets, int balance = 950}) {
@@ -35,6 +53,7 @@ Map<String, Object?> purchaseJson({String id = 'pur-1', List<Map<String, Object?
     'total_kes': 50 * list.length,
     'purchased_at': '2026-10-26T10:00:00+03:00',
     'tickets': list,
+    'entries': entriesJson(list.length),
     'balance_kes': balance,
   };
 }
@@ -201,7 +220,15 @@ List<Map<String, Object?>> sampleTickets() {
     'prize_rank': ?(prize == null ? null : 1),
     'prize_kes': ?prize,
   };
-  Map<String, Object?> ticket(String id, String number, String at, String day, List<Map<String, Object?>> draws) => {
+  // t1 comes as an older server sent it (no contributions), t2 under an earlier split, t3 under today's
+  Map<String, Object?> ticket(
+    String id,
+    String number,
+    String at,
+    String day,
+    List<Map<String, Object?>> draws, {
+    Map<String, Object?>? contributions,
+  }) => {
     'id': id,
     'ticket_number': number,
     'purchase_id': 'pur-$id',
@@ -210,6 +237,7 @@ List<Map<String, Object?>> sampleTickets() {
     'purchased_at': at,
     'purchase_date': day,
     'draws': draws,
+    'jackpot_contributions': ?contributions,
   };
   return [
     ticket('t1', '3HZE-1T8V-PMA4', '2026-09-28T20:40:00+03:00', '2026-09-28', [
@@ -223,12 +251,12 @@ List<Map<String, Object?>> sampleTickets() {
       draw('weekly', '2026-12-07', '2026-12-13', 'open'),
       draw('monthly', '2026-12-01', '2026-12-31', 'open'),
       draw('quarterly', '2026-10-01', '2026-12-31', 'open'),
-    ]),
+    ], contributions: contributionsJson(daily: 14, weekly: 11, monthly: 8, quarterly: 7)),
     ticket('t3', 'K7QM-W2ZD-9XHT', '2026-12-11T14:58:00+03:00', '2026-12-11', [
       draw('daily', '2026-12-11', '2026-12-11', 'open'),
       draw('weekly', '2026-12-07', '2026-12-13', 'open'),
       draw('monthly', '2026-12-01', '2026-12-31', 'open'),
       draw('quarterly', '2026-10-01', '2026-12-31', 'open'),
-    ]),
+    ], contributions: contributionsJson()),
   ];
 }

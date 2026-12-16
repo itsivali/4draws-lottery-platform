@@ -302,7 +302,8 @@ type staffTicketJSON struct {
 	tickets.Ticket
 	PlayerID string `json:"player_id"`
 	// NumberSays is when the ticket's number says it was issued (ADR 0059), and whether that matches its purchase;
-	// absent for numbers issued before ADR 0059.
+	// absent for numbers issued before ADR 0059, and for a ticket bought before every server issued such numbers whose
+	// number does not match (an older random number that happens to pass the check is not a fake).
 	NumberSays *numberSaysJSON `json:"number_says,omitempty"`
 }
 
@@ -314,18 +315,47 @@ type numberSaysJSON struct {
 func toStaffTicket(t tickets.Ticket) staffTicketJSON {
 	out := staffTicketJSON{Ticket: t, PlayerID: t.UserID}
 	if at, ok := tickets.DecodeNumber(t.Number); ok {
-		out.NumberSays = &numberSaysJSON{IssuedAt: at, Matches: !t.PurchasedAt.Before(at) && t.PurchasedAt.Before(at.Add(time.Hour))}
+		matches := !t.PurchasedAt.Before(at) && t.PurchasedAt.Before(at.Add(time.Hour))
+		if matches || !t.PurchasedAt.Before(tickets.NumbersCarryTimeSince) {
+			out.NumberSays = &numberSaysJSON{IssuedAt: at, Matches: matches}
+		}
 	}
 	return out
+}
+
+// numberCheckJSON is GET /v1/staff/ticket-numbers/{number}'s answer.
+type numberCheckJSON struct {
+	Number string `json:"number"`
+	Valid  bool   `json:"valid"`
+	// Reason, when not valid: format, checksum or date
+	Reason   string `json:"reason,omitempty"`
+	Format   bool   `json:"format_ok"`
+	Checksum bool   `json:"checksum_ok"`
+	Date     bool   `json:"date_ok"`
+	// IssuedAt is the start of the hour the number names, Nairobi time: not the exact purchase time, which only the
+	// ticket's record holds.
+	IssuedAt *time.Time         `json:"issued_at,omitempty"`
+	Encoded  *encodedNumberJSON `json:"encoded,omitempty"`
+}
+
+// encodedNumberJSON is the date and hour a number carries; the weekday is worked out from the date, not stored.
+type encodedNumberJSON struct {
+	Year    int    `json:"year"`
+	Month   int    `json:"month"`
+	Day     int    `json:"day"`
+	Weekday string `json:"weekday"`
+	Hour    int    `json:"hour"`
 }
 
 // GET /v1/staff/ticket-numbers/{number}: what a ticket number says (ADR 0059), whether or not such a ticket exists.
 // Support reads a number a player gives: when it was issued, or that it cannot be one of ours (a typo, a fake).
 func (h *handlers) staffDecodeTicketNumber(w http.ResponseWriter, r *http.Request) {
-	n := tickets.NormalizeNumber(chi.URLParam(r, "number"))
-	out := map[string]any{"number": n, "valid": false}
-	if at, ok := tickets.DecodeNumber(n); ok {
-		out["valid"], out["issued_at"] = true, at
+	c := tickets.InspectNumber(chi.URLParam(r, "number"))
+	out := numberCheckJSON{Number: c.Number, Valid: c.Valid(), Reason: c.Reason(), Format: c.Format, Checksum: c.Checksum, Date: c.Date}
+	if c.Valid() {
+		at := c.Issued
+		out.IssuedAt = &at
+		out.Encoded = &encodedNumberJSON{Year: at.Year(), Month: int(at.Month()), Day: at.Day(), Weekday: at.Weekday().String(), Hour: at.Hour()}
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }

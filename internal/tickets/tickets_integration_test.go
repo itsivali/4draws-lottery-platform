@@ -111,9 +111,26 @@ func TestBuy_IssuesNumberedTicketsAndAReplayChargesNothing(t *testing.T) {
 			t.Fatalf("ticket %+v", tk)
 		}
 		seen[tk.Number] = true
+		// one instant for the whole purchase, from the server's clock; the number names its Nairobi hour
+		bought := time.Date(2030, 1, 8, 9, 0, 0, 0, time.UTC)
+		if !tk.PurchasedAt.Equal(bought) || !p.PurchasedAt.Equal(bought) || tk.PurchaseDate != "2030-01-08" {
+			t.Fatalf("purchased at %v / %v (%s), want %v", tk.PurchasedAt, p.PurchasedAt, tk.PurchaseDate, bought)
+		}
+		if at, ok := tickets.DecodeNumber(tk.Number); !ok || !at.Equal(bought.Truncate(time.Hour)) || at.Hour() != 12 || at.Weekday() != time.Tuesday {
+			t.Fatalf("%s names %v %v", tk.Number, at, ok)
+		}
+		if tk.JackpotContributions.DailyKES == 0 || tk.Draws[0].DrawType != "daily" || tk.Draws[3].DrawType != "quarterly" {
+			t.Fatalf("ticket %+v", tk)
+		}
 	}
+	if p.Entries != (tickets.EntryCounts{Daily: 3, Weekly: 3, Monthly: 3, Quarterly: 3, Total: 12}) {
+		t.Fatalf("entries %+v", p.Entries)
+	}
+	// a replay later answers with the original purchase and its original time
+	e.clk.Set(time.Date(2030, 1, 8, 11, 0, 0, 0, time.UTC))
 	again, err := e.svc.Buy(ctx, u, 3, "k1")
-	if err != nil || !again.Replayed || again.ID != p.ID || again.Tickets[0].Number != p.Tickets[0].Number || e.balance(t, u) != 350 {
+	if err != nil || !again.Replayed || again.ID != p.ID || again.Tickets[0].Number != p.Tickets[0].Number || e.balance(t, u) != 350 ||
+		!again.PurchasedAt.Equal(p.PurchasedAt) || !again.Tickets[2].PurchasedAt.Equal(p.PurchasedAt) || again.Entries != p.Entries {
 		t.Fatalf("replay %+v %v", again, err)
 	}
 	if _, err := e.svc.Buy(ctx, u, 2, "k1"); !errors.Is(err, tickets.ErrKeyReused) {
@@ -142,6 +159,12 @@ func TestBuy_IssuesNumberedTicketsAndAReplayChargesNothing(t *testing.T) {
 	}
 	if r, err := e.svc.Reconcile(ctx); err != nil || !r.OK || r.Totals["tickets_paid"] != 3 || r.Totals["paid_kes"] != 150 {
 		t.Fatalf("reconciliation %+v %v", r, err)
+	}
+	// a refund keeps when the ticket was bought
+	refunded, err := e.svc.Refund(ctx, p.Tickets[1].ID, "staff:admin", "bought by mistake")
+	if err != nil || refunded.Status != "refunded" || !refunded.PurchasedAt.Equal(p.PurchasedAt) || refunded.Number != p.Tickets[1].Number ||
+		refunded.JackpotContributions != p.Tickets[1].JackpotContributions {
+		t.Fatalf("refunded %+v %v", refunded, err)
 	}
 }
 
@@ -248,6 +271,39 @@ func TestBuy_TheDailyCapAndTheConfigurationVersionInForce(t *testing.T) {
 	// a ticket sold under version 1 keeps its price
 	if got, err := e.svc.Get(ctx, old, first.Tickets[0].ID); err != nil || got.PriceKES != 50 || got.ConfigVersion != 2 {
 		t.Fatalf("old ticket %+v %v", got, err)
+	}
+	// and what it gave each jackpot: its own version's figures, not those in force now
+	configs, err := e.svc.Configs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v2 tickets.Config
+	for _, c := range configs {
+		if c.Version == 2 {
+			v2 = c
+		}
+	}
+	wantOld := tickets.JackpotContributions{DailyKES: v2.DailyKES, WeeklyKES: v2.WeeklyKES, MonthlyKES: v2.MonthlyKES, QuarterlyKES: v2.QuarterlyKES}
+	if wantOld == (tickets.JackpotContributions{DailyKES: 20, WeeklyKES: 20, MonthlyKES: 10, QuarterlyKES: 10}) || wantOld.DailyKES == 0 {
+		t.Fatalf("the test needs two different splits: %+v", v2)
+	}
+	for _, id := range []string{first.Tickets[0].ID, first.Tickets[0].Number} {
+		if got, err := e.svc.Get(ctx, old, id); err != nil || got.JackpotContributions != wantOld {
+			t.Fatalf("old ticket's contributions %+v %v, want %+v", got.JackpotContributions, err, wantOld)
+		}
+	}
+	if first.Tickets[0].JackpotContributions != wantOld {
+		t.Fatalf("at purchase: %+v", first.Tickets[0].JackpotContributions)
+	}
+	wantNew := tickets.JackpotContributions{DailyKES: 20, WeeklyKES: 20, MonthlyKES: 10, QuarterlyKES: 10}
+	if p.Tickets[0].JackpotContributions != wantNew || p.Tickets[1].JackpotContributions != wantNew {
+		t.Fatalf("new tickets' contributions %+v", p.Tickets[0].JackpotContributions)
+	}
+	if page, err := e.svc.List(ctx, old, 10, ""); err != nil || page.Tickets[0].JackpotContributions != wantOld {
+		t.Fatalf("listed old ticket %+v %v", page, err)
+	}
+	if page, err := e.svc.List(ctx, u, 10, ""); err != nil || page.Tickets[0].JackpotContributions != wantNew {
+		t.Fatalf("listed new ticket %+v %v", page, err)
 	}
 	// the next Nairobi day the cap starts again
 	e.clk.Set(time.Date(2030, 1, 8, 21, 0, 0, 0, time.UTC)) // 00:00 EAT on the 9th
