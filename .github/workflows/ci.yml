@@ -12,6 +12,9 @@ concurrency:
   cancel-in-progress: true
 env:
   GOFLAGS: -mod=readonly
+  # Docker Hub images come from Google's mirror of it (Docker Hub refused GitHub's runners on 2026-12-16); this also
+  # covers Testcontainers' own helper image (ryuk). Images named with a registry are left as they are.
+  TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io/
 
 jobs:
   changes:
@@ -64,7 +67,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine
         env: { POSTGRES_USER: lottery, POSTGRES_PASSWORD: lottery, POSTGRES_DB: lottery }
         ports: ["5432:5432"]
         options: >-
