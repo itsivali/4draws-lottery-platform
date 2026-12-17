@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lottery_mobile/app/theme/theme.dart';
@@ -291,5 +292,58 @@ void main() {
     expect(find.text('Drawn digitally instead: the live draw could not go ahead'), findsOneWidget);
     expect(find.textContaining('To be drawn digitally'), findsOneWidget);
     expect(find.textContaining('Ready to draw'), findsNothing);
+  });
+
+  // §8.5: which draw a number belongs to matters as much as the number. At any size, nothing on the ticket is cut off
+  // (no ellipsis, no clipped line): a draw label wraps and a number shrinks to fit instead (the label was once cut to
+  // "DAILY RAFF…" on a phone and every other test passed).
+  testWidgets('no text on the ticket is cut off on a small phone up to 200% text, or on a wide screen', (t) async {
+    for (final compact in [false, true]) {
+      for (final (size, scale) in [
+        (const Size(320, 4000), 2.0),
+        (const Size(320, 3200), 1.6),
+        (const Size(360, 2400), 1.3),
+        (const Size(320, 2400), 1.0),
+        (const Size(1000, 1600), 1.0),
+      ]) {
+        await pumpIn(
+          t,
+          TicketStub(ticket: physicalTicket(), compact: compact),
+          size: size,
+          textScale: scale,
+        );
+        expect(t.takeException(), isNull, reason: '$size at $scale');
+        final cut = <String>[];
+        for (final e in find.descendant(of: find.byType(TicketStub), matching: find.byType(RichText)).evaluate()) {
+          final p = e.renderObject! as RenderParagraph;
+          if (p.didExceedMaxLines) cut.add(p.text.toPlainText());
+        }
+        expect(cut, isEmpty, reason: 'cut off at $size, ${scale}x, compact $compact');
+        for (final ref in ['000184', '001297', '000053', '001527']) {
+          expect(find.text(ref), findsOneWidget, reason: '$ref at $size, ${scale}x');
+        }
+      }
+    }
+  });
+
+  // §8.5: a screen reader hears each raffle number as a raffle number of its draw, digit by digit, never as an amount
+  // of money; and the Unique Ticket Number is said apart from them.
+  testWidgets('a screen reader hears each raffle number digit by digit, with its draw, and never as money', (t) async {
+    final semantics = t.ensureSemantics();
+    await pumpIn(t, TicketStub(ticket: physicalTicket()));
+    for (final (draw, digits) in [
+      ('Daily', '0 0 0 1 8 4'),
+      ('Weekly', '0 0 1 2 9 7'),
+      ('Monthly', '0 0 0 0 5 3'),
+      ('Quarterly', '0 0 1 5 2 7'),
+    ]) {
+      final label = find.bySemanticsLabel(RegExp('^$draw raffle number $digits'));
+      expect(label, findsOneWidget, reason: draw);
+      final spoken = t.getSemantics(label).label;
+      expect(spoken, isNot(contains('KES')), reason: '$draw: a raffle number is not money');
+      expect(spoken, isNot(contains('119S')), reason: '$draw: the Unique Ticket Number is said apart');
+    }
+    expect(find.bySemanticsLabel(RegExp('^Unique ticket number')), findsOneWidget);
+    semantics.dispose();
   });
 }

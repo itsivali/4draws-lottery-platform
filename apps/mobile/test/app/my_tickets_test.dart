@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/app_harness.dart';
 import '../support/fake_backend.dart';
 import '../support/fixtures.dart';
 import '../support/fonts.dart';
+import '../support/journeys.dart';
 
 Future<void> openMyTickets(WidgetTester t) async {
   await pumpApp(t, FakeBackend()..tickets.addAll(sampleTickets()), size: const Size(390, 2400));
@@ -131,4 +133,31 @@ void main() {
       );
     },
   );
+
+  // §8.5: the whole ticket page (the ticket, what its numbers are, where each draw stands) on a small phone at 200%
+  // text: nothing overflows and no text is cut off, down to the last draw.
+  testWidgets('the ticket page fits a small phone at 200% text, with nothing cut off', (t) async {
+    await pumpApp(t, FakeBackend()..tickets.addAll(sampleTickets()), size: const Size(320, 900), textScale: 2);
+    await t.tap(find.text('Tickets').last);
+    await t.pumpAndSettle();
+    await tapVisible(t, find.widgetWithText(TextButton, 'My tickets'));
+    await t.pumpAndSettle();
+    await tapVisible(t, find.text('R0W9-DM57-Q066'));
+    await t.pumpAndSettle();
+    expect(find.text('Where each draw stands', skipOffstage: false), findsOneWidget);
+    final cut = <String>{};
+    void collect() {
+      for (final e in find.byType(RichText).evaluate()) {
+        final p = e.renderObject! as RenderParagraph;
+        if (p.didExceedMaxLines) cut.add(p.text.toPlainText());
+      }
+    }
+
+    collect();
+    await t.scrollUntilVisible(find.text('Quarterly draw'), 300, scrollable: find.byType(Scrollable).last);
+    await t.pumpAndSettle();
+    collect();
+    expect(t.takeException(), isNull);
+    expect(cut, isEmpty);
+  });
 }

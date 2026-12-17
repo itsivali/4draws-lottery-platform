@@ -227,7 +227,10 @@ class _Steps extends StatelessWidget {
                       color: done || current ? c.primary : c.inkMuted,
                     ),
                     const SizedBox(width: 4),
-                    Text(label, style: t?.copyWith(color: done || current ? c.ink : c.inkMuted)),
+                    // at large text on a narrow phone a step wraps inside its chip instead of running off it
+                    Flexible(
+                      child: Text(label, style: t?.copyWith(color: done || current ? c.ink : c.inkMuted)),
+                    ),
                   ],
                 ),
               ),
