@@ -27,9 +27,9 @@ Software being merged does not make the platform ready. Each track moves on its 
 |---|---|---|---|
 | 1. Software implementation | four-draw physical raffle complete: four-number allocation, numbering policy and readiness (ADR 0062), physical draws (0060), fallback (0061) | v1.9.0 live in sandbox; ADRs | the owner switches the numbering policy to `four_distinct` once readiness says Ready (from 1 January 2027) |
 | 2. Automated testing | **four-draw physical software acceptance passed**: all four draw types from purchase to paid prizes; AT-01 to AT-35 automated | `make acceptance` (evidence package); `docs/release/acceptance-matrix.md`; CI on every PR | keep green |
-| 3. Sandbox rehearsal (people, paper, live sandbox) | one physical draw rehearsed 2026-12-15; **no four-draw cycle yet** | ADR 0060 | owner and two officials: run one cycle of all four on paper in the sandbox (`docs/runbooks/physical-draws.md`, rehearsal) |
-| 4. Venue rehearsal | **not done** | none | owner: two appointed officials, printer, paper, drum, seals, camera; sign-off in the runbook |
-| 5. Infrastructure and hosting | Render, Oregon (US) | `render.yaml` | owner: choose Kenyan hosting (GCA-12, below) |
+| 3. Sandbox rehearsal (people, paper, live sandbox) | one physical draw rehearsed 2026-12-15; **no four-draw cycle yet** | ADR 0060 | owner and two officials: run one cycle of all four on paper in the sandbox (`docs/release/four-draw-rehearsal.md`, part 1) |
+| 4. Venue rehearsal | **not done** | none | owner: two appointed officials, printer, paper, drum, seals, camera; checklist and sign-off in `docs/release/four-draw-rehearsal.md`, part 2 |
+| 5. Infrastructure and hosting | Render, Oregon (US) | `render.yaml` | owner: choose a Kenyan provider and the recovery objectives; then the rehearse-and-cutover steps of `docs/runbooks/kenya-hosting.md` |
 | 6. Regulatory approval | no licence | — | owner, the GRA |
 | 7. Production payment approval | Daraja sandbox only | — | owner, Safaricom, the GRA (GCA-18) |
 | 8. Real-money launch | **blocked** by 3 to 7 | ADR 0027 needs a licence reference and two admins | — |

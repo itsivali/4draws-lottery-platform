@@ -1,9 +1,26 @@
 # 4draws — lottery platform
 
-A real-money, mobile-money lottery for the Kenyan market. Players buy **numbered tickets at KES 50**; every ticket
-enters four progressive jackpots (**daily, weekly, monthly and quarterly**, on Nairobi calendar periods), each drawn from
-a committed seed and a public randomness beacon. Money moves through M-Pesa and a double-entry ledger. This repository
-holds everything:
+A mobile-money ticket raffle for the Kenyan market, licensing pending: it runs in **sandbox** mode with practice
+money until a licence and two administrators allow real money (ADR 0027). This repository holds everything about it.
+
+**The raffle.** A player buys a ticket for KES 50. It has one permanent **Unique Ticket Number** (ADR 0059, 0063) and
+enters four independent draws on Nairobi calendar periods: the **day**, the **week** (Monday to Sunday), the calendar
+**month** and the calendar **quarter**. In each draw it holds its own **raffle number**. A raffle number means
+something only with its draw and period; when all four draws are physical, a ticket's four numbers are all different,
+given at purchase (ADR 0060, 0062).
+
+**The draws.** Each draw type is either **physical**, drawn by a presenter (ADR 0060), or **digital**, drawn by the
+server from a sealed seed and a public drand round (ADR 0043). All four draw types were set to physical on 16 December
+2026. In a physical draw, at the period's end the entries freeze into a hashed manifest.
+Slips are printed from the manifest, counted and approved by two officials, and a presenter draws them from a drum.
+One official records each slip and a different one confirms it. Exceptions hold the draw. Two officials approve the
+result. If a ceremony cannot go ahead, two officials can have the frozen manifest drawn digitally instead, from a seed
+sealed at the freeze and a public drand round (ADR 0061). Every certificate can be checked with the public verifier.
+
+**Operating modes.** `disabled` moves no money; `sandbox` moves practice money (Daraja's sandbox); `live` moves real
+money and needs the licence reference and two admins' approval.
+
+The parts:
 
 | Part | Where | What it is |
 |---|---|---|
@@ -207,6 +224,7 @@ make test-int                          # Go integration tests (Postgres and Valk
 make e2e                               # the whole journey against the compose stack (scripts/e2e.sh)
 make gen && make gen-check             # regenerate sqlc / oapi-codegen and fail if anything changed
 make openapi-lint                      # api/openapi.yaml
+make acceptance                        # the four-draw physical acceptance run, with an evidence package (Docker)
 
 cd apps/backoffice && npm test && npm run lint && npm run typecheck
 cd apps/mobile && flutter test         # includes golden images; --update-goldens after an intended visual change
@@ -222,6 +240,10 @@ cd apps/mobile && flutter test         # includes golden images; --update-golden
 - `docs/runbooks/`: operating the back office, tickets and draws, payments, payouts, tax, alerts, regulator reports,
   incidents, secrets and keys.
 - `docs/testing.md`: what each test suite covers and how to run it.
-- `docs/release/readiness.md`: what stands between the platform and real money, and `docs/compliance/gap-report.md`.
+- `docs/release/readiness.md`: what stands between the platform and real money, track by track, and
+  `docs/compliance/gap-report.md`.
+- `docs/release/acceptance-matrix.md` and `docs/release/four-draw-rehearsal.md`: the release acceptance tests, and the
+  sandbox and venue rehearsals that follow them.
+- `docs/runbooks/physical-draws.md` (running a draw) and `docs/runbooks/kenya-hosting.md` (moving to Kenyan hosting).
 - `docs/checkpoints/`: the phase checkpoints.
 - `CONTRIBUTING.md` and `LICENSE` (all rights reserved).
