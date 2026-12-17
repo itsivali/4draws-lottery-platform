@@ -308,6 +308,20 @@ void main() {
     expect(find.text('UJT6YBR9IQ Confirmed. Ksh50.00 sent'), findsOneWidget);
   });
 
+  testWidgets('a daily play-time limit is chosen on Play safely and shows the time used today (ADR 0064)', (t) async {
+    final backend = FakeBackend();
+    final h = await pumpApp(t, backend);
+    h.container.read(routerProvider).go('/account/limits');
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('Daily play time'), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Today: 12 minutes active · no limit'), findsOneWidget);
+    await tapVisible(t, find.byTooltip('Limit my play time to 1 hour a day'));
+    await t.pumpAndSettle();
+    expect(backend.sessionMinutes, 60);
+    expect(find.text('Play-time limit saved'), findsOneWidget);
+    expect(find.text('Today: 12 minutes of 1 hour'), findsOneWidget);
+  });
+
   testWidgets('a loss limit counts prizes won and stops a purchase that could go over it', (t) async {
     final backend = FakeBackend()
       ..ticketsToday = 4
@@ -341,24 +355,27 @@ void main() {
   testWidgets('the reminder can be spaced out or turned off, and off means no reminder comes', (t) async {
     final backend = FakeBackend();
     final h = await pumpApp(t, backend);
+    // the reminder's chips: the play-time card above has chips with the same words, so the reminder's is the last
+    Finder reminder(String label) => find.widgetWithText(ChoiceChip, label).last;
     h.container.read(routerProvider).go('/account/limits');
     await t.pumpAndSettle();
-    final hour = find.widgetWithText(ChoiceChip, '1 hour');
+    await t.scrollUntilVisible(find.text('Reminders'), 300, scrollable: find.byType(Scrollable).first);
+    final hour = reminder('1 hour');
     await t.ensureVisible(hour);
     await t.pumpAndSettle();
     expect(t.widget<ChoiceChip>(hour).selected, isTrue);
     expect(find.textContaining('or turn it off'), findsOneWidget);
-    await tapVisible(t, find.widgetWithText(ChoiceChip, '30 minutes'));
+    await tapVisible(t, reminder('30 minutes'));
     await t.pumpAndSettle();
     expect(backend.realityCheckMinutes, 30);
-    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '30 minutes')).selected, isTrue);
+    expect(t.widget<ChoiceChip>(reminder('30 minutes')).selected, isTrue);
     expect(find.text('Reminder saved'), findsOneWidget);
     await t.pumpAndSettle(const Duration(seconds: 5));
 
-    await tapVisible(t, find.widgetWithText(ChoiceChip, 'Off'));
+    await tapVisible(t, reminder('Off'));
     await t.pumpAndSettle();
     expect(backend.realityCheckMinutes, 0);
-    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Off')).selected, isTrue);
+    expect(t.widget<ChoiceChip>(reminder('Off')).selected, isTrue);
     expect(find.text('Reminders turned off'), findsOneWidget);
     await t.pump(const Duration(hours: 3));
     await t.pumpAndSettle();
@@ -366,7 +383,7 @@ void main() {
     expect(backend.realityCheckSince, isEmpty);
 
     // turned back on, the reminders count from the session's start again
-    await tapVisible(t, find.widgetWithText(ChoiceChip, '15 minutes'));
+    await tapVisible(t, reminder('15 minutes'));
     await t.pumpAndSettle();
     await t.pump(const Duration(minutes: 15));
     await pumpUntilFound(t, find.textContaining('You have played for 3 hours'));

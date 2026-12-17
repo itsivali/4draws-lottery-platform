@@ -492,13 +492,14 @@ function PlayerSheet({ id, tick, post, ask, busy }: { id: string; tick: number; 
                 ) : <p className="text-sm text-muted-foreground">No time-out or self-exclusion in force.</p>}
                 {([['deposit', 'Deposit limits', 'No deposit limits set.', 'The deposit limits the player set, and raises waiting out their cooling-off.', t.limits.deposit],
                   ['spend', 'Spending limits', 'No spending limits set.', 'What the player allows themselves to spend on tickets, and raises waiting out their cooling-off.', t.limits.spend ?? []],
-                  ['loss', 'Loss limits', 'No loss limits set.', 'What the player allows themselves to lose: spent on tickets less prizes won, and raises waiting out their cooling-off.', t.limits.loss ?? []]] as const).map(([key, caption, none, description, list]) => (
+                  ['loss', 'Loss limits', 'No loss limits set.', 'What the player allows themselves to lose: spent on tickets less prizes won, and raises waiting out their cooling-off.', t.limits.loss ?? []],
+                  ['session', 'Play-time limits', 'No play-time limit set.', 'How many minutes a day the player allows themselves to be active; at the limit, ticket purchases and top-ups are refused until midnight.', t.limits.session ?? []]] as const).map(([key, caption, none, description, list]) => (
                   list.length === 0 ? <p key={key} className="text-sm text-muted-foreground">{none}</p> : (
                     <Rows key={key} caption={caption} description={description}>
                       {list.map((x) => (
                         <tr key={`${x.period}-${x.pending ? 'pending' : 'current'}`}>
                           <td className="px-3 py-2 capitalize">{x.period}</td>
-                          <td className="px-3 py-2 tabular-nums">{kes(x.amount_kes)}</td>
+                          <td className="px-3 py-2 tabular-nums">{key === 'session' ? `${x.amount_kes} min a day` : kes(x.amount_kes)}</td>
                           <td className="px-3 py-2 text-muted-foreground">{x.pending ? `a raise, from ${eat(x.effective_from)}` : `since ${eat(x.effective_from)}`}</td>
                         </tr>
                       ))}

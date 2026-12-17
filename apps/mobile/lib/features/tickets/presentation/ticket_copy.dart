@@ -75,6 +75,7 @@ String ticketOrderReasonText(String? reason) => switch (reason) {
   'daily_limit' => "Today's ticket limit was reached before M-Pesa confirmed the payment.",
   'spend_limit' => 'The tickets would have gone over your spending limit.',
   'loss_limit' => 'The tickets could have taken you over your loss limit.',
+  'session_limit' => "You had reached today's play-time limit, so no ticket was bought.",
   'restricted' => "You're taking a break, so no ticket was bought.",
   'in_debt' => 'Money was owed from a reversed top-up, and the payment repaid it first.',
   'low_balance' => 'The payment did not cover the price of the tickets.',

@@ -146,6 +146,15 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
     );
   }
 
+  Future<void> _playTime(int minutes) => _run(
+    'session',
+    (key) => ref.read(accountRepositoryProvider).setSessionLimit(minutes: minutes, idempotencyKey: key),
+    done: 'Play-time limit saved',
+  );
+
+  /// The daily play-time limits a player may choose, in minutes.
+  static const _playTimeChoices = [30, 60, 120, 240, 480];
+
   static String _every(int minutes) => switch (minutes) {
     0 => 'Off',
     60 => '1 hour',
@@ -243,6 +252,55 @@ class _ResponsibleGamingScreenState extends ConsumerState<ResponsibleGamingScree
               },
             ),
           ),
+        AppCard(
+          title: 'Daily play time',
+          child: AsyncView(
+            value: limits,
+            what: 'your play time',
+            onRetry: () => ref.invalidate(limitsProvider),
+            data: (sets) {
+              final s = sets.session;
+              if (s == null) return const SizedBox.shrink();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'The most time you can be active in the app each day. At your limit, ticket purchases and top-ups '
+                    'stop until midnight (Nairobi time); you can still withdraw. A lower limit applies at once, a '
+                    'higher one after 24 hours.',
+                    style: t.bodyMedium?.copyWith(color: c.inkMuted),
+                  ),
+                  const SizedBox(height: Space.sm),
+                  Text(
+                    s.minutes == null
+                        ? 'Today: ${_every(s.activeMinutesToday)} active · no limit'
+                        : 'Today: ${_every(s.activeMinutesToday)} of ${_every(s.minutes!)}${s.reached ? ' · reached' : ''}',
+                    style: t.titleSmall,
+                  ),
+                  if (s.pendingMinutes != null && s.pendingFrom != null)
+                    Text(
+                      'Rising to ${_every(s.pendingMinutes!)} from ${formatEat(s.pendingFrom!)}',
+                      style: t.bodySmall?.copyWith(color: c.inkMuted),
+                    ),
+                  const SizedBox(height: Space.md),
+                  Wrap(
+                    spacing: Space.sm,
+                    runSpacing: Space.sm,
+                    children: [
+                      for (final m in _playTimeChoices)
+                        ChoiceChip(
+                          label: Text(_every(m)),
+                          tooltip: 'Limit my play time to ${_every(m)} a day',
+                          selected: m == s.minutes,
+                          onSelected: _busy == null && m != s.minutes ? (_) => _playTime(m) : null,
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
         AppCard(
           title: 'Reminders',
           child: AsyncView(

@@ -18,6 +18,7 @@ func TestOrderReason_NamesEachRefusal(t *testing.T) {
 		ErrDailyCap:                          "daily_limit",
 		&rg.LimitError{Kind: rg.Spend}:       "spend_limit",
 		&rg.LimitError{Kind: rg.Loss}:        "loss_limit",
+		&rg.LimitError{Kind: rg.Session}:     "session_limit",
 		&rg.RestrictedError{Kind: "timeout"}: "restricted",
 		ErrInDebt:                            "in_debt",
 		ErrInsufficientFunds:                 "low_balance",

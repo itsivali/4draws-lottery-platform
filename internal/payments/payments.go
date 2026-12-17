@@ -469,6 +469,14 @@ func (s *Service) StartTopUpWith(ctx context.Context, userID string, amount int6
 		if err := s.rg.AssertNotRestricted(ctx, tx, userID); err != nil {
 			return err
 		}
+		// the player's play-time limit (ADR 0064): a top-up the player starts is play; paybill money that arrives is not
+		if sr, ok := s.rg.(interface {
+			AssertWithinSession(ctx context.Context, tx pgx.Tx, userID string) error
+		}); ok {
+			if err := sr.AssertWithinSession(ctx, tx, userID); err != nil {
+				return err
+			}
+		}
 		if wait, err := s.topUpWait(ctx, q, userID, now); err != nil {
 			return err
 		} else if wait > 0 {

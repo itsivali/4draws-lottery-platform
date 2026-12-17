@@ -26,3 +26,12 @@ SELECT interval_minutes FROM rg.reality_checks WHERE user_id = $1;
 -- name: UpsertRealityCheck :exec
 INSERT INTO rg.reality_checks (user_id, interval_minutes, updated_at) VALUES ($1, $2, $3)
 ON CONFLICT (user_id) DO UPDATE SET interval_minutes = EXCLUDED.interval_minutes, updated_at = EXCLUDED.updated_at;
+
+-- name: TouchActiveMinute :exec
+-- counts a minute of activity once: a request in a minute already counted changes nothing
+INSERT INTO rg.active_days (user_id, day, minutes, last_minute) VALUES (sqlc.arg(user_id), sqlc.arg(day), 1, sqlc.arg(minute))
+ON CONFLICT (user_id, day) DO UPDATE SET minutes = LEAST(rg.active_days.minutes + 1, 1440), last_minute = EXCLUDED.last_minute
+WHERE rg.active_days.last_minute < EXCLUDED.last_minute;
+
+-- name: ActiveMinutes :one
+SELECT coalesce((SELECT minutes FROM rg.active_days WHERE user_id = sqlc.arg(user_id) AND day = sqlc.arg(day)), 0)::int;

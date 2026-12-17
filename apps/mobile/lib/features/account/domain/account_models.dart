@@ -186,9 +186,43 @@ enum LimitKind {
   final String wire;
 }
 
-/// The player's deposit, spending and loss limits, each by period (`daily`, `weekly`, `monthly`).
+/// The player's daily play-time limit (ADR 0064): minutes they may be active in a Nairobi day, what they have used
+/// today, and a raise waiting out its cooling-off.
+class SessionLimit {
+  const SessionLimit({
+    required this.activeMinutesToday,
+    required this.resetsAt,
+    this.minutes,
+    this.pendingMinutes,
+    this.pendingFrom,
+  });
+
+  factory SessionLimit.fromJson(JsonObject j) => SessionLimit(
+    activeMinutesToday: j.integer('active_minutes_today'),
+    resetsAt: j.instant('resets_at'),
+    minutes: j.objectOrNull('current')?.integer('minutes'),
+    pendingMinutes: j.objectOrNull('pending')?.integer('minutes'),
+    pendingFrom: j.objectOrNull('pending')?.instant('effective_from'),
+  );
+
+  final int activeMinutesToday;
+  final DateTime resetsAt;
+
+  /// The limit in force, or null for none.
+  final int? minutes;
+  final int? pendingMinutes;
+  final DateTime? pendingFrom;
+
+  bool get reached => minutes != null && activeMinutesToday >= minutes!;
+}
+
+/// The player's deposit, spending and loss limits, each by period (`daily`, `weekly`, `monthly`), and their play-time
+/// limit (null from an older server).
 class LimitSets {
-  const LimitSets({required this.deposit, required this.spend, this.loss = const {}});
+  const LimitSets({required this.deposit, required this.spend, this.loss = const {}, this.session});
+
+  /// Daily play time (ADR 0064).
+  final SessionLimit? session;
 
   final Map<String, LimitState> deposit;
   final Map<String, LimitState> spend;
@@ -214,6 +248,10 @@ LimitSets limitsFromJson(JsonObject j) => LimitSets(
   loss: switch (j.objectOrNull('loss_limits')) {
     final s? => _limitsByPeriod(s.raw),
     null => const {},
+  },
+  session: switch (j.objectOrNull('session')) {
+    final s? => SessionLimit.fromJson(s),
+    null => null,
   },
 );
 

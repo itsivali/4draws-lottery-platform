@@ -548,7 +548,7 @@ paths:
     get:
       operationId: getLimits
       tags: [responsible-gaming]
-      summary: Deposit, spending and loss limits in force, with pending increases
+      summary: Deposit, spending, loss and play-time limits in force, with pending increases
       responses:
         "200":
           description: Limits
@@ -559,7 +559,7 @@ paths:
     put:
       operationId: setLimit
       tags: [responsible-gaming]
-      summary: Set a deposit, spending or loss limit (decreases apply now, increases after the cooling-off)
+      summary: Set a deposit, spending, loss or play-time limit (decreases apply now, increases after the cooling-off)
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody:
         required: true
@@ -743,7 +743,7 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "403":
-          description: KYC not verified (`kyc-required`), over a deposit limit (`deposit-limit`), restricted (`restricted`) or an unverified device (`attestation-required`)
+          description: KYC not verified (`kyc-required`), over a deposit limit (`deposit-limit`), at the play-time limit for the day (`session-limit`), restricted (`restricted`) or an unverified device (`attestation-required`)
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -926,7 +926,7 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "403":
-          description: KYC (`kyc-required`), phone (`phone-not-verified`), restriction (`restricted`), debt (`in-debt`), the player's own spending or loss limit (`spend-limit`, `loss-limit`, with what is left) or an unverified device (`attestation-required`)
+          description: KYC (`kyc-required`), phone (`phone-not-verified`), restriction (`restricted`), debt (`in-debt`), the player's own spending or loss limit (`spend-limit`, `loss-limit`, with what is left), their play-time limit for the day (`session-limit`, ADR 0064) or an unverified device (`attestation-required`)
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -6948,6 +6948,14 @@ components:
       type: object
       required: [limits, spend_limits, loss_limits]
       properties:
+        session:
+          description: "The daily play-time limit (ADR 0064): the minutes active today (signed-in requests, counted once a minute), when the day resets (midnight Nairobi), and the limit in minutes with any raise waiting out its cooling-off."
+          type: object
+          properties:
+            active_minutes_today: { type: integer }
+            resets_at: { type: string, format: date-time }
+            current: { oneOf: [{ type: object, properties: { minutes: { type: integer }, effective_from: { type: string, format: date-time } } }, { type: "null" }] }
+            pending: { oneOf: [{ type: object, properties: { minutes: { type: integer }, effective_from: { type: string, format: date-time } } }, { type: "null" }] }
         limits:
           description: Deposit limits by period.
           type: object
@@ -6984,11 +6992,12 @@ components:
     SetLimit:
       type: object
       additionalProperties: false
-      required: [period, amount_kes]
+      description: "A money limit gives period and amount_kes; a session (play-time) limit gives minutes (period daily, the default)."
       properties:
-        kind: { type: string, enum: [deposit, spend, loss], default: deposit, description: "spend: what may be spent on tickets; loss: spent on tickets less prizes won" }
+        kind: { type: string, enum: [deposit, spend, loss, session], default: deposit, description: "spend: what may be spent on tickets; loss: spent on tickets less prizes won; session: minutes a Nairobi day the player may be active (ADR 0064)" }
         period: { type: string, enum: [daily, weekly, monthly] }
         amount_kes: { type: integer, format: int64, minimum: 1 }
+        minutes: { type: integer, minimum: 15, maximum: 1440, description: "a session limit's minutes a day" }
     Timeout:
       type: object
       additionalProperties: false

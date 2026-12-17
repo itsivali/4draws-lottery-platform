@@ -53,6 +53,13 @@ class AccountRepository {
     body: {'kind': kind.wire, 'period': period, 'amount_kes': amountKes},
   );
 
+  /// Sets the daily play-time limit, in minutes (a lower one applies at once, a higher one after the cooling-off).
+  Future<void> setSessionLimit({required int minutes, required String idempotencyKey}) => _api.put(
+    '/v1/rg/limits',
+    idempotencyKey: idempotencyKey,
+    body: {'kind': 'session', 'period': 'daily', 'minutes': minutes},
+  );
+
   /// How often the app reminds the player; with [since], what the session since then spent and won.
   Future<RealityCheck> realityCheck({DateTime? since}) async => parse(
     await _api.get('/v1/rg/reality-check', query: {if (since != null) 'since': since.toUtc().toIso8601String()}),

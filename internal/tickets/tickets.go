@@ -78,7 +78,17 @@ type rgSpend struct {
 	won   Winnings
 }
 
+// SessionRules is the play-time limit check (rg.Service.AssertWithinSession, ADR 0064), when the rules have one.
+type SessionRules interface {
+	AssertWithinSession(ctx context.Context, tx pgx.Tx, userID string) error
+}
+
 func (g rgSpend) AssertCanSpend(ctx context.Context, tx pgx.Tx, userID string, amountKES int64) error {
+	if sr, ok := g.rules.(SessionRules); ok {
+		if err := sr.AssertWithinSession(ctx, tx, userID); err != nil {
+			return err
+		}
+	}
 	spent := func(since time.Time) (int64, error) {
 		return store.New(tx).SpentSince(ctx, store.SpentSinceParams{UserID: userID, Since: since})
 	}

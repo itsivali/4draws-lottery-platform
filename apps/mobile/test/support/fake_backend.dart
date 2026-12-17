@@ -46,6 +46,10 @@ class FakeBackend {
   /// enforced here, against today's tickets; lowering and raising both apply at once.
   final spendLimits = <String, int>{};
 
+  /// The player's daily play-time limit in minutes (kind session, ADR 0064), and the minutes active today.
+  int? sessionMinutes;
+  int activeMinutesToday = 12;
+
   /// The player's loss limits by period (kind loss). Only the daily one is enforced, against today's tickets less
   /// [wonToday].
   final lossLimits = <String, int>{};
@@ -662,10 +666,19 @@ class FakeBackend {
           'loss_limits': {
             for (final p in const ['daily', 'weekly', 'monthly']) p: limit(lossLimits, p),
           },
+          'session': {
+            'active_minutes_today': activeMinutesToday,
+            'resets_at': '2026-10-27T00:00:00+03:00',
+            'current': sessionMinutes == null
+                ? null
+                : {'minutes': sessionMinutes, 'effective_from': '2026-10-26T10:00:00+03:00'},
+            'pending': null,
+          },
         });
       case ('PUT', '/v1/rg/limits'):
         if (body['kind'] == 'spend') spendLimits[body['period']! as String] = body['amount_kes']! as int;
         if (body['kind'] == 'loss') lossLimits[body['period']! as String] = body['amount_kes']! as int;
+        if (body['kind'] == 'session') sessionMinutes = body['minutes']! as int;
         return _ok({'amount_kes': body['amount_kes'], 'effective_from': '2026-10-26T10:00:00+03:00'});
       case ('GET', '/v1/complaints'):
         return _ok({
