@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.8.0...v1.9.0) (2026-12-17)
+
+
+### Features
+
+* **draws:** four-draw numbering policy enforced by the server, and a readiness check on the persisted draws ([#59](https://github.com/itsivali/4draws-lottery-platform/issues/59)) ([05f6855](https://github.com/itsivali/4draws-lottery-platform/commit/05f68557bb438d5339c44c31db25a17a6fc9a5e7))
+
 ## [1.8.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.7.0...v1.8.0) (2026-12-16)
 
 
