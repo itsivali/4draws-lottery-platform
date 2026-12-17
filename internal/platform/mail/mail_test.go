@@ -122,3 +122,13 @@ func TestRenderMessage_AttachesAFileAsBase64AndRefusesABadName(t *testing.T) {
 		t.Fatalf("plain message changed: %v", err)
 	}
 }
+
+func TestMaskAddress_KeepsOnlyTheFirstCharacterAndTheDomain(t *testing.T) {
+	for in, want := range map[string]string{
+		"amina@example.com": "a***@example.com", "a@b.co": "a***@b.co", "not-an-address": "***", "@example.com": "***", "": "***",
+	} {
+		if got := mail.MaskAddress(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

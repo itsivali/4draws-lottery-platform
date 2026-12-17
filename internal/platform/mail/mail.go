@@ -53,10 +53,24 @@ type Sender interface {
 // Log only logs the message (no SMTP configured). It never logs the body, which may name a link.
 type Log struct{}
 
-// Send implements Sender.
+// Send implements Sender. The recipients are masked: an address is a player's personal data, and logs leave the
+// platform (Render's log stream).
 func (Log) Send(ctx context.Context, m Message) error {
-	slog.WarnContext(ctx, "email not sent (no SMTP_HOST: logged only)", "to", strings.Join(m.To, ","), "subject", m.Subject)
+	masked := make([]string, len(m.To))
+	for i, to := range m.To {
+		masked[i] = MaskAddress(to)
+	}
+	slog.WarnContext(ctx, "email not sent (no SMTP_HOST: logged only)", "recipients", strings.Join(masked, ","), "subject", m.Subject)
 	return nil
+}
+
+// MaskAddress keeps an address's first character and its domain: "amina@example.com" → "a***@example.com".
+func MaskAddress(addr string) string {
+	at := strings.LastIndexByte(addr, '@')
+	if at < 1 {
+		return "***"
+	}
+	return addr[:1] + "***" + addr[at:]
 }
 
 // SMTP sends through one SMTP server. Port 465 uses TLS from the first byte; any other port starts in clear text and

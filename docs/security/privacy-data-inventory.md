@@ -52,6 +52,24 @@ stay.
 
 No advertising, analytics or tracking SDK is used.
 
+## Logs, traces and alerts (reviewed 2026-12-17)
+
+These leave the database: Render's log stream, an OTLP collector if one is set, Telegram and email. The rules:
+
+- **Logs** name user ids, draw and payment ids and masked values, never names, phone numbers, email addresses, ID
+  numbers, dates of birth, passwords, tokens or balances. `TestLogs_NameNoPersonalData`
+  (`internal/platform/privacy`) parses every log call and fails on a key that names personal data. It reads key
+  names, so a reviewer still checks values logged under generic keys. The review of 2026-12-17 found one such case:
+  the log-only mail sender wrote the recipient's address under `to`. It now logs masked addresses
+  (`a***@example.com`).
+- **Traces** name the request path with the M-Pesa hooks' secret redacted (`httpx.RedactPath`); server spans do not
+  record the query string, where staff searches by phone number or ticket.
+- **Alerts** mask phone numbers (`254705***005`). The physical-draw and numbering alerts name draws, never players
+  (`internal/draws/alerts_integration_test.go`).
+- **Public endpoints** (draws, certificates, jackpots) carry ticket numbers and entry numbers only, never user ids or
+  names (`TestAPI_DrawsArePublicAndPlayersSeeOnlyTheirOwnEntries`). Slips and certificates carry no ticket number
+  or phone number (`TestAcceptance_FourDrawPhysicalCycle`).
+
 ## Players' rights (Data Protection Act 2019)
 
 - **Access:** players can request a copy of their data; the back office's player pack (CSV) is the export.
