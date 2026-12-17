@@ -191,3 +191,44 @@ func TestPick_IsInRangeDeterministicAndUniform(t *testing.T) {
 		t.Fatalf("not uniform: chi-square %.2f", x2)
 	}
 }
+
+// The calendar boundaries a ticket can be bought across (release acceptance AT-10): the end of a day, Sunday to Monday,
+// the end of a month and of a quarter, December to January, and February in a leap year. A purchase's Nairobi date
+// comes from UTC: 20:59 UTC is still that day in Nairobi, 21:00 UTC is the next.
+func TestPeriod_CalendarBoundariesFromUTC(t *testing.T) {
+	for _, c := range []struct {
+		utc                 string // the purchase instant
+		typ, start, end, at string // at: the Nairobi date it falls on
+	}{
+		{"2026-12-14T20:59:59Z", "daily", "2026-12-14", "2026-12-14", "2026-12-14"},
+		{"2026-12-14T21:00:00Z", "daily", "2026-12-15", "2026-12-15", "2026-12-15"},
+		{"2026-12-20T20:59:59Z", "weekly", "2026-12-14", "2026-12-20", "2026-12-20"}, // Sunday night
+		{"2026-12-20T21:00:00Z", "weekly", "2026-12-21", "2026-12-27", "2026-12-21"}, // Monday 00:00
+		{"2026-11-30T20:59:59Z", "monthly", "2026-11-01", "2026-11-30", "2026-11-30"},
+		{"2026-11-30T21:00:00Z", "monthly", "2026-12-01", "2026-12-31", "2026-12-01"},
+		{"2026-09-30T21:00:00Z", "quarterly", "2026-10-01", "2026-12-31", "2026-10-01"},
+		{"2026-12-31T20:59:59Z", "quarterly", "2026-10-01", "2026-12-31", "2026-12-31"},
+		{"2026-12-31T21:00:00Z", "quarterly", "2027-01-01", "2027-03-31", "2027-01-01"}, // Q4 to Q1, the year turns
+		{"2026-12-31T21:00:00Z", "weekly", "2026-12-28", "2027-01-03", "2027-01-01"},    // a week across the year
+		{"2026-12-31T21:00:00Z", "monthly", "2027-01-01", "2027-01-31", "2027-01-01"},
+		{"2028-02-28T21:00:00Z", "monthly", "2028-02-01", "2028-02-29", "2028-02-29"}, // leap day
+		{"2028-02-29T21:00:00Z", "monthly", "2028-03-01", "2028-03-31", "2028-03-01"},
+		{"2027-02-28T21:00:00Z", "monthly", "2027-03-01", "2027-03-31", "2027-03-01"}, // no leap day in 2027
+		{"2028-03-31T21:00:00Z", "quarterly", "2028-04-01", "2028-06-30", "2028-04-01"},
+	} {
+		at, err := time.Parse(time.RFC3339, c.utc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		day := draws.NairobiDate(at)
+		start, end, err := draws.Period(c.typ, day)
+		if err != nil || day.Format(time.DateOnly) != c.at || start.Format(time.DateOnly) != c.start || end.Format(time.DateOnly) != c.end {
+			t.Errorf("%s %s: on %s, %s – %s (%v); want %s, %s – %s", c.utc, c.typ, day.Format(time.DateOnly),
+				start.Format(time.DateOnly), end.Format(time.DateOnly), err, c.at, c.start, c.end)
+		}
+		// the period closes at 00:00 Nairobi after its last day, which is 21:00 UTC that day
+		if cut := draws.Cutoff(end); !cut.Equal(time.Date(end.Year(), end.Month(), end.Day(), 21, 0, 0, 0, time.UTC)) {
+			t.Errorf("%s cutoff %s", c.typ, cut)
+		}
+	}
+}
