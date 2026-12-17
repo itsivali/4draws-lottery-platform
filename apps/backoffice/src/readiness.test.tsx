@@ -66,8 +66,8 @@ describe('four-draw physical readiness (ADR 0062)', () => {
     await user.type(within(dialog).getByLabelText(/Reason/), 'all draws physical from 1 January')
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Numbering policy saved.')).toBeInTheDocument()
-    expect(puts[0].url.pathname).toBe('/v1/staff/physical/numbering')
-    expect(puts[0].body).toEqual({ policy: 'four_distinct', reason: 'all draws physical from 1 January' })
+    expect(puts[0]?.url.pathname).toBe('/v1/staff/physical/numbering')
+    expect(puts[0]?.body).toEqual({ policy: 'four_distinct', reason: 'all draws physical from 1 January' })
   })
 
   it('the cutover notes say which draw keeps its method and which first takes the new one', () => {
