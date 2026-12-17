@@ -938,7 +938,11 @@ paths:
         "422": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
         "451": { $ref: "#/components/responses/Problem", description: "`outside-kenya`: with real money only requests the edge places in Kenya are served (ADR 0031)." }
-        "503": { $ref: "#/components/responses/Problem" }
+        "503":
+          description: Not on sale (`tickets-unavailable`, `operations-stopped`), or the numbering policy is four_distinct and the four draws a ticket would enter now are not all physical (`four-draw-physical-not-ready`, ADR 0062); no money moves
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
     get:
       operationId: myTickets
       tags: [tickets]
@@ -4989,6 +4993,51 @@ paths:
         "401": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/readiness:
+    get:
+      operationId: staffPhysicalReadiness
+      tags: [back-office]
+      summary: "Four-draw physical readiness (ADR 0062)"
+      description: "Roles: `staff`, `draw_official` or `auditor`. Whether a ticket bought now gets four different raffle numbers, read in one snapshot from the draws as persisted (never from the method rules alone): for each draw type the draw a ticket enters now (reference, period, opening and closing instants, persisted method, status, whether numbers are taken at purchase or at freeze, its entry counter against the numbers given), the method rule and the next period; the numbering policy in force (always `four_distinct` in live mode), the operating mode, the blockers with what resolves each, and when four-number tickets begin. state: ready, not_ready, transition, blocked or inconsistent. No player data."
+      security: [{ staffBearer: [] }]
+      parameters: []
+      responses:
+        "200": { description: "OK" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/staff/physical/numbering:
+    get:
+      operationId: staffPhysicalNumbering
+      tags: [back-office]
+      summary: "Every setting of the numbering policy (ADR 0062)"
+      description: "Roles: `staff`, `draw_official` or `auditor`. Newest first; the newest is in force (outside live mode)."
+      security: [{ staffBearer: [] }]
+      parameters: []
+      responses:
+        "200": { description: "OK" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: staffPhysicalSetNumbering
+      tags: [back-office]
+      summary: "Set the numbering policy (ADR 0062)"
+      description: "Role: `admin`. `four_distinct`: a ticket is sold only when the four draws it would enter now are all physical, so it holds four different numbers taken at purchase; otherwise the purchase is refused (`four-draw-physical-not-ready`) before money moves. `mixed_sandbox`: the sandbox may also sell tickets entering digital draws (numbered at their freeze), never promised four different numbers; refused in live mode (`policy-live`). Tickets already sold keep their numbers. Audited (draws.numbering_set)."
+      security: [{ staffBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [policy, reason], properties: { policy: { type: string, enum: [four_distinct, mixed_sandbox] }, reason: { type: string, minLength: 1, maxLength: 500 } } }
+      responses:
+        "200": { description: "OK" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /v1/staff/physical/draws/{id}:

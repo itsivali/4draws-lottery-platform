@@ -403,3 +403,15 @@ func (g *Gate) Configured() Mode {
 	}
 	return g.cfg.Mode
 }
+
+// Allows reports whether op may run now (Assert outside a transaction, for status screens).
+func (g *Gate) Allows(ctx context.Context, op Op) (bool, error) {
+	if g == nil {
+		return true, nil
+	}
+	err := g.Assert(ctx, g.pool, op)
+	if errors.Is(err, ErrOperationsStopped) {
+		return false, nil
+	}
+	return err == nil, err
+}

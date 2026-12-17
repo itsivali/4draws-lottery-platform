@@ -14,6 +14,18 @@ What each suite covers, how to run it, and what CI runs on every pull request. `
 | Lint | `golangci-lint run ./...` | includes `forbidigo` (no `fmt.Sprintf` that could build SQL), `gosec`, `gofmt` |
 | Generated code | `make gen && make gen-check` | sqlc and oapi-codegen output is committed and current |
 
+Four draws, physical numbering and readiness (ADR 0060–0062). Each command needs Docker:
+
+| What | Run |
+|---|---|
+| Allocation (properties, gaps, exhaustion) | `go test ./internal/tickets -run PlanEntryNos` |
+| Four different numbers per ticket, concurrency, repeated M-Pesa credits, rollback | `go test -tags integration ./internal/tickets -run 'FourNumbers\|Numbering'` |
+| Database guards (a number never handed out, the same number twice on a ticket, a four_distinct ticket without one) | `go test -tags integration ./internal/tickets -run TestNumbering_TheDatabaseHoldsTheGuarantee` |
+| Daily, Weekly, Monthly and Quarterly manifests and slip PDFs against the tickets (no ticket number or phone number on a slip) | `go test -tags integration ./internal/draws -run TestPhysical_EachDrawsSlips` |
+| Readiness through the December→January cutover; the policy in live mode | `go test -tags integration ./internal/draws -run 'Readiness\|NumberingPolicy'` |
+| Who may read readiness or set the policy; a refused purchase over HTTP | `go test -tags integration ./internal/api -run TestPhysicalAPI` |
+| Back-office readiness panel | `cd apps/backoffice && npx vitest run src/readiness.test.tsx` |
+
 Nightly (`.github/workflows/nightly.yml`): the ten-million-pick distribution test of the draw picking (`-tags
 distribution`), mutation testing (gremlins) on the money-path packages, long property runs and `govulncheck`.
 

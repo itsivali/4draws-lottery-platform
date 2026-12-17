@@ -3,6 +3,7 @@ import { Dices, FlaskConical, Lock, PenLine, Sparkles, Trophy } from 'lucide-rea
 import { useMemo, useState, type ReactNode } from 'react'
 import { ProblemError } from '../api'
 import { RaffleReveal } from '../components/RaffleReveal'
+import { FourDrawReadiness, cutoverNotes, type Readiness } from '../components/physical/FourDrawReadiness'
 import { PhysicalPanel } from '../components/physical/PhysicalPanel'
 import { DataTable } from '../components/DataTable'
 import { useConfirmedAction } from '../components/useConfirmedAction'
@@ -62,7 +63,8 @@ export function RafflePage() {
   const board = useLoad((signal) => api.get<Board>(`/v1/staff/raffle/${type}`, undefined, { signal }), [type])
   const recent = useLoad((signal) => api.get<{ draws: Draw[] }>('/v1/staff/draws', { draw_type: type, limit: '10' }, { signal }), [type])
   const methods = useLoad((signal) => api.get<Methods>('/v1/staff/physical/methods', undefined, { signal }), [])
-  const reload = () => { board.reload(); recent.reload(); methods.reload() }
+  const readiness = useLoad((signal) => api.get<Readiness>('/v1/staff/physical/readiness', undefined, { signal }), [])
+  const reload = () => { board.reload(); recent.reload(); methods.reload(); readiness.reload() }
   const { ask, busy, view } = useConfirmedAction(reload)
   const [revealing, setRevealing] = useState<Draw | null>(null)
   const [practice, setPractice] = useState<Practice | null>(null)
@@ -185,6 +187,7 @@ export function RafflePage() {
           {types.map((t) => <TabsTrigger key={t} value={t} className="cursor-pointer capitalize">{t}</TabsTrigger>)}
         </TabsList>
       </Tabs>
+      <FourDrawReadiness load={readiness} ask={ask} busy={busy} />
       {problem ? <p role="alert" className="mt-3 text-sm text-destructive">{problem}</p> : null}
       {methods.data ? (
         <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border bg-card p-3 text-sm">
@@ -193,7 +196,9 @@ export function RafflePage() {
           {current && current.selection_method !== methods.data.current[type] ? <span className="text-muted-foreground">(the draw in progress keeps its own: {methodLabel[current.selection_method ?? 'drand']})</span> : null}
           {admin ? (
             <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={busy} onClick={() => {
-              ask({ title: `Selection method for ${type} draws`, body: <><p>Applies to {type} draws that open from now on. A draw already open keeps its method to the end.</p><p>Do not choose physical until the procedure, the venue, the drum and the officials are ready (docs/runbooks/physical-draws.md).</p></>,
+              ask({ title: `Selection method for ${type} draws`, body: <><p>Applies to {type} draws that open from now on. A draw already open keeps its method to the end.</p>
+                  <ul className="m-0 grid gap-1 pl-5">{cutoverNotes(readiness.data, type).map((n) => <li key={n}>{n}</li>)}</ul>
+                  <p>Do not choose physical until the procedure, the venue, the drum and the officials are ready (docs/runbooks/physical-draws.md). Recorded in the audit trail with your reason.</p></>,
                 fields: [{ name: 'method', label: 'Method', type: 'radio', required: true, options: [{ value: 'drand', label: methodLabel.drand }, { value: 'physical', label: methodLabel.physical }] },
                   { name: 'reason', label: 'Reason', required: true }],
                 initial: { method: methods.data?.current[type] ?? 'drand' }, confirmLabel: 'Save', success: 'Selection method saved.',

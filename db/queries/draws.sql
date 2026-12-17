@@ -416,6 +416,24 @@ RETURNING *;
 -- name: MethodRules :many
 SELECT * FROM draws.method_rules ORDER BY created_at DESC, id DESC;
 
+-- name: InsertNumberingRule :one
+INSERT INTO draws.numbering_rules (policy, reason, created_by, created_at)
+VALUES (sqlc.arg(policy), sqlc.arg(reason), sqlc.arg(created_by), sqlc.arg(created_at))
+RETURNING *;
+
+-- name: NumberingRules :many
+SELECT * FROM draws.numbering_rules ORDER BY seq DESC;
+
+-- name: LatestNumberingRule :one
+SELECT * FROM draws.numbering_rules ORDER BY seq DESC LIMIT 1;
+
+-- name: ReadinessCounter :one
+-- a period's entry counter next to what its tickets actually hold: the counter must be at or past every number given
+SELECT coalesce((SELECT c.last_no FROM draws.entry_counters c WHERE c.draw_type = sqlc.arg(draw_type) AND c.period_start = sqlc.arg(period_start)), -1)::int AS last_no,
+       coalesce((SELECT max(d.entry_no) FROM tickets.ticket_draws d WHERE d.draw_type = sqlc.arg(draw_type) AND d.period_start = sqlc.arg(period_start)), 0)::int AS max_given,
+       (SELECT count(*) FROM tickets.ticket_draws d WHERE d.draw_type = sqlc.arg(draw_type) AND d.period_start = sqlc.arg(period_start))::int AS participations,
+       (SELECT count(*) FROM tickets.ticket_draws d WHERE d.draw_type = sqlc.arg(draw_type) AND d.period_start = sqlc.arg(period_start) AND d.entry_no IS NULL)::int AS unnumbered;
+
 -- name: RegisterOpen :many
 -- the entry register of an open physical draw: its period's paid tickets and their numbers; q matches an entry
 -- number or a ticket number; after continues after an entry number

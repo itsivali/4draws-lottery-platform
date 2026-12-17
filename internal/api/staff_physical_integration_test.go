@@ -193,3 +193,50 @@ func TestPhysicalAPI_TheCeremonyEndToEndAndNothingIsPublicBeforeApproval(t *test
 		t.Fatalf("my tickets: %s", mine.Raw)
 	}
 }
+
+// Four-draw readiness and the numbering policy (ADR 0062): staff, officials and auditors read them; only an admin sets
+// the policy; a player buying under four_distinct while the draws are digital is refused before money moves.
+func TestPhysicalAPI_ReadinessAndTheNumberingPolicy(t *testing.T) {
+	e := setup(t)
+	player := e.signIn(t)
+	staffer, admin, auditor, official := e.member(staff.Staff), e.member(staff.Admin), e.member(staff.Auditor), e.member(staff.DrawOfficial)
+	for _, path := range []string{"/v1/staff/physical/readiness", "/v1/staff/physical/numbering"} {
+		if r := e.do(t, http.MethodGet, path, player.access, nil); r.Code != http.StatusUnauthorized {
+			t.Errorf("a player read %s: %d", path, r.Code)
+		}
+		for name, tok := range map[string]string{"staff": staffer, "an auditor": auditor, "a draw official": official, "an admin": admin} {
+			if r := e.do(t, http.MethodGet, path, tok, nil); r.Code != http.StatusOK {
+				t.Errorf("%s reading %s: %d %s", name, path, r.Code, r.Raw)
+			}
+		}
+	}
+	r := e.do(t, http.MethodGet, "/v1/staff/physical/readiness", staffer, nil)
+	if r.Body["state"] != "not_ready" || r.Body["guaranteed"] != false || len(r.Body["draws"].([]any)) != 4 || strings.Contains(r.Raw, "2547") {
+		t.Fatalf("readiness %s", r.Raw)
+	}
+	for name, tok := range map[string]string{"staff": staffer, "an auditor": auditor, "a draw official": official} {
+		if r := e.do(t, http.MethodPut, "/v1/staff/physical/numbering", tok, map[string]any{"policy": "four_distinct", "reason": "x"}); r.Code != http.StatusForbidden {
+			t.Errorf("%s set the policy: %d", name, r.Code)
+		}
+	}
+	if r := e.do(t, http.MethodPut, "/v1/staff/physical/numbering", admin, map[string]any{"policy": "sometimes", "reason": "x"}); r.Code != http.StatusBadRequest {
+		t.Errorf("unknown policy: %d %s", r.Code, r.Raw)
+	}
+	if r := e.do(t, http.MethodPut, "/v1/staff/physical/numbering", admin, map[string]any{"policy": "four_distinct", "reason": "four numbers"}); r.Code != http.StatusOK {
+		t.Fatalf("admin set the policy: %d %s", r.Code, r.Raw)
+	}
+	r = e.do(t, http.MethodGet, "/v1/staff/physical/readiness", staffer, nil)
+	if r.Body["policy"] != "four_distinct" || r.Body["sales_open"] != false {
+		t.Fatalf("readiness after the policy %s", r.Raw)
+	}
+	// the draws are digital: a purchase is refused with a stable code and the wallet is untouched
+	e.canBuy(t, player, 1000)
+	before := e.do(t, http.MethodGet, "/v1/wallet", player.access, nil).Body["balance_kes"]
+	if r := e.doKey(t, http.MethodPost, "/v1/tickets", player.access, "four-1", map[string]any{"quantity": 1}); r.Code != http.StatusServiceUnavailable ||
+		!hasType(r, "four-draw-physical-not-ready") {
+		t.Fatalf("mixed purchase: %d %s", r.Code, r.Raw)
+	}
+	if after := e.do(t, http.MethodGet, "/v1/wallet", player.access, nil).Body["balance_kes"]; after != before {
+		t.Fatalf("balance %v → %v", before, after)
+	}
+}
