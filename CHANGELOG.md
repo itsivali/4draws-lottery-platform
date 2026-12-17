@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.11.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.10.0...v1.11.0) (2026-12-17)
+
+
+### Features
+
+* **alerts:** page for the four-draw numbering and the physical draws' controls ([#66](https://github.com/itsivali/4draws-lottery-platform/issues/66)) ([9c78eb2](https://github.com/itsivali/4draws-lottery-platform/commit/9c78eb233324cafc7f5440134f3555c3f5f1ac18))
+* **tickets:** a ticket that says only what its numbers are, and where each of its draws stands ([#64](https://github.com/itsivali/4draws-lottery-platform/issues/64)) ([f929351](https://github.com/itsivali/4draws-lottery-platform/commit/f9293513e659ccbcf6ba3976e5b87cb9de7d5f24))
+
 ## [1.10.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.9.0...v1.10.0) (2026-12-17)
 
 
