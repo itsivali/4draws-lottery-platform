@@ -40,8 +40,15 @@ Number, when it was bought, and "View ticket".
 - **Tickets:** a compact card "One ticket. Four draws. Four raffle numbers." naming the four draws, when each closes
   and whether the player holds an entry (no money); then a purchase's result (a one-line "Ticket bought" and the
   tickets themselves); the player's latest three tickets; buying; how tickets work. No jackpot balances.
-- **Draws:** the jackpots' balances ("The jackpots now", with what a ticket adds and when each closes), then the draws
-  and their states.
+- **Draws:** the jackpots' balances ("Jackpots": the four amounts only), then the draws, their states and when each
+  closes.
+- **Home:** a "Jackpots" card with the same four amounts and a "Buy tickets" button to the Tickets page.
+
+**Three jobs, kept apart (2026-12-17):** the Jackpots cards say how much each jackpot is now; the Tickets page says
+what a ticket costs (the price from `GET /v1/tickets/config`, on the page and on the buy button); How it works says
+how the jackpots are funded. The jackpot cards show no ticket price, no per-ticket amount and no percentage, so a
+player does not read the KES 50 price as an allocation. `per_ticket_kes` is still sent and parsed; the app no longer
+shows it. Tests: `test/features/draws/jackpot_amounts_test.dart`, `test/app/jackpots_card_test.dart`.
 
 **Withheld from every player answer:** the operator's and charity's shares, any percentages or pool rules, and the
 configuration's id. `GET /v1/tickets/config` sends price and caps only; `GET /v1/jackpots` sends each jackpot's

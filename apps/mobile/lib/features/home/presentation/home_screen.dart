@@ -21,10 +21,9 @@ import '../../account/application/account_providers.dart';
 import '../../account/domain/account_models.dart';
 import '../../draws/application/draws_providers.dart';
 import '../../draws/presentation/draws_screen.dart';
+import '../../draws/presentation/jackpot_amounts.dart';
 import '../../status/operating_status.dart';
 import '../../tickets/application/tickets_providers.dart';
-import '../../tickets/presentation/jackpot_growth.dart';
-import '../../tickets/presentation/ticket_copy.dart';
 import '../../wallet/application/wallet_providers.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -253,16 +252,15 @@ class _Greeting extends StatelessWidget {
   }
 }
 
-/// The four jackpots as they stand and how many tickets the player can still buy today.
+/// The four jackpots as they stand: the amounts only. What a ticket costs is shown on the Tickets page, where tickets are
+/// bought; how the jackpots are funded is on How it works (owner, 2026-12-17).
 class _TicketsCard extends ConsumerWidget {
   const _TicketsCard();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final jackpots = ref.watch(jackpotsProvider);
-    final config = ref.watch(ticketConfigProvider).value;
-    final t = Theme.of(context).textTheme;
-    final c = context.colors;
+    final soldOut = (ref.watch(ticketConfigProvider).value?.remainingToday ?? 1) <= 0;
     return AppCard(
       title: 'Jackpots',
       icon: Icons.savings_outlined,
@@ -273,40 +271,12 @@ class _TicketsCard extends ConsumerWidget {
         data: (list) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final j in list)
-              MergeSemantics(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: Space.sm),
-                  // the name and amount share a line while they fit and wrap at large text sizes
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: Space.md,
-                        children: [
-                          Text(drawTypeShort(j.type), style: t.bodyLarge),
-                          Text(formatKes(j.jackpotKes), style: t.titleMedium),
-                        ],
-                      ),
-                      Text(jackpotSubline(j, formatEat(j.closesAt)), style: t.bodySmall?.copyWith(color: c.inkMuted)),
-                    ],
-                  ),
-                ),
-              ),
-            if (addsToAll(list)) Text(everyTicketAdds, style: t.bodySmall?.copyWith(color: c.inkMuted)),
-            const SizedBox(height: Space.md),
+            JackpotAmounts(jackpots: list),
+            const SizedBox(height: Space.lg),
             FilledButton.icon(
               onPressed: () => context.go('/tickets'),
               icon: const Icon(Icons.confirmation_number_rounded),
-              label: Text(
-                config == null
-                    ? 'Buy tickets'
-                    : config.remainingToday > 0
-                    ? 'Buy tickets · ${formatKes(config.priceKes)} each'
-                    : 'See your tickets',
-              ),
+              label: Text(soldOut ? 'See your tickets' : 'Buy tickets'),
             ),
           ],
         ),

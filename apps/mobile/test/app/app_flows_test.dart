@@ -74,12 +74,12 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text("You're in"), findsNWidgets(4), reason: 'the new ticket is an entry in all four draws');
 
-    // the jackpots, with what each ticket adds, are on the Draws page
+    // the jackpots are on the Draws page: the amounts only, not what a ticket adds to each
     await t.tap(find.text('Draws').last);
     await t.pumpAndSettle();
-    expect(find.text('The jackpots now'), findsOneWidget);
+    expect(find.text('Jackpots'), findsOneWidget);
     expect(find.text('KES 420,000'), findsOneWidget, reason: 'the four jackpots are shown as the server reports them');
-    expect(find.textContaining('+KES 5 a ticket'), findsOneWidget, reason: 'what each ticket adds to a jackpot');
+    expect(find.textContaining('a ticket'), findsNothing, reason: 'no ticket-price allocation on the jackpots');
     expect(find.textContaining('Charity'), findsNothing);
   });
 
