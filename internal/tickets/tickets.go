@@ -788,12 +788,9 @@ func (s *Service) Refund(ctx context.Context, ticketID, operator, reason string)
 			return err
 		}
 		id = t.ID
-		if _, err := q.LockTicket(ctx, t.ID); err != nil {
-			return err
-		}
-		if t.Status != "paid" {
-			return ErrNotRefundable
-		}
+		// the periods first, then the ticket: the order the freeze takes them in (its exclusive period lock, then the
+		// tickets its entries reference). The other way round, a refund and a freeze deadlock (§9.3, TestRaces_).
+		// A ticket's participations never change, so reading them before the locks is safe.
 		for _, p := range t.Draws {
 			start, _ := time.Parse(time.DateOnly, p.PeriodStart)
 			if err := draws.LockPeriod(ctx, tx, p.DrawType, start, false); err != nil {
@@ -803,6 +800,15 @@ func (s *Service) Refund(ctx context.Context, ticketID, operator, reason string)
 			if err != nil || d.Status != "open" {
 				return ErrNotRefundable
 			}
+		}
+		if _, err := q.LockTicket(ctx, t.ID); err != nil {
+			return err
+		}
+		if t, err = s.load(ctx, q, t.ID); err != nil { // its status under the lock: a concurrent refund may have won
+			return err
+		}
+		if t.Status != "paid" {
+			return ErrNotRefundable
 		}
 		now, err := s.clk.Now(ctx, tx)
 		if err != nil {
