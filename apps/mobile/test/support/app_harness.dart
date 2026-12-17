@@ -70,6 +70,7 @@ Future<AppHarness> pumpApp(
   bool signedIn = true,
   bool hapticsOn = true,
   String? storedRefresh, // a refresh token kept from an earlier run (signedIn: false restores it)
+  bool settle = true, // false: return after the first frames, to see a loading state
 }) async {
   tester.view.physicalSize = size * 2;
   tester.view.devicePixelRatio = 2;
@@ -113,7 +114,13 @@ Future<AppHarness> pumpApp(
     await session.restore();
   }
   await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const LotteryApp()));
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
   return AppHarness(container, backend, haptics, pending, providerSignIn);
 }
 

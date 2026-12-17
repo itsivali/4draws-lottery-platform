@@ -248,6 +248,13 @@ class FakeBackend {
   /// Refresh tokens are refused (the session was revoked).
   bool refreshFails = false;
 
+  /// The jackpots GET /v1/jackpots reports; a test changes them to see the app follow the server.
+  List<Map<String, Object?>> jackpots = jackpotsJson();
+
+  /// While set, GET /v1/jackpots waits for it (to see the loading state); [jackpotsFail] makes it answer 503.
+  Completer<void>? jackpotsGate;
+  bool jackpotsFail = false;
+
   late final http.Client client = MockClient(_handle);
 
   /// Whether GET /v1/payments/events streams (off: it answers 503 and the app keeps polling).
@@ -326,6 +333,7 @@ class FakeBackend {
   Future<http.Response> _handle(http.Request r) async {
     requests.add(r);
     if (offline) throw http.ClientException('offline');
+    if (r.url.path == '/v1/jackpots') await jackpotsGate?.future;
     final path = r.url.path;
     final method = r.method;
     final key = r.headers['Idempotency-Key'];
@@ -576,7 +584,8 @@ class FakeBackend {
       case ('GET', '/v1/tickets'):
         return _ok({'tickets': tickets.reversed.toList(), 'next_before': null});
       case ('GET', '/v1/jackpots'):
-        return _ok({'jackpots': jackpotsJson()});
+        if (jackpotsFail) return _problem(503, 'unavailable', 'Service unavailable');
+        return _ok({'jackpots': jackpots});
       case ('GET', '/v1/wallet'):
         return _ok({
           'balance_kes': balance,
