@@ -2,7 +2,15 @@
 
 Read this first at the start of every session.
 
-## Now (2026-12-17: release 1.8.0 live; four-draw numbering policy on branch `feat/four-draw-integrity`)
+## Now (2026-12-17: release 1.12.0 live in sandbox)
+
+Released today:
+- **1.9.0**: the numbering policy and readiness check (ADR 0062).
+- **1.10.0**: the acceptance-gap fixes. A number drawn twice holds the draw; running out of raffle numbers is refused cleanly; the public verifier is kept in step with this repository.
+- **1.11.0**: tickets say only what their numbers are; the ticket detail screen shows where each draw stands; physical-draw and numbering alerts.
+- **1.12.0**: daily play-time limits (ADR 0064).
+
+The Unique Ticket Number's year range is settled in ADR 0063.
 
 **The product.** A player buys a ticket for KES 50. It has one permanent Unique Ticket Number (ADR 0059) and enters
 four independent draws on Nairobi calendar periods: the day, the week (Monday to Sunday), the calendar month and the
@@ -40,16 +48,18 @@ The persisted transition is:
 
 | Level | State (2026-12-17) | Evidence |
 |---|---|---|
-| Implemented | four-number allocation (v1.7.0); physical draws (v1.4.0); fallback (v1.8.0); numbering policy and readiness (branch) | PRs #54, #38–#43, #56; ADR 0062 |
-| Unit and integration tested | allocation properties; Daily, Weekly, Monthly and Quarterly manifests and slip PDFs against the tickets; policy, database guards and readiness through the December→January cutover | `internal/tickets/*numbers*_test.go`, `internal/draws/four_numbers_integration_test.go`, `internal/draws/numbering_integration_test.go` (see `docs/testing.md`) |
-| Sandbox-rehearsed (software) | one physical draw end to end on 2026-12-15 (local stack and live sandbox); no four-draw cycle yet | ADR 0060 decisions; the procedure is in `docs/runbooks/physical-draws.md` |
-| Venue-rehearsed | **not done**: two appointed officials, printer, paper, drum, seals, camera | `docs/runbooks/physical-draws.md` |
+| Implemented | four-number allocation (v1.7.0); physical draws (v1.4.0); fallback (v1.8.0); numbering policy and readiness (v1.9.0); duplicate-selection hold (v1.10.0); alerts (v1.11.0); play-time limits (v1.12.0) | PRs #54, #38–#43, #56, #59, #62, #64, #66, #67; ADR 0062–0064 |
+| Unit and integration tested | **four-draw physical software acceptance passed** (`make acceptance`: all four draw types from purchase to paid prizes, checked by the public verifier; `docs/release/acceptance-matrix.md`); allocation properties; Daily, Weekly, Monthly and Quarterly manifests and slip PDFs against the tickets; policy, database guards and readiness through the December→January cutover | `internal/tickets/*numbers*_test.go`, `internal/draws/four_numbers_integration_test.go`, `internal/draws/numbering_integration_test.go` (see `docs/testing.md`) |
+| Sandbox-rehearsed (software) | one physical draw end to end on 2026-12-15 (local stack and live sandbox); no four-draw cycle yet | ADR 0060 decisions; the procedure and record are in `docs/release/four-draw-rehearsal.md` |
+| Venue-rehearsed | **not done**: two appointed officials, printer, paper, drum, seals, camera | checklist and sign-off: `docs/release/four-draw-rehearsal.md` |
 | Production-ready | **no**: Kenya hosting, production Daraja, a counsel review and RNG certification are outstanding | `docs/release/readiness.md` |
 | Legally authorised | **no**: no licence; real money stays off (ADR 0027) | — |
 
-**Next engineering milestone.** An automated four-draw acceptance run: the full ceremony, certificate and public
-verifier for each draw type, with reconciliation. Then a recorded four-draw sandbox rehearsal and a venue rehearsal
-with the real officials and equipment.
+**Next milestones.**
+- From 1 January 2027, all four current draws are physical. An admin then sets the numbering policy to
+  `four_distinct`.
+- A recorded four-draw sandbox rehearsal, then the venue rehearsal (`docs/release/four-draw-rehearsal.md`).
+- The owner chooses a Kenyan provider; then the hosting move is rehearsed (`docs/runbooks/kenya-hosting.md`).
 
 ## History: 2026-12-11 (release 1.2.0)
 

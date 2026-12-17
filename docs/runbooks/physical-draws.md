@@ -144,7 +144,8 @@ If nobody falls it back before the round, it stays a physical draw and waits for
 v1.8 has no sealed seed and cannot fall back: cancel and re-run it instead (*Cancel the draw*).
 
 ## Rehearsal (sandbox)
-On the sandbox deployment, with practice money: set the daily method to physical, buy a few tickets from test
+The full four-draw procedure, the venue checklist and the sign-off records are in `docs/release/four-draw-rehearsal.md`.
+In short: on the sandbox deployment, with practice money: set the daily method to physical, buy a few tickets from test
 accounts, use *Draw now (sandbox)* or wait for the cut-off, and run every step above with real paper (slips and the
 display say **SANDBOX PRACTICE - NOT VALID**). Include one exception, one rejected typo and one set-aside slip.
 Sandbox draws never move real money and never appear in production.
