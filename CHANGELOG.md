@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.12.1...v1.13.0) (2026-12-17)
+
+
+### Features
+
+* **mobile:** the jackpot cards show the four amounts only ([#75](https://github.com/itsivali/4draws-lottery-platform/issues/75)) ([1dc116d](https://github.com/itsivali/4draws-lottery-platform/commit/1dc116ddb324bf49ec591fa9db050b0d16b14b79))
+
 ## [1.12.1](https://github.com/itsivali/4draws-lottery-platform/compare/v1.12.0...v1.12.1) (2026-12-17)
 
 
