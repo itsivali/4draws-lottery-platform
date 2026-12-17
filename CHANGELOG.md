@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.11.0...v1.12.0) (2026-12-17)
+
+
+### Features
+
+* **rg:** daily play-time limits, counted on the server, that stop play for the day ([#67](https://github.com/itsivali/4draws-lottery-platform/issues/67)) ([312db7d](https://github.com/itsivali/4draws-lottery-platform/commit/312db7d570052822fc56298a43cc47b1664df52d))
+
 ## [1.11.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.10.0...v1.11.0) (2026-12-17)
 
 
