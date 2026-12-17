@@ -15,8 +15,10 @@ import '../domain/ticket_models.dart';
 import 'ticket_copy.dart';
 import 'widgets/ticket_stub.dart';
 
-/// One ticket: its number and when it was bought, then each of its four draws in turn: the period it covers, when its
-/// entries close and it is drawn, and where the ticket stands in it.
+/// One ticket: the ticket itself (its four raffle numbers first, then its Unique Ticket Number and purchase), what its
+/// numbers are (only as far as the server's data supports), then where each of its four draws stands: its steps from
+/// open entries to published results, when it closes and is drawn, and the outcome, opening on the result and
+/// certificate once drawn. The raffle numbers are not repeated below the ticket.
 class TicketDetailScreen extends ConsumerWidget {
   const TicketDetailScreen({super.key, required this.id});
 
@@ -41,23 +43,17 @@ class TicketDetailScreen extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     TicketStub(ticket: t),
+                    const SizedBox(height: Space.md),
+                    _NumberingNote(ticket: t),
                     const SizedBox(height: Space.lg),
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: Space.md),
-                      child: Text(
-                        'Each raffle number above belongs to one draw. In a live draw it is printed on an anonymous '
-                        'slip and called out if that slip is drawn. The Unique Ticket Number is never called.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
                     AppCard(
-                      title: 'The four draws this ticket is in',
-                      icon: Icons.emoji_events_outlined,
+                      title: 'Where each draw stands',
+                      icon: Icons.timeline_rounded,
                       padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, Space.sm),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          for (final (i, p) in t.draws.indexed)
+                          for (final (i, p) in drawsInOrder(t).indexed)
                             _DrawRow(p: p, refunded: t.refunded, last: i == t.draws.length - 1),
                         ],
                       ),
@@ -99,9 +95,11 @@ class _DrawRow extends StatelessWidget {
     final (color, _) = tone.resolve(c);
     final won = p.won && !refunded;
     final open = const {'scheduled', 'open'}.contains(p.drawStatus);
+    // a digital draw is drawn on a day at 9:00; a live one from a day on, or digitally if it fell back
+    final drawn = p.physical ? 'drawn ${drawDayText(p)}' : 'drawn on ${drawDayText(p)}';
     final when = open
-        ? 'Entries close at midnight after ${formatDay(p.periodEnd)}; drawn on ${drawDayText(p)}'
-        : 'Drawn on ${drawDayText(p)}';
+        ? 'Entries close at midnight after ${formatDay(p.periodEnd)}; $drawn'
+        : '${drawn[0].toUpperCase()}${drawn.substring(1)}';
     final row = Padding(
       padding: const EdgeInsets.only(bottom: Space.md),
       child: IntrinsicHeight(
@@ -133,18 +131,7 @@ class _DrawRow extends StatelessWidget {
                 children: [
                   Text(drawTypeLabel(p.type), style: t.titleSmall),
                   Text(formatPeriod(p.periodStart, p.periodEnd), style: t.bodySmall?.copyWith(color: c.inkMuted)),
-                  if (p.entryRef != null)
-                    Text(
-                      p.physical
-                          ? 'Raffle number ${p.entryRef} · on its printed slip in this draw'
-                          : 'Raffle number ${p.entryRef}',
-                      style: t.bodySmall?.copyWith(fontWeight: FontWeight.w700),
-                    )
-                  else if (!refunded && entryAwaited(p))
-                    Text(
-                      '$entryPending · ${entryPendingNote.toLowerCase()}',
-                      style: t.bodySmall?.copyWith(color: c.inkMuted),
-                    ),
+                  if (!refunded) ...[const SizedBox(height: Space.xs), _Steps(p: p), const SizedBox(height: Space.xs)],
                   if (!refunded) Text(when, style: t.bodySmall?.copyWith(color: c.inkMuted)),
                   const SizedBox(height: Space.xs),
                   Text(
@@ -166,6 +153,86 @@ class _DrawRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(Radii.sm),
         onTap: () => context.go('/draws/${p.drawId}'),
         child: row,
+      ),
+    );
+  }
+}
+
+/// What the ticket's raffle numbers are, from the server's data (ADR 0062).
+class _NumberingNote extends StatelessWidget {
+  const _NumberingNote({required this.ticket});
+
+  final Ticket ticket;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final (icon, text) = numberingNote(ticket);
+    return MergeSemantics(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExcludeSemantics(child: Icon(icon, size: 18, color: c.inkMuted)),
+          const SizedBox(width: Space.sm),
+          Expanded(
+            child: Text(
+              '$text Each raffle number belongs to one draw and is called only in it; the Unique Ticket Number is '
+              'never called.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A draw's steps, done, current or to come, in a line that wraps.
+class _Steps extends StatelessWidget {
+  const _Steps({required this.p});
+
+  final Participation p;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = Theme.of(context).textTheme.labelSmall;
+    final steps = drawSteps(p);
+    final now = steps.where((s) => s.$3).map((s) => s.$1).firstOrNull;
+    return Semantics(
+      label:
+          'Steps: ${steps.map((s) => s.$1).join(', ')}.'
+          '${now != null ? ' Now: $now.' : (steps.every((s) => s.$2) ? ' All done.' : '')}',
+      child: ExcludeSemantics(
+        child: Wrap(
+          spacing: Space.xs,
+          runSpacing: Space.xs,
+          children: [
+            for (final (label, done, current) in steps)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 2),
+                decoration: BoxDecoration(
+                  color: current ? c.primary.withValues(alpha: 0.12) : null,
+                  border: Border.all(color: current ? c.primary : c.border),
+                  borderRadius: BorderRadius.circular(Radii.sm),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      done
+                          ? Icons.check_rounded
+                          : (current ? Icons.radio_button_checked_rounded : Icons.circle_outlined),
+                      size: 12,
+                      color: done || current ? c.primary : c.inkMuted,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(label, style: t?.copyWith(color: done || current ? c.ink : c.inkMuted)),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

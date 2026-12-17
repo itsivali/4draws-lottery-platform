@@ -2,6 +2,7 @@ package tickets
 
 import (
 	"crypto/rand"
+	"errors"
 	"strings"
 	"time"
 )
@@ -37,9 +38,21 @@ var nairobi = func() *time.Location {
 	return loc
 }()
 
+// LastNumberYear is the last Nairobi year this format's 5-bit year field can carry (epochYear + 31). From
+// LastNumberYear+1 a number would read as 32 years earlier: NewNumberAt refuses instead (ADR 0063 describes the
+// versioned extension to put in place before then).
+const LastNumberYear = epochYear + 31
+
+// ErrNumberYear refuses to issue a number in a year the format cannot carry.
+var ErrNumberYear = errors.New("tickets: the Unique Ticket Number format carries years 2026 to 2057 only (ADR 0063)")
+
 // NewNumberAt draws a ticket number issued at the given instant, from the operating system's secure generator, as
-// XXXX-XXXX-XXXX.
+// XXXX-XXXX-XXXX. It refuses an instant whose Nairobi year the format cannot carry, rather than issue a number that
+// names the wrong year.
 func NewNumberAt(at time.Time) (string, error) {
+	if y := at.In(nairobi).Year(); y < epochYear || y > LastNumberYear {
+		return "", ErrNumberYear
+	}
 	var raw [7]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err

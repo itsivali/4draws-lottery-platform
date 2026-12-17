@@ -272,8 +272,7 @@ class _RaffleNumber extends StatelessWidget {
                   Text(
                     compact ? drawTypeShort(p.type).toUpperCase() : raffleLabel(p.type),
                     style: t.labelSmall?.copyWith(color: c.primary, letterSpacing: 1.2, fontWeight: FontWeight.w800),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    // never cut: which draw a number belongs to matters as much as the number (it wraps instead)
                   ),
                   const SizedBox(height: Space.xxs),
                   number,

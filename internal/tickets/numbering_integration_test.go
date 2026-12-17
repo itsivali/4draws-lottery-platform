@@ -35,6 +35,9 @@ func TestNumbering_FourDistinctRefusesMixedSalesAndKeepsWhatWasSold(t *testing.T
 		t.Fatal(err)
 	}
 	for _, tk := range first.Tickets {
+		if tk.FourDifferent || tk.NumberedAtPurchase {
+			t.Fatalf("a mixed ticket claims four different numbers: %+v", tk)
+		}
 		for _, p := range tk.Draws {
 			if p.SelectionMethod != draws.MethodDrand || p.EntryNo != 0 || p.EntryRef != "" {
 				t.Fatalf("a digital participation shows a number before its freeze: %+v", p)
@@ -78,6 +81,9 @@ func TestNumbering_FourDistinctRefusesMixedSalesAndKeepsWhatWasSold(t *testing.T
 		t.Fatal(err)
 	}
 	fourOf(t, p.Tickets[0])
+	if !p.Tickets[0].FourDifferent || !p.Tickets[0].NumberedAtPurchase {
+		t.Fatalf("a four_distinct ticket: %+v", p.Tickets[0])
+	}
 	if err := svc.pool.QueryRow(ctx, `SELECT numbering_policy FROM tickets.purchases WHERE id = $1`, p.ID).Scan(&sold); err != nil || sold != draws.PolicyFourDistinct {
 		t.Fatalf("recorded %q %v", sold, err)
 	}

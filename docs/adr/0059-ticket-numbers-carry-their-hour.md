@@ -70,3 +70,8 @@ The player apps now label the ticket number **Unique Ticket Number** and show it
 numbers (ADR 0060 addendum of the same day): it identifies the ticket for good and is used to look it up or verify
 it, never as a draw number. The stored `ticket_number`, its format, checksum, hidden date and hour, generator and
 collision handling are unchanged; no number was regenerated.
+
+## Addendum (2026-12-17): the year range
+ADR 0063 settles the year range. Issuing a number in a year the format cannot carry (from 2058 in Nairobi) is
+refused, so a number never names the wrong year. Before 2057 a version 2 with its own check weights and epoch will
+extend the format; issued numbers stay as they are.
