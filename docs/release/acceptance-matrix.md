@@ -31,32 +31,30 @@ Updated 2026-12-17. Paths are under `internal/` unless they start with `tools/` 
 | AT-15 | Refunded ticket: numbers never reused | automated | TestPhysical_EntryNumbersUnderConcurrentPurchasesAndRefunds; TestDraw_ARefundedTicketIsNotEnteredAndFrozenTicketsCannotBeRefunded |
 | AT-16 | Manifest modified: verification fails | automated | TestPhysical_TamperedRecordsAreDetected; the acceptance run (the public verifier gives MISMATCH on a changed manifest) |
 | AT-17 | PDF modified: batch integrity fails | automated | TestPhysical_TamperedRecordsAreDetected; the acceptance run (MISMATCH on one changed byte) |
-| AT-18 | Duplicate printed slip: printing or authorisation blocked | partial | a second active batch is refused (ErrBatchInUse) and replacements need revocation and witnessed destruction (TestPhysical_ReplacementBatchNeedsRevocationAndWitnessedDestruction); a count other than the manifest's blocks authorisation (ErrSlipCount). A duplicate slip on paper is caught by the two-official count, which the software records but cannot see |
+| AT-18 | Duplicate printed slip: printing or authorisation blocked | automated | the acceptance run: a duplicate slip found at the two-official count is a discrepancy (a note is required) and the batch cannot be approved until a recount reconciles; a second active batch is refused (ErrBatchInUse); replacements need revocation and witnessed destruction (TestPhysical_ReplacementBatchNeedsRevocationAndWitnessedDestruction); a drum count other than the manifest's blocks authorisation (ErrSlipCount). Spotting the duplicate on paper is the officials' count |
 | AT-19 | Unauthorised official: rejected | automated | `api/staff_physical_integration_test.go` TestPhysicalAPI_OnlyDrawOfficialsRunTheDrawAndNobodyIsImplied |
 | AT-20 | Same official dual approval: rejected | automated | the acceptance run (batch approval, authorisation, publication, confirmation); TestPhysical_ConcurrentOfficialsCannotDoubleRecordOrConfirm |
 | AT-21 | Invalid physical selection: rejected | automated | the acceptance run (number not in the draw, confirmation of a different number) |
-| AT-22 | Duplicate physical selection: draw held, exception raised | differs | a number already drawn is refused (ErrAlreadyDrawn) and the refusal is audited (`draws.selection_refused`); the draw is not held automatically. Officials raise an exception when the paper and the screen disagree (TestPhysical_ExceptionOutcomesAndHolds). Making the platform hold the draw itself is an open decision |
+| AT-22 | Duplicate physical selection: draw held, exception raised | automated | since 2026-12-17 a number already drawn is refused **and** raises an `already_selected` exception that holds the session; nothing can be recorded until a different official resolves it (the acceptance run, for each draw type; TestPhysical_FullCeremonyFromPaymentToPublishedResult) |
 | AT-23 | Physical exception: independent resolution enforced | automated | TestPhysical_ExceptionOutcomesAndHolds |
 | AT-24 | Physical fallback: same entries and manifest | automated | TestFallback_TwoOfficialsHaveAPhysicalDrawDrawnDigitally; `tools/verifier` TestDraw_VerifiesAFallenBackPhysicalDrawWithItsManifest (real drand rounds) |
 | AT-25 | Fallback after deadline: rejected | automated | TestFallback_OnlyBeforeTheRoundAndBeforeAuthorisation |
 | AT-26 | Fallback after physical authorisation: rejected | automated | same |
 | AT-27 | Two-official publication | automated | the acceptance run; TestPhysical_FullCeremonyFromPaymentToPublishedResult |
 | AT-28 | Certificate verification | automated | the acceptance run (`VerifyPhysical` OK and published, for each draw type) |
-| AT-29 | Public verifier agrees | automated (this repository) | the acceptance run runs `tools/verifier` on each published certificate, manifest and PDF. Whether the public `4draws-fairness` repository carries the same verifier is not checked here: see the gap below |
-| AT-30 | Financial reconciliation | automated (draws to ledger) | the acceptance run and every physical test end with `Reconcile` OK. Payouts of the prizes are not part of the run (`payouts` has its own tests) |
+| AT-29 | Public verifier agrees | automated | the acceptance run runs `tools/verifier` on each published certificate, manifest and PDF. The public `4draws-fairness` verifier carries the same code and fixtures (4draws-fairness #2, 2026-12-17); `scripts/check-fairness-verifier.sh` compares them nightly and fails on any difference |
+| AT-30 | Financial reconciliation | automated | the acceptance run pays every prize through M-Pesa B2C (Daraja's mock) after approval. No payout exists before approval, and a second payout run pays nothing. What is owed to the winners comes to 0, each draw becomes `paid`, and the draws and payout reconciliations both pass. Tax withholding and failed or retried payouts have their own tests in `payouts` (TestPrizes_*) |
 | AT-31 | A player cannot read another player's ticket | automated | TestAPI_PlayersCannotSeeOrChangeEachOthersData; TestAPI_TicketsAreThePlayersOwnAndTheWheelIsGone |
 | AT-32 | Slip privacy: no PII or ticket number | automated | the acceptance run and TestPhysical_EachDrawsSlips… (no ticket number, no phone number on any slip; certificates name no phone number) |
-| AT-33 | Counter exhaustion: safe failure | partial | TestPlanEntryNos_Exhausted (refused before anything is written; the purchase's transaction then rolls back as in AT-12). There is no integration test that fills a period to 99,999,999 |
+| AT-33 | Counter exhaustion: safe failure | automated | TestNumbering_AnExhaustedPeriodRefusesThePurchaseWhole (no ticket, money or counter moved in any period; the last number still sells; `503 entry-numbers-exhausted`, not a server error); TestPlanEntryNos_Exhausted |
 | AT-34 | Historical tickets remain readable | automated | TestNumbering_FourDistinctRefusesMixedSalesAndKeepsWhatWasSold (mixed tickets read back unchanged); TestDecodeNumber_ReadsWhenANumberWasIssued; migration 00077 does not touch existing rows |
 | AT-35 | Readiness API reads persisted draws | automated | TestReadiness_ReadsThePersistedDrawsThroughTheCutover; TestPhysicalAPI_ReadinessAndTheNumberingPolicy |
-| AT-36 | Documentation agrees with implementation | manual | `docs/STATUS.md` (2026-12-17); still to reconcile: `docs/release/readiness.md`, `docs/release/implementation-roadmap.md`, `docs/compliance/gap-report.md` |
+| AT-36 | Documentation agrees with implementation | manual, reviewed 2026-12-17 | `docs/STATUS.md`, `docs/release/readiness.md` (readiness by track), `docs/release/implementation-roadmap.md`, `docs/compliance/gap-report.md`, `docs/runbooks/physical-draws.md`, this matrix |
 
-## Gaps to close
-- **AT-22**: decide whether a duplicate selection should hold the draw by itself, or stay a refused, audited entry
-  with officials raising the exception.
-- **AT-29**: compare the public `4draws-fairness` repository's verifier with `tools/verifier` (physical/v1 and the
-  ADR 0061 fallback). It was left as a follow-up when v1.8.0 shipped.
-- **AT-30**: extend the acceptance run through prize payout to the winners' wallets and the payout reconciliation.
-- **AT-33**: an integration test that sets a counter near its maximum and shows the purchase fails whole.
-- Rehearsals are not software tests. A recorded sandbox rehearsal of all four draws, then a venue rehearsal with
-  the appointed officials and equipment, are separate milestones (`docs/runbooks/physical-draws.md`).
+## Gaps
+
+None in the software matrix as of 2026-12-17. What remains is outside it:
+- Rehearsals are not software tests. A recorded sandbox rehearsal of all four draws, then a venue rehearsal with the
+  appointed officials and equipment, are separate milestones (`docs/runbooks/physical-draws.md`,
+  `docs/release/readiness.md`).
+- External: licence, production Daraja, Kenya hosting, RNG and draw-procedure certification, counsel's review.

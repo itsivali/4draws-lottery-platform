@@ -238,8 +238,21 @@ func TestPhysical_FullCeremonyFromPaymentToPublishedResult(t *testing.T) {
 	if c := must(e.svc.Confirm(ctx, s1.ID, "000003", bob))(t); c.Status != "confirmed" || *c.ConfirmedBy != bob {
 		t.Fatalf("confirm %+v", c)
 	}
+	// the same number announced again (a duplicate slip, or one put back): refused, and the draw is held by an exception
+	// that a different official must resolve (AT-22)
 	_, err = e.svc.Record(ctx, d.ID, "000003", "k3", alice)
 	refuses(t, err, draws.ErrAlreadyDrawn)
+	held := must(e.svc.PhysicalState(ctx, d.ID))(t)
+	if held.Session == nil || held.Session.Status != "on_hold" || len(held.Exceptions) != 1 || held.Exceptions[0].Kind != "already_selected" ||
+		held.Exceptions[0].ReportedBy != alice {
+		t.Fatalf("after a duplicate: session %+v exceptions %+v", held.Session, held.Exceptions)
+	}
+	_, err = e.svc.Record(ctx, d.ID, refs["a"][0], "k3b", alice)
+	refuses(t, err, draws.ErrSession)
+	_, err = e.svc.ResolveException(ctx, held.Exceptions[0].ID, "procedure_repeated", "the duplicate slip was removed", alice)
+	refuses(t, err, draws.ErrSameOfficial)
+	must(e.svc.ResolveException(ctx, held.Exceptions[0].ID, "procedure_repeated", "the duplicate slip was removed and set aside as evidence", bob))(t)
+	must(e.svc.Resume(ctx, d.ID, carol))(t)
 
 	// a's second entry is set aside: one prize per player per draw
 	s2 := must(e.svc.Record(ctx, d.ID, refs["a"][0], "k4", alice))(t)
@@ -293,7 +306,7 @@ func TestPhysical_FullCeremonyFromPaymentToPublishedResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cert.SelectionMethod != "physical_presenter" || cert.CertificateVersion != "physical/v1" || cert.Manifest.Hash != m.Hash ||
-		cert.PrintBatch.PDFSHA256 != b.PDFSHA256 || len(cert.Selections) != 5 || len(cert.Prizes) != 3 || len(cert.Exceptions) != 1 ||
+		cert.PrintBatch.PDFSHA256 != b.PDFSHA256 || len(cert.Selections) != 5 || len(cert.Prizes) != 3 || len(cert.Exceptions) != 2 ||
 		cert.Environment != "sandbox" || len(cert.Authorisations) != 2 || strings.Contains(string(done.Certificate), "drand") {
 		t.Fatalf("certificate %s", done.Certificate)
 	}

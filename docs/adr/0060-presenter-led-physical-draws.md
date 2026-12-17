@@ -228,3 +228,11 @@ Tests: `internal/tickets/entries_test.go` (the plan, including counters that wou
 random cases), `internal/tickets/four_numbers_integration_test.go` (rollback, replay, refund, repeated M-Pesa credit,
 concurrent buyers), `internal/draws/four_numbers_integration_test.go` (daily and weekly manifests and slips carry
 exactly the numbers the tickets show, and no ticket number).
+
+## Addendum (2026-12-17): a number already drawn holds the draw by itself
+When the recording official enters a number that has already been drawn in this draw, `Record` still refuses it
+(`ErrAlreadyDrawn`, audited as `draws.selection_refused`). It now also raises an `already_selected` exception in the
+recording official's name, so the session goes on hold. Nothing more can be recorded until a different official
+resolves the exception; the session then waits paused for *Resume*. A second slip with a drawn number means the drum
+did not hold the approved batch, or a slip went back in, and the platform no longer relies on the officials noticing.
+Release acceptance AT-22 (`docs/release/acceptance-matrix.md`).

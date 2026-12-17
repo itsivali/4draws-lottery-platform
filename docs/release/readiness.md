@@ -1,4 +1,4 @@
-# Readiness for real money (2026-12-16)
+# Readiness for real money (2026-12-17)
 
 The platform runs in **sandbox** mode: Daraja's sandbox, no real money, on Render. This is what has to be true before
 an admin requests `live` and a second admin approves it (ADR 0027). Each item names who it waits on.
@@ -7,7 +7,8 @@ an admin requests `live` and a second admin approves it (ADR 0027). Each item na
 
 - **The game:** KES 50 numbered tickets in four progressive jackpots, drawn from a committed seed and a drand beacon,
   certificates anyone can verify; refunds before a draw freezes; manual jackpot funding (ADR 0043, 0044). Presenter-led
-  physical draws as a per-draw-type choice: entry numbers, frozen manifests, printed slips, two officials (ADR 0060).
+  physical draws as a per-draw-type choice: entry numbers, frozen manifests, printed slips, two officials (ADR 0060);
+  the digital fallback (ADR 0061); four different raffle numbers per ticket, enforced by the numbering policy (ADR 0062).
 - **Money:** STK top-ups, B2C withdrawals and prizes, a double-entry ledger with daily reconciliations (tickets,
   draws, payments, payouts), reversals and player debt, payout approval by two people.
 - **Player protection:** deposit, spending and loss limits; reality-check reminders; time-outs and self-exclusion;
@@ -17,6 +18,21 @@ an admin requests `live` and a second admin approves it (ADR 0027). Each item na
   once the v1.4.0 apps are in players' hands).
 - **Compliance:** staff two-step sign-in, a tamper-evident audit log, the compliance register, complaints, and the
   regulator's reports collected for manual submission.
+
+## Readiness by track
+
+Software being merged does not make the platform ready. Each track moves on its own evidence.
+
+| Track | State (2026-12-17) | Evidence | Next, and whose |
+|---|---|---|---|
+| 1. Software implementation | four-draw physical raffle complete: four-number allocation, numbering policy and readiness (ADR 0062), physical draws (0060), fallback (0061) | v1.9.0 live in sandbox; ADRs | the owner switches the numbering policy to `four_distinct` once readiness says Ready (from 1 January 2027) |
+| 2. Automated testing | **four-draw physical software acceptance passed**: all four draw types from purchase to paid prizes; AT-01 to AT-35 automated | `make acceptance` (evidence package); `docs/release/acceptance-matrix.md`; CI on every PR | keep green |
+| 3. Sandbox rehearsal (people, paper, live sandbox) | one physical draw rehearsed 2026-12-15; **no four-draw cycle yet** | ADR 0060 | owner and two officials: run one cycle of all four on paper in the sandbox (`docs/runbooks/physical-draws.md`, rehearsal) |
+| 4. Venue rehearsal | **not done** | none | owner: two appointed officials, printer, paper, drum, seals, camera; sign-off in the runbook |
+| 5. Infrastructure and hosting | Render, Oregon (US) | `render.yaml` | owner: choose Kenyan hosting (GCA-12, below) |
+| 6. Regulatory approval | no licence | — | owner, the GRA |
+| 7. Production payment approval | Daraja sandbox only | — | owner, Safaricom, the GRA (GCA-18) |
+| 8. Real-money launch | **blocked** by 3 to 7 | ADR 0027 needs a licence reference and two admins | — |
 
 ## Before real money
 
@@ -34,7 +50,7 @@ an admin requests `live` and a second admin approves it (ADR 0027). Each item na
 | 10 | `AUTH_KEY`, `DATA_KEYS` and `IDENTITY_KEY` copied somewhere safe outside Render (`docs/runbooks/secrets-and-keys.md`) | owner |
 | 11 | Mail from the 4draws domain (verify 4draws.co.ke with the mail provider, then change `SMTP_FROM`) so win notices, alerts and resets arrive | **done** 2026-12-11 (`noreply@4draws.co.ke`) |
 | 12 | A rehearsal on production Daraja with a small amount: top-up, ticket, a draw signed and approved by two officials, a prize paid, a withdrawal | engineering and owner |
-| 13 | The public 4draws-fairness repository updated to the ticket draws' verifier | **done** 2026-12-15 (digital and physical) |
+| 13 | The public 4draws-fairness repository updated to the ticket draws' verifier | **done** 2026-12-15 (digital and physical); the physical fallback (ADR 0061) added 2026-12-17 (4draws-fairness #2). The nightly CI now fails if the public verifier differs from `tools/verifier` |
 | 14 | Test money cleared: balances and tickets bought with test credits (ADR 0052; `SANDBOX_TEST_CREDITS` on the trial balance) closed out or kept apart, as the owner decides; new test credits stop by themselves at the first live change; the accounts whose phones were confirmed in sandbox (`identity.sandbox_phone_confirmations`) closed | owner, engineering |
 
 ## Going live

@@ -57,6 +57,7 @@ func ticketProblem(w http.ResponseWriter, err error) bool {
 		{tickets.ErrInDebt, p{http.StatusForbidden, "in-debt", "Buying is paused while you owe money from a reversed top-up"}},
 		{tickets.ErrNoConfig, p{http.StatusServiceUnavailable, "tickets-unavailable", "Tickets are not on sale right now"}},
 		{tickets.ErrDrawClosed, p{http.StatusConflict, "draw-closing", "A draw is closing; try again in a few minutes"}},
+		{tickets.ErrEntryNumbersExhausted, p{http.StatusServiceUnavailable, "entry-numbers-exhausted", "This period's draw has given out every raffle number it can: no more tickets until the next period"}},
 		{tickets.ErrNotFourPhysical, p{http.StatusServiceUnavailable, "four-draw-physical-not-ready", "Tickets are not on sale until all four draws are presenter-led (physical)"}},
 		{tickets.ErrBalanceEnough, p{http.StatusConflict, "balance-enough", "Your wallet already holds the price of these tickets; buy them from it"}},
 		{tickets.ErrKeyReused, p{http.StatusUnprocessableEntity, "idempotency-key-reused", "This Idempotency-Key was used for a different purchase"}},

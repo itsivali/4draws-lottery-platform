@@ -190,7 +190,7 @@ func orderReason(err error) string {
 		return "low_balance"
 	case errors.Is(err, ErrDrawClosed):
 		return "draw_closing"
-	case errors.Is(err, ErrNotFourPhysical):
+	case errors.Is(err, ErrNotFourPhysical), errors.Is(err, ErrEntryNumbersExhausted):
 		return "not_on_sale"
 	case errors.Is(err, ErrNoConfig), errors.Is(err, compliance.ErrOperationsStopped), errors.Is(err, ErrQuantity):
 		return "not_on_sale"
