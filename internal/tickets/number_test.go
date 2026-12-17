@@ -32,27 +32,36 @@ func TestNewNumber_IsWellFormedAndUnique(t *testing.T) {
 
 func TestNewNumber_EveryCharacterIsEquallyLikely(t *testing.T) {
 	const draws = 20_000
-	counts := map[rune]int{}
 	at := time.Date(2026, 12, 11, 14, 58, 0, 0, eat) // all in one hour: the time must not show in any character
-	for range draws {
-		n, _ := tickets.NewNumberAt(at)
-		for _, r := range n {
-			if r != '-' {
-				counts[r]++
+	chiSquare := func() float64 {
+		counts := map[rune]int{}
+		for range draws {
+			n, _ := tickets.NewNumberAt(at)
+			for _, r := range n {
+				if r != '-' {
+					counts[r]++
+				}
 			}
 		}
+		if len(counts) != 32 {
+			t.Fatalf("%d distinct characters, want 32", len(counts))
+		}
+		exp := float64(draws*tickets.NumberLen) / 32
+		var x2 float64
+		for _, c := range counts {
+			d := float64(c) - exp
+			x2 += d * d / exp
+		}
+		return x2
 	}
-	if len(counts) != 32 {
-		t.Fatalf("%d distinct characters, want 32", len(counts))
-	}
-	exp := float64(draws*tickets.NumberLen) / 32
-	var x2 float64
-	for _, c := range counts {
-		d := float64(c) - exp
-		x2 += d * d / exp
-	}
-	if x2 > 61.1 { // 31 degrees of freedom, p = 0.001
-		t.Fatalf("not uniform: chi-square %.1f", x2)
+	// 31 degrees of freedom, p = 0.001. A fair generator exceeds it once in a thousand samples, so one sample over it
+	// is drawn again: two independent samples over it (one in a million for a fair generator) fail. A real bias fails
+	// both.
+	const limit = 61.1
+	if x2 := chiSquare(); x2 > limit {
+		if again := chiSquare(); again > limit {
+			t.Fatalf("not uniform: chi-square %.1f, then %.1f", x2, again)
+		}
 	}
 }
 

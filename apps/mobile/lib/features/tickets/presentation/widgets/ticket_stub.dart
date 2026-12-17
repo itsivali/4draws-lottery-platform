@@ -152,11 +152,15 @@ class _Header extends StatelessWidget {
                     Icon(icon, size: 14, color: won ? c.ink : c.onPrimary),
                     const SizedBox(width: Space.xs),
                     Flexible(
-                      child: Text(
-                        text,
-                        style: t.labelSmall?.copyWith(color: won ? c.ink : c.onPrimary, fontWeight: FontWeight.w700),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      // never cut: "Won KES 1,250" shrinks to fit at large text instead
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          text,
+                          style: t.labelSmall?.copyWith(color: won ? c.ink : c.onPrimary, fontWeight: FontWeight.w700),
+                          maxLines: 1,
+                        ),
                       ),
                     ),
                   ],
