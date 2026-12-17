@@ -25,7 +25,7 @@ Software being merged does not make the platform ready. Each track moves on its 
 
 | Track | State (2026-12-17) | Evidence | Next, and whose |
 |---|---|---|---|
-| 1. Software implementation | four-draw physical raffle complete: four-number allocation, numbering policy and readiness (ADR 0062), physical draws (0060), fallback (0061) | v1.9.0 live in sandbox; ADRs | the owner switches the numbering policy to `four_distinct` once readiness says Ready (from 1 January 2027) |
+| 1. Software implementation | four-draw physical raffle complete: four-number allocation, numbering policy and readiness (ADR 0062), physical draws (0060), fallback (0061) | v1.9.0 live in sandbox; ADRs | switched to `four_distinct` on 2026-12-17 (owner); sandbox sales are refused until the four current draws are physical, from 1 January 2027 |
 | 2. Automated testing | **four-draw physical software acceptance passed**: all four draw types from purchase to paid prizes; AT-01 to AT-35 automated | `make acceptance` (evidence package); `docs/release/acceptance-matrix.md`; CI on every PR | keep green |
 | 3. Sandbox rehearsal (people, paper, live sandbox) | one physical draw rehearsed 2026-12-15; **no four-draw cycle yet** | ADR 0060 | owner and two officials: run one cycle of all four on paper in the sandbox (`docs/release/four-draw-rehearsal.md`, part 1) |
 | 4. Venue rehearsal | **not done** | none | owner: two appointed officials, printer, paper, drum, seals, camera; checklist and sign-off in `docs/release/four-draw-rehearsal.md`, part 2 |

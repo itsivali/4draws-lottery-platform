@@ -10,6 +10,46 @@ milestones, and each is recorded only when it has actually happened.
 
 Neither is a real draw. Neither is ever presented as one.
 
+## Software rehearsal of the four-draw cycle (2026-12-17, v1.12.1)
+
+This is **not** the sandbox rehearsal of part 1 (people, paper, the live sandbox) and **not** a venue rehearsal. It is
+the platform's own code taking all four draws through one cycle against a real PostgreSQL, on a test clock, so that the
+Monthly and Quarterly draws can close the same day:
+
+`make acceptance ACCEPTANCE_EVIDENCE=acceptance-evidence/2026-12-17-v1.12.1`
+
+The results:
+- 9 tickets for 4 players, each with four different numbers.
+- Every step of part 1's procedure that software can perform, including:
+  - the refusals (a number not in the draw, a confirmation by the recording official or of another number, a
+    duplicate print, a number drawn twice holding the draw, second signatures by the same official);
+  - publication by two officials;
+  - prizes paid through the M-Pesa B2C mock;
+  - reconciliation.
+- Each published certificate, manifest and slip PDF was then checked by the **public** verifier, built from
+  `itsivali/4draws-fairness` main: all four ok.
+
+| Draw | Period | Entries | Manifest SHA-256 | Slip PDF SHA-256 | Certificate SHA-256 | Winning numbers | Prizes | Refusals checked |
+|---|---|---|---|---|---|---|---|---|
+| DLY-20261214 | 2026-12-14 – 2026-12-14 | 9 | `b3f4c21c4761d3b7…` | `b337e32ec53ef453…` | `ec1188c11651b39c…` | 000001, 000004, 000005 | 3 paid | 9 |
+| WKY-20261214 | 2026-12-14 – 2026-12-20 | 9 | `5f30cb6b41c2ecbe…` | `03d82344762cace2…` | `891222e234260873…` | 000002, 000005, 000006 | 3 paid | 9 |
+| MTH-202612 | 2026-12-01 – 2026-12-31 | 9 | `a84af7477e040007…` | `07c7453eec4b7b6f…` | `5118cc9a238436d9…` | 000003, 000006, 000007 | 3 paid | 9 |
+| QTR-2026Q4 | 2026-10-01 – 2026-12-31 | 9 | `256be89131be86fa…` | `370ffc0c3199fe82…` | `d7d0d8c91cd61c7b…` | 000004, 000007, 000008 | 3 paid | 9 |
+
+`summary.json` SHA-256: `adee330e4eaeec23d13ddbe0d769d87a8ef27d987532260f9328fdd73d2d240e`. The evidence folder (certificates, manifests,
+PDFs, both verifiers' output) is kept by the operator. It is not committed: the manifests name test player ids.
+
+Result: **passed** (software). The live sandbox and venue rehearsals below are still to do.
+
+**The live sandbox (2026-12-17, 19:36 EAT).** On the owner's instruction an administrator set the numbering policy to
+**four different numbers** (audited, `draws.numbering_set`). The readiness panel then read *Transition in progress*:
+all four draws a ticket enters were still digital, because the 17 December daily draw had opened before the rule
+change. Sandbox ticket sales are therefore refused until 00:00 Nairobi on 1 January 2027, and no physical draw can
+have entries before then. The first live rehearsal (part 1) is possible **from 1 January 2027**. On that day:
+1. Buy tickets.
+2. Close that day's physical daily draw with *Draw now (sandbox)* and run it with two signed-in officials.
+3. Weekly closes from 4 January, Monthly from 1 February, Quarterly from 1 April.
+
 ---
 
 ## Part 1. Sandbox rehearsal procedure
