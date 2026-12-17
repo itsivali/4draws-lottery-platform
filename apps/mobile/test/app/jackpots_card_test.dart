@@ -11,14 +11,14 @@ import '../support/fixtures.dart';
 import '../support/fonts.dart';
 import '../support/journeys.dart';
 
-/// The Jackpots card on Home shows the four jackpots' amounts and nothing about what a ticket costs or where its money
-/// goes; the price is on the Tickets page, where tickets are bought (owner, 2026-12-17).
+/// The Jackpots card on Home shows the four jackpots' amounts and nothing about where a ticket's money goes; the ticket
+/// price is on its buy button and on the Tickets page, where tickets are bought (owner, 2026-12-17).
 void main() {
   setUpAll(loadAppFonts);
 
   Finder inCard(Finder f) => find.descendant(of: find.widgetWithText(AppCard, 'Jackpots'), matching: f);
 
-  testWidgets('the card: four draws and their amounts, no allocation, a buy button without a price', (t) async {
+  testWidgets('the card: four draws and their amounts, no allocation, the price on the buy button only', (t) async {
     final b = FakeBackend();
     await pumpApp(t, b);
     for (final (l, a) in [
@@ -32,17 +32,21 @@ void main() {
     }
     expect(inCard(find.textContaining('a ticket')), findsNothing, reason: 'no "+KES 5 a ticket"');
     expect(inCard(find.textContaining('+KES')), findsNothing);
-    expect(inCard(find.textContaining('KES 50')), findsNothing, reason: 'the ticket price is not on the jackpots');
+    expect(
+      inCard(find.textContaining('KES 50')),
+      findsOneWidget,
+      reason: 'the ticket price is on the buy button and nowhere else in the card',
+    );
     expect(inCard(find.textContaining('%')), findsNothing);
     expect(inCard(find.textContaining('adds to all four')), findsNothing);
     expect(inCard(find.byType(LinearProgressIndicator)), findsNothing);
-    expect(inCard(find.widgetWithText(FilledButton, 'Buy tickets')), findsOneWidget);
+    expect(inCard(find.widgetWithText(FilledButton, 'Buy tickets · KES 50 each')), findsOneWidget);
     expect(b.requests.where((r) => r.url.path == '/v1/jackpots'), hasLength(1), reason: 'one read, not one a build');
   });
 
   testWidgets('the ticket price is shown where tickets are bought, from the server', (t) async {
     await pumpApp(t, FakeBackend());
-    await tapVisible(t, find.widgetWithText(FilledButton, 'Buy tickets'));
+    await tapVisible(t, find.widgetWithText(FilledButton, 'Buy tickets · KES 50 each'));
     await t.pumpAndSettle();
     expect(find.text('KES 50 a ticket'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Buy a ticket · KES 50'), findsOneWidget);

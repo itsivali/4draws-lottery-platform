@@ -42,11 +42,11 @@ Number, when it was bought, and "View ticket".
   tickets themselves); the player's latest three tickets; buying; how tickets work. No jackpot balances.
 - **Draws:** the jackpots' balances ("Jackpots": the four amounts only), then the draws, their states and when each
   closes.
-- **Home:** a "Jackpots" card with the same four amounts and a "Buy tickets" button to the Tickets page.
+- **Home:** a "Jackpots" card with the same four amounts and a "Buy tickets · KES 50 each" button to the Tickets page.
 
 **Three jobs, kept apart (2026-12-17):** the Jackpots cards say how much each jackpot is now; the Tickets page says
-what a ticket costs (the price from `GET /v1/tickets/config`, on the page and on the buy button); How it works says
-how the jackpots are funded. The jackpot cards show no ticket price, no per-ticket amount and no percentage, so a
+what a ticket costs (the price from `GET /v1/tickets/config`, on the page and on the buy buttons, Home's included);
+How it works says how the jackpots are funded. The amounts show no ticket price, no per-ticket amount and no percentage, so a
 player does not read the KES 50 price as an allocation. `per_ticket_kes` is still sent and parsed; the app no longer
 shows it. Tests: `test/features/draws/jackpot_amounts_test.dart`, `test/app/jackpots_card_test.dart`.
 

@@ -252,15 +252,15 @@ class _Greeting extends StatelessWidget {
   }
 }
 
-/// The four jackpots as they stand: the amounts only. What a ticket costs is shown on the Tickets page, where tickets are
-/// bought; how the jackpots are funded is on How it works (owner, 2026-12-17).
+/// The four jackpots as they stand: the amounts only, then the way to buy, whose button carries the ticket price (as the
+/// server sets it). How the jackpots are funded is on How it works (owner, 2026-12-17).
 class _TicketsCard extends ConsumerWidget {
   const _TicketsCard();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final jackpots = ref.watch(jackpotsProvider);
-    final soldOut = (ref.watch(ticketConfigProvider).value?.remainingToday ?? 1) <= 0;
+    final config = ref.watch(ticketConfigProvider).value;
     return AppCard(
       title: 'Jackpots',
       icon: Icons.savings_outlined,
@@ -276,7 +276,13 @@ class _TicketsCard extends ConsumerWidget {
             FilledButton.icon(
               onPressed: () => context.go('/tickets'),
               icon: const Icon(Icons.confirmation_number_rounded),
-              label: Text(soldOut ? 'See your tickets' : 'Buy tickets'),
+              label: Text(
+                config == null
+                    ? 'Buy tickets'
+                    : config.remainingToday > 0
+                    ? 'Buy tickets · ${formatKes(config.priceKes)} each'
+                    : 'See your tickets',
+              ),
             ),
           ],
         ),
