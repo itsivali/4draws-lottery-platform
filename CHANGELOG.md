@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.9.0...v1.10.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **draws:** close the acceptance-matrix gaps: a duplicate selection holds the draw, prizes paid in the run, clean exhaustion, public verifier parity ([#62](https://github.com/itsivali/4draws-lottery-platform/issues/62)) ([e98e4e9](https://github.com/itsivali/4draws-lottery-platform/commit/e98e4e90274cf7275a921ff1acdbaaa895c6d93f))
+
 ## [1.9.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.8.0...v1.9.0) (2026-12-17)
 
 
