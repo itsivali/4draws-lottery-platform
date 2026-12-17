@@ -26,6 +26,26 @@ Four draws, physical numbering and readiness (ADR 0060–0062). Each command nee
 | Who may read readiness or set the policy; a refused purchase over HTTP | `go test -tags integration ./internal/api -run TestPhysicalAPI` |
 | Back-office readiness panel | `cd apps/backoffice && npx vitest run src/readiness.test.tsx` |
 
+**Four-draw physical acceptance** (`make acceptance`, Docker). One full cycle of all four draws in sandbox practice
+(`TestAcceptance_FourDrawPhysicalCycle`):
+- The numbering policy is four_distinct and readiness says ready.
+- Four players buy nine tickets; every ticket holds four different numbers in the right periods.
+- At each Nairobi period end (Daily 14 Dec 2026; Weekly 14–20 Dec, crossing Sunday to Monday; Monthly December and
+  Quarterly Q4 2026, freezing as the year turns), the run checks:
+  - the frozen manifest and the slip PDF against the tickets, and that no ticket or phone number is on a slip;
+  - the two-official count, batch approval, drum preparation and authorisation;
+  - selections that must be refused: a number not in the draw, a confirmation by the official who recorded the slip
+    or of a different number, a number already drawn, a second signature by the same official;
+  - recording and confirming every prize slip, then two-official approval;
+  - the platform's own verification, and the public verifier (`tools/verifier`, run as a separate program) on the
+    published certificate, manifest and PDF; a changed byte in the PDF or the manifest gives `MISMATCH`;
+  - each prize shown on the winner's ticket, and reconciliation of the draws with the ledger.
+
+It writes `acceptance-evidence/` (set `ACCEPTANCE_EVIDENCE` to choose another folder): each draw's certificate,
+manifest, slip PDF and verifier output, and `summary.json` with references, hashes, winning numbers and the refusals
+checked. CI runs the same test in the integration job. The run proves the software and its records; it is not a
+sandbox or venue rehearsal with people and paper (`docs/runbooks/physical-draws.md`).
+
 Nightly (`.github/workflows/nightly.yml`): the ten-million-pick distribution test of the draw picking (`-tags
 distribution`), mutation testing (gremlins) on the money-path packages, long property runs and `govulncheck`.
 

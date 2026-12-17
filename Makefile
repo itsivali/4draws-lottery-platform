@@ -2,7 +2,7 @@ SHELL := /bin/bash
 GO_UNIT_FLAGS := -race -shuffle=on -count=1
 COVER_FILE := coverage.out
 
-.PHONY: setup dev down gen gen-check lint test test-int test-all e2e cover ci skips openapi-lint erd
+.PHONY: setup dev down gen gen-check lint test test-int test-all e2e cover ci skips openapi-lint erd acceptance
 
 setup:  ## install git hooks
 	lefthook install
@@ -37,6 +37,10 @@ test-int:  ## integration tests (need Docker)
 	go test -tags integration $(GO_UNIT_FLAGS) ./...
 
 test-all: test test-int
+
+ACCEPTANCE_EVIDENCE ?= acceptance-evidence
+acceptance:  ## four-draw physical acceptance run (needs Docker); evidence in $(ACCEPTANCE_EVIDENCE)/
+	ACCEPTANCE_EVIDENCE=$(abspath $(ACCEPTANCE_EVIDENCE)) go test -tags integration -count=1 -v -run 'TestAcceptance' ./internal/draws/
 
 cover:
 	go test -tags integration $(GO_UNIT_FLAGS) -coverpkg=./... -coverprofile=$(COVER_FILE) ./...
