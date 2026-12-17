@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.12.1](https://github.com/itsivali/4draws-lottery-platform/compare/v1.12.0...v1.12.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **privacy:** mask email addresses in the log-only mail sender, and fail the build on log keys that name personal data ([#70](https://github.com/itsivali/4draws-lottery-platform/issues/70)) ([8aeecc5](https://github.com/itsivali/4draws-lottery-platform/commit/8aeecc5d21b0c6f1e686b47a2fb01953a537c321))
+* **tickets:** a refund takes the period locks before the ticket's, so it can no longer deadlock with a draw's freeze ([#71](https://github.com/itsivali/4draws-lottery-platform/issues/71)) ([80551ba](https://github.com/itsivali/4draws-lottery-platform/commit/80551baaac9f75cb5306b3c4d5fffad668239ed0))
+* **tickets:** nothing on a ticket is cut off or runs off the screen at large text; tests that hold it ([#73](https://github.com/itsivali/4draws-lottery-platform/issues/73)) ([9a3356a](https://github.com/itsivali/4draws-lottery-platform/commit/9a3356a29fdfb6b9be24bd0e140bc93bc52baea3))
+
 ## [1.12.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.11.0...v1.12.0) (2026-12-17)
 
 
