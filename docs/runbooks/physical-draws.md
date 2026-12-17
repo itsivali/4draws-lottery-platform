@@ -117,7 +117,7 @@ kept. A different official resolves it with one of:
 | Case | Resolution (draw rules approved by the owner, 2026-12-15) |
 |---|---|
 | Illegible or damaged number, no matching entry, slip of another draw, misprinted | *Selection invalidated* (if a record was made) or *Repeat the selection*: the slip goes in the evidence envelope; draw again for the same prize. |
-| A number already drawn, or two slips with the same number | *Hold the draw*, inspect the remaining slips on camera; if a duplicate is confirmed, *Cancel the draw*: the batch was not what was approved. |
+| A number already drawn, or two slips with the same number | The platform raises this one itself when the recording official enters a number already drawn (*already selected*, since 2026-12-17): the draw is held and nothing more can be recorded. *Hold the draw*, inspect the remaining slips on camera; if a duplicate is confirmed, *Cancel the draw*: the batch was not what was approved. If the drawn slip was simply put back in the drum, *Repeat the selection* and then *Resume*. |
 | Slip appears tampered with, drum seal broken, a slip seen leaving the drum | *Hold the draw*, investigate; usually *Cancel the draw*. |
 | A typo by the recording official | Not an exception: the second official rejects the record. |
 | The pending record was in fact right | *Selection accepted*; it still needs its confirmation. |

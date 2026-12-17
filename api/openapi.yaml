@@ -939,7 +939,7 @@ paths:
         "429": { $ref: "#/components/responses/Problem" }
         "451": { $ref: "#/components/responses/Problem", description: "`outside-kenya`: with real money only requests the edge places in Kenya are served (ADR 0031)." }
         "503":
-          description: Not on sale (`tickets-unavailable`, `operations-stopped`), or the numbering policy is four_distinct and the four draws a ticket would enter now are not all physical (`four-draw-physical-not-ready`, ADR 0062); no money moves
+          description: Not on sale (`tickets-unavailable`, `operations-stopped`), the numbering policy is four_distinct and the four draws a ticket would enter now are not all physical (`four-draw-physical-not-ready`, ADR 0062), or a period has given out its last raffle number (`entry-numbers-exhausted`); no money moves
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }

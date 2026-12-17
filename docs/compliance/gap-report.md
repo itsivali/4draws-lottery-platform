@@ -1,4 +1,4 @@
-# Compliance gap report (2026-12-07)
+# Compliance gap report (2026-12-07, physical draws updated 2026-12-17)
 
 Where the platform stands against the requirements in the compliance register (back office *Compliance register*,
 seeded from `docs/compliance/requirements-matrix.md`). **Not legal advice:** every row needs counsel before it drives
@@ -17,6 +17,16 @@ operator's record and was not changed by code:
 | GCA-21 complaints records | complaints with deadlines and outcomes (ADR 0050) | `internal/complaints` tests; back office *Complaints* |
 | GCA-11 regulator access (part) | the regulator boundary and its reports (ADR 0051) | `internal/regulator` tests; *Regulator reports* |
 | Staff security (no row) | two-step sign-in for every staff session (ADR 0047) | `staff_twostep_integration_test.go` |
+
+## Physical draws (since 2026-12-15)
+
+| Requirement | Control | Evidence |
+|---|---|---|
+| GCA-14 draw integrity (physical) | presenter-led draws, two-official controls, hashed manifests and slip PDFs, physical certificates verified by the public verifier; a duplicate selection holds the draw | ADR 0060–0062; `make acceptance`; `docs/release/acceptance-matrix.md` |
+| GCA-14 RNG (fallback) | a physical draw that cannot go ahead is drawn from a sealed seed and drand, publicly verifiable | ADR 0061; 4draws-fairness PROTOCOL.md 3.6 |
+
+RNG and draw-procedure certification by an accredited laboratory, and the regulator's view of the physical draw
+rules, remain external.
 
 ## Blocked on the regulator or a third party
 

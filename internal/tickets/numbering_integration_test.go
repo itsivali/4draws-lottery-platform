@@ -153,3 +153,37 @@ func TestNumbering_TheDatabaseHoldsTheGuarantee(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// AT-33: a period that has handed out its last number refuses the purchase whole: no ticket, no money, no counter moved
+// (in that period or the other three), and the period's last number is still sold to a purchase that fits.
+func TestNumbering_AnExhaustedPeriodRefusesThePurchaseWhole(t *testing.T) {
+	ctx := context.Background()
+	svc, user := numbersSetup(t)
+	allPhysical(t, svc)
+	day := time.Date(2030, 1, 8, 0, 0, 0, 0, time.UTC)
+	if _, err := svc.pool.Exec(ctx, `INSERT INTO draws.entry_counters (draw_type, period_start, last_no) VALUES ('daily', $1, $2)`,
+		day, MaxEntryNo-1); err != nil {
+		t.Fatal(err)
+	}
+	before := svc.counters(t)
+	if _, err := svc.Buy(ctx, user, 2, "too-many"); !errors.Is(err, ErrEntryNumbersExhausted) {
+		t.Fatalf("got %v", err)
+	}
+	var purchases, tickets int
+	if err := svc.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM tickets.purchases), (SELECT count(*) FROM tickets.tickets)`).Scan(&purchases, &tickets); err != nil {
+		t.Fatal(err)
+	}
+	if after := svc.counters(t); purchases != 0 || tickets != 0 || after != before {
+		t.Fatalf("a refused purchase left %d purchases, %d tickets, counters %s → %s", purchases, tickets, before, after)
+	}
+	p, err := svc.Buy(ctx, user, 1, "the-last")
+	if err != nil || p.BalanceKES != 450 {
+		t.Fatalf("the last number: %+v %v", p, err)
+	}
+	if got := fourOf(t, p.Tickets[0]); got[0] != "99999999" {
+		t.Fatalf("daily number %v", got)
+	}
+	if _, err := svc.Buy(ctx, user, 1, "after-the-last"); !errors.Is(err, ErrEntryNumbersExhausted) {
+		t.Fatalf("after the last: %v", err)
+	}
+}

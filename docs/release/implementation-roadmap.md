@@ -1,6 +1,20 @@
 # Implementation roadmap (compliance-first, licensing pending)
 
-> **The roadmap of 2026-11-07, written around the spinning wheel.** The product is now the ticket raffle (ADR 0043); what stands between the platform and real money is in `docs/release/readiness.md`.
+> **Now (2026-12-17).** The product is a presenter-led four-draw ticket raffle: one KES 50 ticket, four draws (day,
+> week, month, quarter), one raffle number in each (ADR 0043, 0059, 0060, 0062). The slices below (S0–S12) were the
+> compliance programme of 2026-11-07; their state is kept as history. What stands between the platform and real money
+> is in `docs/release/readiness.md`, by track.
+>
+> | Milestone | State |
+> |---|---|
+> | Ticket raffle (phases 1–8) | done (#7–#18) |
+> | Physical draws, fallback, four raffle numbers | done (v1.4.0–v1.8.0) |
+> | Four-draw numbering policy and readiness | done (v1.9.0, ADR 0062) |
+> | **Four-draw physical software acceptance** | **passed** 2026-12-17 (`make acceptance`, `docs/release/acceptance-matrix.md`) |
+> | Sandbox rehearsal of all four draws with people and paper | not started (owner) |
+> | Venue rehearsal | not started (owner) |
+> | Kenya hosting (S12) | not started: provider not chosen (owner) |
+> | Licence, production Daraja, RNG certification, counsel review | external |
 
 Owner decisions of 2026-11-07:
 

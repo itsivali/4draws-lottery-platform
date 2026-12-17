@@ -36,6 +36,7 @@ type acceptanceRecord struct {
 	Winners         []string `json:"winning_entry_numbers"`
 	Refusals        []string `json:"refusals_checked"`
 	Verifier        string   `json:"public_verifier_output"`
+	Payouts         int      `json:"prize_payouts_succeeded"`
 }
 
 // evidenceDir is where the run writes its evidence: $ACCEPTANCE_EVIDENCE when set (make acceptance), else a temp dir.
@@ -126,6 +127,7 @@ func TestAcceptance_FourDrawPhysicalCycle(t *testing.T) {
 		}
 	}
 
+	payer := newPrizePayer(t, e)
 	var records []acceptanceRecord
 	run := func(typ, start string) {
 		t.Helper()
@@ -180,7 +182,16 @@ func TestAcceptance_FourDrawPhysicalCycle(t *testing.T) {
 
 		// two officials: count and approve, prepare and witness, authorise
 		must(e.svc.RecordPrinted(ctx, b.ID, b.SlipCount, alice))(t)
-		must(e.svc.RecordCount(ctx, b.ID, b.SlipCount, 0, 0, 0, "", alice))(t)
+		// a duplicate printed slip found at the count: a discrepancy, and the batch cannot be approved (AT-18)
+		_, err = e.svc.RecordCount(ctx, b.ID, b.SlipCount+1, 0, 0, 1, "", alice)
+		refuses(t, err, draws.ErrReason)
+		if c := must(e.svc.RecordCount(ctx, b.ID, b.SlipCount+1, 0, 0, 1, "one slip printed twice", alice))(t); c.Status != "discrepancy" {
+			t.Fatalf("%s count with a duplicate slip: %+v", typ, c)
+		}
+		_, err = e.svc.ApproveBatch(ctx, b.ID, bob)
+		refuses(t, err, draws.ErrBatchState)
+		rec.Refusals = append(rec.Refusals, "a batch with a duplicate printed slip cannot be approved")
+		must(e.svc.RecordCount(ctx, b.ID, b.SlipCount, 0, 0, 0, "", alice))(t) // the duplicate removed and kept as evidence
 		_, err = e.svc.ApproveBatch(ctx, b.ID, alice)
 		refuses(t, err, draws.ErrSameOfficial)
 		rec.Refusals = append(rec.Refusals, "batch approved by the official who counted it")
@@ -208,9 +219,20 @@ func TestAcceptance_FourDrawPhysicalCycle(t *testing.T) {
 		refuses(t, err, draws.ErrMismatch)
 		rec.Refusals = append(rec.Refusals, "a confirmation of a different number")
 		must(e.svc.Confirm(ctx, s.ID, first, bob))(t)
+		// the same number announced again: refused, and the draw held until a different official resolves it (AT-22, AT-23)
 		_, err = e.svc.Record(ctx, d.ID, first, "again-"+typ, alice)
 		refuses(t, err, draws.ErrAlreadyDrawn)
-		rec.Refusals = append(rec.Refusals, "a number already drawn")
+		st := must(e.svc.PhysicalState(ctx, d.ID))(t)
+		if st.Session == nil || st.Session.Status != "on_hold" || len(st.Exceptions) != 1 || st.Exceptions[0].Kind != "already_selected" {
+			t.Fatalf("%s after a duplicate: %+v %+v", typ, st.Session, st.Exceptions)
+		}
+		_, err = e.svc.Record(ctx, d.ID, draws.FormatEntryNo(held[typ][1], width), "while-held-"+typ, alice)
+		refuses(t, err, draws.ErrSession)
+		_, err = e.svc.ResolveException(ctx, st.Exceptions[0].ID, "procedure_repeated", "the duplicate slip was removed", alice)
+		refuses(t, err, draws.ErrSameOfficial)
+		must(e.svc.ResolveException(ctx, st.Exceptions[0].ID, "procedure_repeated", "the duplicate slip was removed and bagged as evidence", bob))(t)
+		must(e.svc.Resume(ctx, d.ID, carol))(t)
+		rec.Refusals = append(rec.Refusals, "a number already drawn holds the draw until a different official resolves it")
 
 		done := drawAll(t, e, d)
 		if done.Status != "conducted" || len(done.Results) == 0 {
@@ -218,6 +240,10 @@ func TestAcceptance_FourDrawPhysicalCycle(t *testing.T) {
 		}
 		if _, _, err := e.svc.CertificateOf(ctx, d.ID); err == nil {
 			t.Fatalf("%s certificate public before approval", typ)
+		}
+		// a recorded selection pays nothing: prizes are paid only once two officials have approved the result
+		if n, err := payer.svc.PayPrizes(ctx); err != nil || n != 0 {
+			t.Fatalf("%s: %d prize payouts before approval (%v)", typ, n, err)
 		}
 		must(e.svc.ApprovePhysical(ctx, d.ID, alice))(t)
 		_, err = e.svc.ApprovePhysical(ctx, d.ID, alice)
@@ -273,6 +299,31 @@ func TestAcceptance_FourDrawPhysicalCycle(t *testing.T) {
 			t.Fatalf("%s: the verifier accepted a changed manifest:\n%s", typ, out)
 		}
 		rec.Refusals = append(rec.Refusals, "the public verifier refuses a changed PDF and a changed manifest")
+
+		// the prizes are paid through M-Pesa B2C (Daraja's mock), once each, and the draw becomes paid (AT-30)
+		payable := "PRIZES_PAYABLE_" + strings.ToUpper(typ)
+		if owed := e.account(t, payable); owed <= 0 {
+			t.Fatalf("%s: nothing owed to the winners (%d)", typ, owed)
+		}
+		if n, err := payer.svc.PayPrizes(ctx); err != nil || n != len(approved.Results) {
+			t.Fatalf("%s: %d prize payouts for %d prizes (%v)", typ, n, len(approved.Results), err)
+		}
+		if n, err := payer.svc.PayPrizes(ctx); err != nil || n != 0 {
+			t.Fatalf("%s: prizes paid twice (%d, %v)", typ, n, err)
+		}
+		for id, st := range payer.settle(t, d.ID) {
+			if st != "succeeded" {
+				t.Fatalf("%s prize payout %s: %s", typ, id, st)
+			}
+			rec.Payouts++
+		}
+		if owed := e.account(t, payable); owed != 0 {
+			t.Fatalf("%s: %d still owed to the winners after payment", typ, owed)
+		}
+		e.schedule(t)
+		if paid := must(e.svc.Get(ctx, d.ID))(t); paid.Status != "paid" {
+			t.Fatalf("%s after payment: %s", typ, paid.Status)
+		}
 		records = append(records, rec)
 	}
 
@@ -295,7 +346,7 @@ func TestAcceptance_FourDrawPhysicalCycle(t *testing.T) {
 			for _, part := range tk.Draws {
 				if part.Won {
 					won++
-					if part.PrizeKES <= 0 || part.DrawStatus != "approved" {
+					if part.PrizeKES <= 0 || part.DrawStatus != "paid" {
 						t.Fatalf("prize %+v", part)
 					}
 				}
@@ -310,6 +361,9 @@ func TestAcceptance_FourDrawPhysicalCycle(t *testing.T) {
 		t.Fatalf("players see %d prizes, the draws published %d", won, wins)
 	}
 	e.reconcileOK(t)
+	if r, err := payer.svc.Reconcile(ctx); err != nil || !r.OK {
+		t.Fatalf("payout reconciliation %+v %v", r, err)
+	}
 
 	summary := map[string]any{"run": "four-draw physical acceptance", "environment": "sandbox practice: not valid",
 		"policy": draws.PolicyFourDistinct, "tickets": len(all), "players": len(players), "draws": records}

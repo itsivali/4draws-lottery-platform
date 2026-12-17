@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -521,6 +522,19 @@ func (s *Service) Record(ctx context.Context, drawID, announced, key, operator s
 	})
 	if refusal != "" {
 		s.refused(ctx, operator, "draws.selection_refused", "draw", drawID, map[string]any{"announced": strings.TrimSpace(announced), "reason": refusal})
+	}
+	if refusal == "already drawn" {
+		// a slip whose number was drawn before: a second slip with that number is in the drum, or the first was put back.
+		// Either way the draw cannot go on as if nothing happened: an exception holds it until a different official
+		// resolves it (ADR 0060, release acceptance AT-22).
+		if _, xerr := s.RaiseException(ctx, drawID, ExceptionInput{Kind: "already_selected", AnnouncedNo: strings.TrimSpace(announced),
+			Description: "Announced " + strings.TrimSpace(announced) + ", an entry already drawn in this draw: a duplicate slip or a slip put back. " +
+				"Raised automatically when the number was recorded; the draw is held until a different official resolves it.",
+			Witnesses: "the officials in the draw room", Evidence: "draw room recording"}, operator); xerr != nil {
+			slog.ErrorContext(ctx, "could not hold a draw after a duplicate selection", "draw", drawID, "err", xerr)
+		} else {
+			err = fmt.Errorf("%w: the draw is held until a different official resolves the exception", ErrAlreadyDrawn)
+		}
 	}
 	return out, err
 }
