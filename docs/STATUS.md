@@ -56,8 +56,8 @@ The persisted transition is:
 | Legally authorised | **no**: no licence; real money stays off (ADR 0027) | — |
 
 **Next milestones.**
-- From 1 January 2027, all four current draws are physical. An admin then sets the numbering policy to
-  `four_distinct`.
+- The numbering policy is `four_distinct` since 2026-12-17, by the owner's decision. Sandbox sales are refused until
+  1 January 2027, when all four current draws are physical.
 - A recorded four-draw sandbox rehearsal, then the venue rehearsal (`docs/release/four-draw-rehearsal.md`).
 - The owner chooses a Kenyan provider; then the hosting move is rehearsed (`docs/runbooks/kenya-hosting.md`).
 

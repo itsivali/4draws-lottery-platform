@@ -41,6 +41,15 @@ PDFs, both verifiers' output) is kept by the operator. It is not committed: the 
 
 Result: **passed** (software). The live sandbox and venue rehearsals below are still to do.
 
+**The live sandbox (2026-12-17, 19:36 EAT).** On the owner's instruction an administrator set the numbering policy to
+**four different numbers** (audited, `draws.numbering_set`). The readiness panel then read *Transition in progress*:
+all four draws a ticket enters were still digital, because the 17 December daily draw had opened before the rule
+change. Sandbox ticket sales are therefore refused until 00:00 Nairobi on 1 January 2027, and no physical draw can
+have entries before then. The first live rehearsal (part 1) is possible **from 1 January 2027**. On that day:
+1. Buy tickets.
+2. Close that day's physical daily draw with *Draw now (sandbox)* and run it with two signed-in officials.
+3. Weekly closes from 4 January, Monthly from 1 February, Quarterly from 1 April.
+
 ---
 
 ## Part 1. Sandbox rehearsal procedure
