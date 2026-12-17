@@ -32,12 +32,14 @@ var (
 	ErrInsufficientFunds = errors.New("tickets: balance below the price of the tickets")
 	ErrNoConfig          = errors.New("tickets: no ticket configuration in force")
 	ErrDrawClosed        = errors.New("tickets: a draw of this period is already closed; try again in a few minutes")
-	ErrKeyReused         = errors.New("tickets: this idempotency key was used for a different purchase")
-	ErrNotFound          = errors.New("tickets: no such ticket")
-	ErrNotRefundable     = errors.New("tickets: only a paid ticket whose four draws are all still open can be refunded")
-	ErrReason            = errors.New("tickets: a reason of 1 to 500 characters is required")
-	ErrOperator          = errors.New("tickets: the operator is required")
-	ErrNumberSpace       = errors.New("tickets: could not draw an unused ticket number")
+	// ErrNotFourPhysical: the numbering policy is four_distinct and a draw a ticket would enter now is not physical (ADR 0062).
+	ErrNotFourPhysical = fmt.Errorf("tickets: not on sale: %w", draws.ErrNotFourPhysical)
+	ErrKeyReused       = errors.New("tickets: this idempotency key was used for a different purchase")
+	ErrNotFound        = errors.New("tickets: no such ticket")
+	ErrNotRefundable   = errors.New("tickets: only a paid ticket whose four draws are all still open can be refunded")
+	ErrReason          = errors.New("tickets: a reason of 1 to 500 characters is required")
+	ErrOperator        = errors.New("tickets: the operator is required")
+	ErrNumberSpace     = errors.New("tickets: could not draw an unused ticket number")
 )
 
 // Identity is what tickets need from identity.
@@ -350,7 +352,28 @@ func (s *Service) eligible(ctx context.Context, tx pgx.Tx, userID string, quanti
 			return Config{}, err
 		}
 	}
+	if byMpesa {
+		// refused before the prompt asks for money (the purchase, on payment, checks again under its locks)
+		live, err := s.live(ctx, tx)
+		if err != nil {
+			return Config{}, err
+		}
+		if err := draws.AssertFourPhysical(ctx, tx, now, live); errors.Is(err, draws.ErrNotFourPhysical) {
+			return Config{}, ErrNotFourPhysical
+		} else if err != nil {
+			return Config{}, err
+		}
+	}
 	return cfg, nil
+}
+
+// live reports whether real money moves (compliance mode live): the numbering policy is then always four_distinct.
+func (s *Service) live(ctx context.Context, tx pgx.Tx) (bool, error) {
+	if s.gate == nil {
+		return false, nil
+	}
+	st, err := s.gate.Status(ctx, tx)
+	return st.Mode == compliance.Live, err
 }
 
 // buyTx is Buy in the caller's transaction. via, when not nil, is added to the purchase's audit record (how it was
@@ -430,8 +453,27 @@ func (s *Service) buyTx(ctx context.Context, tx pgx.Tx, userID string, quantity 
 			}
 			periods = append(periods, period{t, start, end, d.SelectionMethod == draws.MethodPhysical})
 		}
+		// the numbering policy (ADR 0062), judged on the four draws as persisted, which this purchase's period locks keep
+		// as they are until it commits (a draw's method never changes once opened)
+		live, err := s.live(ctx, tx)
+		if err != nil {
+			return err
+		}
+		policy, err := draws.NumberingPolicy(ctx, tx, live)
+		if err != nil {
+			return err
+		}
+		sold := draws.PolicyFourDistinct // what the purchase records: the guarantee holds only when all four are physical
+		for _, p := range periods {
+			if !p.physical {
+				if policy == draws.PolicyFourDistinct {
+					return fmt.Errorf("%w (%s)", ErrNotFourPhysical, p.typ)
+				}
+				sold = draws.PolicyMixedSandbox
+			}
+		}
 		purchaseID, err := q.InsertPurchase(ctx, store.InsertPurchaseParams{UserID: userID, IdempotencyKey: key, Quantity: int16(quantity), //nolint:gosec // at most 100
-			UnitPriceKes: cfg.PriceKES, TotalKes: total, ConfigID: cfg.ID, CreatedAt: now})
+			UnitPriceKes: cfg.PriceKES, TotalKes: total, ConfigID: cfg.ID, CreatedAt: now, NumberingPolicy: sold})
 		if err != nil {
 			return err
 		}
@@ -506,7 +548,7 @@ func (s *Service) buyTx(ctx context.Context, tx pgx.Tx, userID string, quantity 
 			}
 		}
 		details := map[string]any{"quantity": quantity, "unit_price_kes": cfg.PriceKES, "total_kes": total,
-			"config_version": cfg.Version, "ticket_numbers": numbers}
+			"config_version": cfg.Version, "ticket_numbers": numbers, "numbering_policy": sold}
 		for k, v := range via {
 			details[k] = v
 		}

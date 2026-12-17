@@ -366,6 +366,15 @@ type DrawsMethodRule struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type DrawsNumberingRule struct {
+	ID        string
+	Seq       pgtype.Int8
+	Policy    string
+	Reason    string
+	CreatedBy string
+	CreatedAt pgtype.Timestamptz
+}
+
 type DrawsPhysicalSelection struct {
 	ID             string
 	DrawID         string
@@ -995,14 +1004,15 @@ type TicketsMpesaOrder struct {
 }
 
 type TicketsPurchase struct {
-	ID             string
-	UserID         string
-	IdempotencyKey string
-	Quantity       int16
-	UnitPriceKes   int64
-	TotalKes       int64
-	ConfigID       string
-	CreatedAt      pgtype.Timestamptz
+	ID              string
+	UserID          string
+	IdempotencyKey  string
+	Quantity        int16
+	UnitPriceKes    int64
+	TotalKes        int64
+	ConfigID        string
+	CreatedAt       pgtype.Timestamptz
+	NumberingPolicy *string
 }
 
 type TicketsReconciliationRun struct {

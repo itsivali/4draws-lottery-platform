@@ -220,18 +220,19 @@ func (q *Queries) InsertMpesaOrder(ctx context.Context, arg InsertMpesaOrderPara
 }
 
 const insertPurchase = `-- name: InsertPurchase :one
-INSERT INTO tickets.purchases (user_id, idempotency_key, quantity, unit_price_kes, total_kes, config_id, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id
+INSERT INTO tickets.purchases (user_id, idempotency_key, quantity, unit_price_kes, total_kes, config_id, created_at, numbering_policy)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text) RETURNING id
 `
 
 type InsertPurchaseParams struct {
-	UserID         string
-	IdempotencyKey string
-	Quantity       int16
-	UnitPriceKes   int64
-	TotalKes       int64
-	ConfigID       string
-	CreatedAt      time.Time
+	UserID          string
+	IdempotencyKey  string
+	Quantity        int16
+	UnitPriceKes    int64
+	TotalKes        int64
+	ConfigID        string
+	CreatedAt       time.Time
+	NumberingPolicy string
 }
 
 func (q *Queries) InsertPurchase(ctx context.Context, arg InsertPurchaseParams) (string, error) {
@@ -243,6 +244,7 @@ func (q *Queries) InsertPurchase(ctx context.Context, arg InsertPurchaseParams) 
 		arg.TotalKes,
 		arg.ConfigID,
 		arg.CreatedAt,
+		arg.NumberingPolicy,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -539,7 +541,7 @@ func (q *Queries) OpenEntryCounter(ctx context.Context, arg OpenEntryCounterPara
 }
 
 const purchaseByKey = `-- name: PurchaseByKey :one
-SELECT id, user_id, idempotency_key, quantity, unit_price_kes, total_kes, config_id, created_at FROM tickets.purchases WHERE user_id = $1 AND idempotency_key = $2
+SELECT id, user_id, idempotency_key, quantity, unit_price_kes, total_kes, config_id, created_at, numbering_policy FROM tickets.purchases WHERE user_id = $1 AND idempotency_key = $2
 `
 
 type PurchaseByKeyParams struct {
@@ -559,6 +561,7 @@ func (q *Queries) PurchaseByKey(ctx context.Context, arg PurchaseByKeyParams) (T
 		&i.TotalKes,
 		&i.ConfigID,
 		&i.CreatedAt,
+		&i.NumberingPolicy,
 	)
 	return i, err
 }

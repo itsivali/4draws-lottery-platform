@@ -2,7 +2,57 @@
 
 Read this first at the start of every session.
 
-## Now (2026-12-11, release 1.2.0)
+## Now (2026-12-17: release 1.8.0 live; four-draw numbering policy on branch `feat/four-draw-integrity`)
+
+**The product.** A player buys a ticket for KES 50. It has one permanent Unique Ticket Number (ADR 0059) and enters
+four independent draws on Nairobi calendar periods: the day, the week (Monday to Sunday), the calendar month and the
+calendar quarter. It holds one raffle number (draw-entry number) in each draw. A number means something only with its
+draw and period: numbers repeat across draws and periods, never within one period.
+
+**Numbering (ADR 0060, 0062).**
+- A physical draw's numbers are taken at payment from a locked per-period counter (`tickets.PlanEntryNos`). Within one
+  ticket they are distinct; a skipped number is a permanent gap. Numbers are never reused, including after a refund.
+- A digital (drand) draw numbers its entries at its freeze.
+- Four different numbers per ticket are guaranteed only when all four draws it enters are physical. The **numbering
+  policy** says whether the platform may sell otherwise. `four_distinct` refuses any other purchase before money moves;
+  it is always in force in live mode. `mixed_sandbox` is for sandbox practice only. The database enforces this too:
+  migration 00077 adds a trigger that refuses a duplicate number on one ticket, a number its counter never handed out,
+  and a `four_distinct` ticket without a number.
+- The back office's **Four-draw physical readiness** panel, from GET `/v1/staff/physical/readiness`, reads the
+  persisted draws and says which applies now, what blocks the guarantee and when it begins.
+
+**Physical draws (ADR 0060)** are presenter-led. The lifecycle runs: freeze, hashed manifest verified by an official,
+slip PDF checked against the manifest, print batch counted and approved by two officials, drum prepared and witnessed,
+two-official authorisation, then the draw room (one official records each slip, a different one confirms it).
+Exceptions hold the draw; then the certificate, and two-official approval as publication. **Digital fallback (ADR
+0061):** before authorisation and within 24 h of the freeze, two officials can have the server draw the frozen manifest
+from a sealed seed and a drand round instead.
+
+**Where it runs.** Render (Oregon, US) in operating mode **sandbox** with Daraja **sandbox**: the API at
+https://api.4draws.co.ke, the player web app at https://4draws.co.ke and the back office at
+https://backoffice.4draws.co.ke. All four draw types were set to physical on 2026-12-16 (evening) for sandbox testing.
+The persisted transition is:
+- daily physical from 17 December;
+- weekly from 21 December;
+- monthly and quarterly from 1 January 2027.
+
+**How far each part has got.** "Merged" does not mean "ready".
+
+| Level | State (2026-12-17) | Evidence |
+|---|---|---|
+| Implemented | four-number allocation (v1.7.0); physical draws (v1.4.0); fallback (v1.8.0); numbering policy and readiness (branch) | PRs #54, #38–#43, #56; ADR 0062 |
+| Unit and integration tested | allocation properties; Daily, Weekly, Monthly and Quarterly manifests and slip PDFs against the tickets; policy, database guards and readiness through the December→January cutover | `internal/tickets/*numbers*_test.go`, `internal/draws/four_numbers_integration_test.go`, `internal/draws/numbering_integration_test.go` (see `docs/testing.md`) |
+| Sandbox-rehearsed (software) | one physical draw end to end on 2026-12-15 (local stack and live sandbox); no four-draw cycle yet | ADR 0060 decisions; the procedure is in `docs/runbooks/physical-draws.md` |
+| Venue-rehearsed | **not done**: two appointed officials, printer, paper, drum, seals, camera | `docs/runbooks/physical-draws.md` |
+| Production-ready | **no**: Kenya hosting, production Daraja, a counsel review and RNG certification are outstanding | `docs/release/readiness.md` |
+| Legally authorised | **no**: no licence; real money stays off (ADR 0027) | — |
+
+**Next engineering milestone.** An automated four-draw acceptance run: the full ceremony, certificate and public
+verifier for each draw type, with reconciliation. Then a recorded four-draw sandbox rehearsal and a venue rehearsal
+with the real officials and equipment.
+
+## History: 2026-12-11 (release 1.2.0)
+
 
 **The product is a ticket raffle** (ADR 0043). The spinning wheel is gone: its tables were wiped and its code removed
 (migration 00062). Players buy numbered tickets at KES 50 (at most 10 a purchase, 50 a day). Every ticket enters four
@@ -23,7 +73,7 @@ physical draws: entry numbers at payment, a hashed manifest, slip PDFs, print ba
 replacements, drum preparation, two-official authorisation, a draw room where one official records each announced
 slip and another confirms it, exceptions, a physical certificate and verifier, roles `draw_official` and `auditor`.
 Every draw type stays **drand** until an admin switches it; see docs/runbooks/physical-draws.md before doing so.
-Rehearsed end to end on 2026-12-15 (local stack and live sandbox): no holes left. Owner decisions of 2026-12-15 are in
+Rehearsed end to end on 2026-12-15 (local stack and live sandbox), one draw; the four-draw numbering gap (mixed physical and digital draws) was found later and is closed by ADR 0062. Owner decisions of 2026-12-15 are in
 ADR 0060 (roles, set-aside, approval is publication, evidence as references, exception outcomes). Before the first real
 one: grant `draw_official` to two people, a paper rehearsal at the venue, the regulator's view of the rules if needed.
 

@@ -22,6 +22,7 @@ func TestOrderReason_NamesEachRefusal(t *testing.T) {
 		ErrInDebt:                            "in_debt",
 		ErrInsufficientFunds:                 "low_balance",
 		ErrDrawClosed:                        "draw_closing",
+		ErrNotFourPhysical:                   "not_on_sale",
 		ErrNoConfig:                          "not_on_sale",
 		compliance.ErrOperationsStopped:      "not_on_sale",
 		ErrQuantity:                          "not_on_sale",

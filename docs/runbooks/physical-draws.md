@@ -31,6 +31,17 @@ Everything below happens in the back office under **Raffle → Live draw**, on t
    For every ticket to carry four *different* raffle numbers, set all four draw types to physical; each takes effect
    at its own next period (daily the next day, weekly the next Monday, monthly the 1st, quarterly the next quarter).
    Until then a drand draw's number is given at its freeze and may equal one of the ticket's physical numbers.
+6. Read the **Four-draw physical readiness** panel at the top of *Live draw* (ADR 0062). It reads the draws as they are
+   stored, not the rules. Each card shows the draw a ticket bought now enters, its persisted method, whether its numbers
+   are taken at purchase or at freeze, and its counter. **Ready** means every ticket sold now gets four different
+   numbers. **Transition** shows the date from which this holds. **Inconsistent** means stop selling, keep the database
+   as it is and open an incident (`docs/runbooks/incidents.md`): never "fix" a number by hand. A method change shows,
+   before it is saved, which current draw keeps its method and which period first takes the new one.
+7. Once the panel says **Ready**, an admin sets the **numbering policy** to *Four different numbers* (`four_distinct`),
+   with a reason. From then on a purchase whose four draws are not all physical is refused before any money moves
+   (`four-draw-physical-not-ready`). *Mixed* (`mixed_sandbox`) exists only for sandbox practice: live mode refuses it
+   and always applies `four_distinct`. Tickets already sold are never renumbered; a mixed ticket stays mixed and its
+   digital numbers appear at their freeze.
 
 ## The procedure
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/itsivali/4draws-lottery-platform/internal/compliance"
 	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/httpx"
 	"github.com/itsivali/4draws-lottery-platform/internal/staff"
@@ -25,6 +26,9 @@ func (h *handlers) mountPhysical(r chi.Router, admin func(http.Handler) http.Han
 
 	r.With(reader).Get("/physical/methods", p(h.physicalMethods))
 	r.With(admin).Put("/physical/methods/{type}", p(h.physicalSetMethod))
+	r.With(reader).Get("/physical/readiness", p(h.physicalReadiness))
+	r.With(reader).Get("/physical/numbering", p(h.physicalNumbering))
+	r.With(admin).Put("/physical/numbering", p(h.physicalSetNumbering))
 
 	r.With(reader).Get("/physical/draws/{id}", p(h.physicalState))
 	r.With(reader).Get("/physical/draws/{id}/display", p(h.physicalDisplay))
@@ -82,6 +86,8 @@ func physicalError(w http.ResponseWriter, err error) {
 		{draws.ErrNoFallback, m{http.StatusConflict, "no-fallback", "This draw was frozen without a sealed seed and cannot fall back"}},
 		{draws.ErrTooLate, m{http.StatusConflict, "too-late", "The fallback's drand round is published: the draw can no longer fall back"}},
 		{draws.ErrInput, m{http.StatusBadRequest, "invalid", "Invalid input"}},
+		{draws.ErrPolicy, m{http.StatusBadRequest, "invalid-policy", "The numbering policy is four_distinct or mixed_sandbox"}},
+		{draws.ErrPolicyLive, m{http.StatusConflict, "policy-live", "Mixed numbering is for the sandbox only: live operation is always four_distinct"}},
 		{draws.ErrOpenException, m{http.StatusConflict, "open-exception", "A draw exception is still open"}},
 		{draws.ErrManifest, m{http.StatusConflict, "manifest", "The manifest is not consistent: investigate before going on"}},
 		{draws.ErrTooMany, m{http.StatusConflict, "too-many", "More entries than an entry number can hold"}},
@@ -116,6 +122,54 @@ func (h *handlers) physicalSetMethod(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rule, err := h.StaffServices.Draws.SetMethod(r.Context(), chi.URLParam(r, "type"), in.Method, in.Reason, member(r).Operator())
+	if err != nil {
+		physicalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, rule)
+}
+
+// physicalReadiness: whether a ticket bought now gets four different raffle numbers, from the persisted draws (ADR 0062).
+func (h *handlers) physicalReadiness(w http.ResponseWriter, r *http.Request) {
+	mode, moves := "sandbox", true
+	if g := h.StaffServices.Gate; g != nil {
+		st, err := g.Current(r.Context())
+		if err != nil {
+			physicalError(w, err)
+			return
+		}
+		if moves, err = g.Allows(r.Context(), compliance.OpBuyTickets); err != nil {
+			physicalError(w, err)
+			return
+		}
+		mode = string(st.Mode)
+	}
+	out, err := h.StaffServices.Draws.Readiness(r.Context(), mode, moves)
+	if err != nil {
+		physicalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (h *handlers) physicalNumbering(w http.ResponseWriter, r *http.Request) {
+	rules, err := h.StaffServices.Draws.NumberingRules(r.Context())
+	if err != nil {
+		physicalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"history": rules})
+}
+
+func (h *handlers) physicalSetNumbering(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Policy string `json:"policy"`
+		Reason string `json:"reason"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	rule, err := h.StaffServices.Draws.SetNumberingPolicy(r.Context(), in.Policy, in.Reason, member(r).Operator())
 	if err != nil {
 		physicalError(w, err)
 		return

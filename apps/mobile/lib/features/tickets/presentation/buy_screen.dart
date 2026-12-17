@@ -612,8 +612,9 @@ class _HowTicketsWork extends StatelessWidget {
           ),
           point(
             Icons.pin_outlined,
-            'In each draw the ticket has its own raffle number: four different numbers. In a live draw the presenter '
-            'calls the number on the slip drawn, so listen for the number of that draw.',
+            'In each draw the ticket has its own raffle number. When all four draws are live draws, the four numbers '
+            'are given at purchase and all differ; a digital draw gives its number when its entries close. In a live '
+            'draw the presenter calls the number on the slip drawn, so listen for the number of that draw.',
             strong: true,
           ),
           point(

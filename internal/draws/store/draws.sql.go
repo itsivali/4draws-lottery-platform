@@ -881,6 +881,38 @@ func (q *Queries) InsertMethodRule(ctx context.Context, arg InsertMethodRulePara
 	return i, err
 }
 
+const insertNumberingRule = `-- name: InsertNumberingRule :one
+INSERT INTO draws.numbering_rules (policy, reason, created_by, created_at)
+VALUES ($1, $2, $3, $4)
+RETURNING id, seq, policy, reason, created_by, created_at
+`
+
+type InsertNumberingRuleParams struct {
+	Policy    string
+	Reason    string
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+func (q *Queries) InsertNumberingRule(ctx context.Context, arg InsertNumberingRuleParams) (DrawsNumberingRule, error) {
+	row := q.db.QueryRow(ctx, insertNumberingRule,
+		arg.Policy,
+		arg.Reason,
+		arg.CreatedBy,
+		arg.CreatedAt,
+	)
+	var i DrawsNumberingRule
+	err := row.Scan(
+		&i.ID,
+		&i.Seq,
+		&i.Policy,
+		&i.Reason,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertPoolRule = `-- name: InsertPoolRule :one
 INSERT INTO draws.pool_rules (draw_type, version, payout_bps, company_bps, weights, effective_from, reason, created_by, created_at)
 SELECT $1::text, coalesce(max(version), 0) + 1, $2::int, $3::int,
@@ -1246,6 +1278,24 @@ func (q *Queries) InsertSignoff(ctx context.Context, arg InsertSignoffParams) er
 		arg.SignedAt,
 	)
 	return err
+}
+
+const latestNumberingRule = `-- name: LatestNumberingRule :one
+SELECT id, seq, policy, reason, created_by, created_at FROM draws.numbering_rules ORDER BY seq DESC LIMIT 1
+`
+
+func (q *Queries) LatestNumberingRule(ctx context.Context) (DrawsNumberingRule, error) {
+	row := q.db.QueryRow(ctx, latestNumberingRule)
+	var i DrawsNumberingRule
+	err := row.Scan(
+		&i.ID,
+		&i.Seq,
+		&i.Policy,
+		&i.Reason,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const listDraws = `-- name: ListDraws :many
@@ -1701,6 +1751,37 @@ func (q *Queries) NextSelectionSeq(ctx context.Context, drawID string) (int32, e
 	return column_1, err
 }
 
+const numberingRules = `-- name: NumberingRules :many
+SELECT id, seq, policy, reason, created_by, created_at FROM draws.numbering_rules ORDER BY seq DESC
+`
+
+func (q *Queries) NumberingRules(ctx context.Context) ([]DrawsNumberingRule, error) {
+	rows, err := q.db.Query(ctx, numberingRules)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DrawsNumberingRule
+	for rows.Next() {
+		var i DrawsNumberingRule
+		if err := rows.Scan(
+			&i.ID,
+			&i.Seq,
+			&i.Policy,
+			&i.Reason,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const openExceptionCount = `-- name: OpenExceptionCount :one
 SELECT count(*)::int FROM draws.draw_exceptions WHERE session_id = $1 AND status = 'open'
 `
@@ -2061,6 +2142,38 @@ func (q *Queries) PrizesOutByType(ctx context.Context) ([]PrizesOutByTypeRow, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const readinessCounter = `-- name: ReadinessCounter :one
+SELECT coalesce((SELECT c.last_no FROM draws.entry_counters c WHERE c.draw_type = $1 AND c.period_start = $2), -1)::int AS last_no,
+       coalesce((SELECT max(d.entry_no) FROM tickets.ticket_draws d WHERE d.draw_type = $1 AND d.period_start = $2), 0)::int AS max_given,
+       (SELECT count(*) FROM tickets.ticket_draws d WHERE d.draw_type = $1 AND d.period_start = $2)::int AS participations,
+       (SELECT count(*) FROM tickets.ticket_draws d WHERE d.draw_type = $1 AND d.period_start = $2 AND d.entry_no IS NULL)::int AS unnumbered
+`
+
+type ReadinessCounterParams struct {
+	DrawType    string
+	PeriodStart time.Time
+}
+
+type ReadinessCounterRow struct {
+	LastNo         int32
+	MaxGiven       int32
+	Participations int32
+	Unnumbered     int32
+}
+
+// a period's entry counter next to what its tickets actually hold: the counter must be at or past every number given
+func (q *Queries) ReadinessCounter(ctx context.Context, arg ReadinessCounterParams) (ReadinessCounterRow, error) {
+	row := q.db.QueryRow(ctx, readinessCounter, arg.DrawType, arg.PeriodStart)
+	var i ReadinessCounterRow
+	err := row.Scan(
+		&i.LastNo,
+		&i.MaxGiven,
+		&i.Participations,
+		&i.Unnumbered,
+	)
+	return i, err
 }
 
 const registerFrozen = `-- name: RegisterFrozen :many

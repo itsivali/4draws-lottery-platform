@@ -22,8 +22,8 @@ RETURNING *;
 SELECT * FROM tickets.purchases WHERE user_id = $1 AND idempotency_key = $2;
 
 -- name: InsertPurchase :one
-INSERT INTO tickets.purchases (user_id, idempotency_key, quantity, unit_price_kes, total_kes, config_id, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id;
+INSERT INTO tickets.purchases (user_id, idempotency_key, quantity, unit_price_kes, total_kes, config_id, created_at, numbering_policy)
+VALUES ($1, $2, $3, $4, $5, $6, $7, sqlc.arg(numbering_policy)::text) RETURNING id;
 
 -- name: InsertRaffleTicket :one
 -- nothing (no row) when the number is already taken: the caller draws another
