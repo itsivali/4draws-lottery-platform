@@ -1,6 +1,7 @@
 package tickets_test
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
@@ -290,5 +291,40 @@ func TestInspectNumber_OlderRandomNumbersMostlyDoNotDecode(t *testing.T) {
 	}
 	if decoded > n/60 { // expected about n/120
 		t.Fatalf("%d of %d random numbers decoded", decoded, n)
+	}
+}
+
+// The year and day a number carries are Nairobi's, read from the instant of issue in UTC; and the format refuses a year
+// it cannot carry instead of naming the wrong one (ADR 0063).
+func TestNewNumberAt_NairobiBoundariesAndTheYearRange(t *testing.T) {
+	for _, c := range []struct {
+		utc  time.Time
+		want time.Time // the Nairobi hour the number names
+	}{
+		{time.Date(2026, 12, 31, 20, 59, 0, 0, time.UTC), time.Date(2026, 12, 31, 23, 0, 0, 0, time.FixedZone("EAT", 3*3600))},
+		{time.Date(2026, 12, 31, 21, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.FixedZone("EAT", 3*3600))},     // the year turns at 21:00 UTC
+		{time.Date(2028, 2, 28, 21, 30, 0, 0, time.UTC), time.Date(2028, 2, 29, 0, 0, 0, 0, time.FixedZone("EAT", 3*3600))},    // leap day, from UTC
+		{time.Date(2057, 12, 31, 20, 59, 0, 0, time.UTC), time.Date(2057, 12, 31, 23, 0, 0, 0, time.FixedZone("EAT", 3*3600))}, // the last hour it carries
+	} {
+		n, err := tickets.NewNumberAt(c.utc)
+		if err != nil {
+			t.Fatalf("%s: %v", c.utc, err)
+		}
+		got, ok := tickets.DecodeNumber(n)
+		if !ok || !got.Equal(c.want) {
+			t.Errorf("%s: %s names %s (%v), want %s", c.utc, n, got, ok, c.want)
+		}
+	}
+	for _, at := range []time.Time{
+		time.Date(2057, 12, 31, 21, 0, 0, 0, time.UTC), // 00:00 on 1 January 2058 in Nairobi
+		time.Date(2060, 6, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2025, 12, 31, 20, 59, 0, 0, time.UTC), // still 2025 in Nairobi
+	} {
+		if n, err := tickets.NewNumberAt(at); !errors.Is(err, tickets.ErrNumberYear) {
+			t.Errorf("%s: issued %q (%v); want ErrNumberYear", at, n, err)
+		}
+	}
+	if tickets.LastNumberYear != 2057 {
+		t.Fatalf("last year %d", tickets.LastNumberYear)
 	}
 }

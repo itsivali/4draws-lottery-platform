@@ -142,3 +142,23 @@ func TestPlanEntryNos_Properties(t *testing.T) {
 		}
 	}
 }
+
+func TestFourDifferent_OnlyWhatIsStored(t *testing.T) {
+	p := func(typ string, no int) Participation { return Participation{DrawType: typ, EntryNo: no} }
+	for _, c := range []struct {
+		name string
+		ps   []Participation
+		want bool
+	}{
+		{"four physical, all different", []Participation{p("daily", 1), p("weekly", 2), p("monthly", 3), p("quarterly", 4)}, true},
+		{"a digital draw not frozen yet", []Participation{p("daily", 1), p("weekly", 2), p("monthly", 0), p("quarterly", 4)}, false},
+		{"two draws gave the same number (mixed, from before ADR 0062)", []Participation{p("daily", 7), p("weekly", 2), p("monthly", 7), p("quarterly", 4)}, false},
+		{"three draws", []Participation{p("daily", 1), p("weekly", 2), p("monthly", 3)}, false},
+		{"a draw type twice", []Participation{p("daily", 1), p("daily", 2), p("monthly", 3), p("quarterly", 4)}, false},
+		{"none", nil, false},
+	} {
+		if got := FourDifferent(c.ps); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}

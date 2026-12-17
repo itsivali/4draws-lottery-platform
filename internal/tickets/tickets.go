@@ -213,6 +213,11 @@ type Ticket struct {
 	RefundedAt    *time.Time      `json:"refunded_at,omitempty"`
 	RefundReason  string          `json:"refund_reason,omitempty"`
 	Draws         []Participation `json:"draws"`
+	// FourDifferent: the stored participations hold four raffle numbers, one per draw, all different (ADR 0062). The
+	// apps claim four different numbers only when it is true.
+	FourDifferent bool `json:"four_different"`
+	// NumberedAtPurchase: the ticket was sold under the four_distinct policy: all four numbers were given at payment.
+	NumberedAtPurchase bool `json:"numbered_at_purchase"`
 	// JackpotContributions is what this ticket gave the four jackpots, under its own configuration version.
 	JackpotContributions JackpotContributions `json:"jackpot_contributions"`
 }
@@ -622,6 +627,7 @@ func (s *Service) load(ctx context.Context, q *store.Queries, key string) (Ticke
 	if r.RefundReason != nil {
 		t.RefundReason = *r.RefundReason
 	}
+	t.NumberedAtPurchase = r.NumberingPolicy == draws.PolicyFourDistinct
 	rows, err := q.TicketParticipation(ctx, r.ID)
 	if err != nil {
 		return Ticket{}, err
@@ -639,7 +645,21 @@ func (s *Service) load(ctx context.Context, q *store.Queries, key string) (Ticke
 		}
 		t.Draws = append(t.Draws, part)
 	}
+	t.FourDifferent = FourDifferent(t.Draws)
 	return t, nil
+}
+
+// FourDifferent reports whether participations hold one raffle number in each of the four draw types and the four
+// numbers differ: what a player may be told about a ticket, read from what is stored, never from the policy alone.
+func FourDifferent(ps []Participation) bool {
+	types, nos := map[string]bool{}, map[int]bool{}
+	for _, p := range ps {
+		if p.EntryNo < 1 || types[p.DrawType] || nos[p.EntryNo] {
+			return false
+		}
+		types[p.DrawType], nos[p.EntryNo] = true, true
+	}
+	return len(types) == len(draws.Types)
 }
 
 // key normalises what identifies a ticket: its id, or its number as a person may type it.

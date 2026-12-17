@@ -151,6 +151,8 @@ class Ticket {
     required this.draws,
     this.refundedAt,
     this.jackpotContributions,
+    this.fourDifferent = false,
+    this.numberedAtPurchase = false,
   });
 
   factory Ticket.fromJson(JsonObject j) => Ticket(
@@ -166,6 +168,8 @@ class Ticket {
     jackpotContributions: j.raw['jackpot_contributions'] == null
         ? null
         : JackpotContributions.fromJson(j.object('jackpot_contributions')),
+    fourDifferent: j.raw['four_different'] == true,
+    numberedAtPurchase: j.raw['numbered_at_purchase'] == true,
   );
 
   final String id;
@@ -182,6 +186,13 @@ class Ticket {
 
   /// What this ticket gave each jackpot; null from a server that does not say.
   final JackpotContributions? jackpotContributions;
+
+  /// The server read four raffle numbers on this ticket, one per draw, all different (ADR 0062). The app says "four
+  /// different numbers" only when this is true; false from a server that does not say.
+  final bool fourDifferent;
+
+  /// Sold while all four draws were physical: every number was given at purchase.
+  final bool numberedAtPurchase;
 
   bool get refunded => status == 'refunded';
 

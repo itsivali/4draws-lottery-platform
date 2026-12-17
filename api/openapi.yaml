@@ -6264,6 +6264,8 @@ components:
         refunded_at: { type: string, format: date-time }
         refund_reason: { type: string }
         draws: { type: array, items: { $ref: "#/components/schemas/Participation" } }
+        four_different: { type: boolean, description: "The stored participations hold one raffle number in each of the four draws and the four differ (ADR 0062). Say \"four different numbers\" only when true." }
+        numbered_at_purchase: { type: boolean, description: "Sold under the four_distinct numbering policy: all four numbers were given at payment." }
         jackpot_contributions: { $ref: "#/components/schemas/JackpotContributions" }
     JackpotContributions:
       type: object

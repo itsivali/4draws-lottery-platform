@@ -226,3 +226,50 @@ bool holdsEntry(Iterable<Ticket> tickets, DrawType type, DateTime periodStart) =
             p.periodStart.day == periodStart.day,
       ),
 );
+
+/// What the ticket's four raffle numbers are, said only as far as the server's data supports it (ADR 0062): four
+/// different numbers given at purchase; four different numbers; some still to come from a digital draw; or numbers
+/// each draw gave separately, which may repeat (tickets from before every draw was live).
+(IconData, String) numberingNote(Ticket t) {
+  final pending = t.draws.where((p) => p.entryRef == null && entryAwaited(p)).length;
+  if (t.numberedAtPurchase && t.fourDifferent) {
+    return (Icons.verified_outlined, 'Four different raffle numbers, all given when you bought the ticket.');
+  }
+  if (t.fourDifferent) return (Icons.verified_outlined, 'Four different raffle numbers, one in each draw.');
+  if (pending > 0) {
+    final given = t.draws.length - pending;
+    return (
+      Icons.schedule_rounded,
+      '$given of ${t.draws.length} raffle numbers given. A digital draw gives its number when its entries close.',
+    );
+  }
+  return (
+    Icons.info_outline_rounded,
+    'Each draw gave this ticket its own number, so two of them can be the same. A number is only ever called in its '
+        'own draw.',
+  );
+}
+
+/// The steps a draw goes through, for a ticket's lifecycle: (label, done, current).
+List<(String, bool, bool)> drawSteps(Participation p) {
+  const order = ['open', 'frozen', 'signed', 'conducted', 'approved'];
+  var at = switch (p.drawStatus) {
+    'scheduled' || 'open' => 0,
+    'frozen' => 1,
+    'signed' => 2,
+    'conducted' => 3,
+    'approved' || 'paid' => 4,
+    _ => 0, // voided: the re-run starts again
+  };
+  if (p.won && at < 4) at = 4;
+  final labels = [
+    'Entries open',
+    'Entries closed',
+    p.physical && !p.fellBack ? 'Slips checked · authorised' : 'Signed by two officials',
+    p.physical && !p.fellBack ? 'Drawn live' : 'Drawn',
+    'Results published',
+  ];
+  // published is the last step: once there, every step is done and none is still to come
+  final last = order.length - 1;
+  return [for (final (i, _) in order.indexed) (labels[i], i < at || at == last, i == at && at != last)];
+}

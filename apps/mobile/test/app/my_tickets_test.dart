@@ -54,8 +54,19 @@ void main() {
     await openMyTickets(t);
     await t.tap(find.text('R0W9-DM57-Q066'));
     await t.pumpAndSettle();
-    expect(find.text('The four draws this ticket is in'), findsOneWidget);
+    expect(find.text('Where each draw stands'), findsOneWidget);
     expect(find.text('Won prize 1 · KES 188'), findsOneWidget);
+    // the fixture's ticket has digital draws still open: it is not described as holding four different numbers
+    expect(find.textContaining('Four different raffle numbers'), findsNothing);
+    expect(
+      find.textContaining('raffle numbers given. A digital draw gives its number when its entries close'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(RegExp('Results published. All done')),
+      findsWidgets,
+      reason: 'the won draw is published',
+    );
     expect(find.textContaining('drawn on Mon 14 Dec, 9:00'), findsOneWidget, reason: 'the weekly draw, after Sunday');
     expect(find.text('1 Oct – 31 Dec 2026'), findsOneWidget);
   });
@@ -85,7 +96,39 @@ void main() {
     await t.tap(find.text('P4YS-1CAL-0001'));
     await t.pumpAndSettle();
     expect(find.text('Drawn · results being approved'), findsOneWidget, reason: 'never "not a winner" before approval');
-    expect(find.text('Raffle number 001247 · on its printed slip in this draw'), findsOneWidget);
+    expect(
+      find.text('001247'),
+      findsOneWidget,
+      reason: 'the raffle number is on the ticket once, not repeated below it',
+    );
+    expect(
+      find.bySemanticsLabel(RegExp('Slips checked · authorised, Drawn live, Results published. Now: Drawn live')),
+      findsOneWidget,
+    );
     expect(find.textContaining('live by a presenter'), findsOneWidget);
   });
+
+  testWidgets(
+    'a ticket sold with four physical draws says it holds four different numbers, given at purchase (ADR 0062)',
+    (t) async {
+      final ticket = ticketJson(id: 'ticket-4', number: 'F0UR-D1FF-0001');
+      final draws = ticket['draws']! as List<Map<String, Object?>>;
+      for (final (i, d) in draws.indexed) {
+        draws[i] = {...d, 'selection_method': 'physical', 'entry_no': i + 1, 'entry_ref': '00000${i + 1}'};
+      }
+      ticket['four_different'] = true;
+      ticket['numbered_at_purchase'] = true;
+      await pumpApp(t, FakeBackend()..tickets.add(ticket), size: const Size(390, 2400));
+      await t.tap(find.text('Tickets').last);
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(TextButton, 'My tickets'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('F0UR-D1FF-0001'));
+      await t.pumpAndSettle();
+      expect(
+        find.textContaining('Four different raffle numbers, all given when you bought the ticket.'),
+        findsOneWidget,
+      );
+    },
+  );
 }

@@ -96,6 +96,10 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('R0W9-DM57-Q066'));
     await shot(t, 'ticket_detail_phone');
+    // below the ticket: what its numbers are, and where each draw stands
+    await t.scrollUntilVisible(find.text('Where each draw stands'), 400, scrollable: find.byType(Scrollable).last);
+    await t.drag(find.byType(Scrollable).last, const Offset(0, -300));
+    await shot(t, 'ticket_detail_lifecycle_phone');
   });
 
   testWidgets('tickets confirmation', (t) async {
