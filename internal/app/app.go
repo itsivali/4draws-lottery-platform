@@ -634,6 +634,8 @@ func AlertChannels(cfg config.Config) string {
 func AlertChecks(pool *pgxpool.Pool, clk clock.Clock, ds *draws.Service, all config.Config) []alerts.Check {
 	cfg := all.Alerts
 	th := alerts.Thresholds(cfg.Thresholds)
+	gate := compliance.NewGate(pool, clk, audit.NewWriter(), compliance.Config{Mode: compliance.Mode(all.Operating.Mode),
+		LicenceReference: all.Operating.LicenceReference})
 	return []alerts.Check{
 		alerts.DrawsOverdue(ds.Overdue),
 		alerts.ReconciliationCheck(pool, clk, ReconciliationStaleAfter),
@@ -647,8 +649,19 @@ func AlertChecks(pool *pgxpool.Pool, clk clock.Clock, ds *draws.Service, all con
 		alerts.ClosuresCheck(pool, clk, th),
 		alerts.RegisterCheck(pool, clk),
 		alerts.ComplaintsCheck(pool, clk),
-		OperatingCheck(compliance.NewGate(pool, clk, audit.NewWriter(), compliance.Config{Mode: compliance.Mode(all.Operating.Mode),
-			LicenceReference: all.Operating.LicenceReference})),
+		OperatingCheck(gate),
+		alerts.PhysicalCheck(pool, clk),
+		alerts.NumberingCheck(func(ctx context.Context) (draws.Readiness, error) {
+			st, err := gate.Current(ctx)
+			if err != nil {
+				return draws.Readiness{}, err
+			}
+			moves, err := gate.Allows(ctx, compliance.OpBuyTickets)
+			if err != nil {
+				return draws.Readiness{}, err
+			}
+			return ds.Readiness(ctx, string(st.Mode), moves)
+		}),
 	}
 }
 
