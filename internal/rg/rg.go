@@ -66,6 +66,8 @@ func (e *LimitError) Error() string {
 		return "rg: ticket purchase would exceed the " + string(e.Period) + " spending limit"
 	case Loss:
 		return "rg: ticket purchase would exceed the " + string(e.Period) + " loss limit"
+	case Session:
+		return "rg: today's play-time limit is reached"
 	}
 	return "rg: deposit would exceed the " + string(e.Period) + " limit"
 }
@@ -78,12 +80,20 @@ const (
 	Deposit LimitKind = "deposit"
 	Spend   LimitKind = "spend" // ticket purchases, net of refunds
 	Loss    LimitKind = "loss"  // ticket purchases less prizes won (ADR 0046)
+	// Session caps a Nairobi day's active minutes (ADR 0064); its amount is minutes, its period always daily.
+	Session LimitKind = "session"
+)
+
+// Session limits are 15 minutes to a whole day.
+const (
+	MinSessionMinutes = 15
+	MaxSessionMinutes = 1440
 )
 
 // LimitKinds lists every kind of limit, in the order they are shown.
-var LimitKinds = []LimitKind{Deposit, Spend, Loss}
+var LimitKinds = []LimitKind{Deposit, Spend, Loss, Session}
 
-func validKind(k LimitKind) bool { return k == Deposit || k == Spend || k == Loss }
+func validKind(k LimitKind) bool { return k == Deposit || k == Spend || k == Loss || k == Session }
 
 // Limit is one limit version.
 type Limit struct {
@@ -139,6 +149,9 @@ func (s *Service) SetLimit(ctx context.Context, userID string, p Period, amountK
 // kind and period is voided.
 func (s *Service) SetLimitOf(ctx context.Context, userID string, kind LimitKind, p Period, amountKES int64) (Limit, error) {
 	if !validKind(kind) || !validPeriod(p) || amountKES <= 0 || amountKES > maxLimitKES {
+		return Limit{}, ErrInvalidLimit
+	}
+	if kind == Session && (p != Daily || amountKES < MinSessionMinutes || amountKES > MaxSessionMinutes) {
 		return Limit{}, ErrInvalidLimit
 	}
 	var out Limit

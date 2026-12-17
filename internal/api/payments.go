@@ -207,6 +207,8 @@ func topUpProblem(w http.ResponseWriter, ps *payments.Service, err error) {
 		underReview(w)
 	case errors.Is(err, payments.ErrUnavailable):
 		paymentsUnavailable(w)
+	case errors.As(err, &le) && le.Kind == rg.Session:
+		sessionLimit(w, le)
 	case errors.As(err, &le):
 		httpx.WriteProblem(w, http.StatusForbidden, "deposit-limit", "This top-up would exceed your "+string(le.Period)+" deposit limit",
 			"you can still deposit KES "+strconv.FormatInt(le.Remaining, 10)+" in this period")

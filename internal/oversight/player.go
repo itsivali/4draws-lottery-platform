@@ -167,9 +167,11 @@ type Restriction struct {
 
 // PlayerLimits are the responsible-gaming controls in force, filled in by the API from the rg service.
 type PlayerLimits struct {
-	Deposit     []DepositLimit `json:"deposit"`
-	Spend       []DepositLimit `json:"spend"` // the player's spending limits on tickets, the same shape
-	Loss        []DepositLimit `json:"loss"`  // the player's loss limits (spent less won), the same shape
+	Deposit []DepositLimit `json:"deposit"`
+	Spend   []DepositLimit `json:"spend"` // the player's spending limits on tickets, the same shape
+	Loss    []DepositLimit `json:"loss"`  // the player's loss limits (spent less won), the same shape
+	// Session is the player's daily play-time limit (ADR 0064): amount_kes holds its minutes
+	Session     []DepositLimit `json:"session"`
 	Restriction *Restriction   `json:"restriction"`
 	// RealityCheckMinutes is how often the app reminds the player how long they have played (ADR 0046); 0 when they
 	// turned the reminder off.
@@ -264,7 +266,7 @@ func (s *Service) Player(ctx context.Context, userID string, all bool, viewer st
 	p.Wallet.Transactions = []WalletTx{}
 	p.Tickets.Last = []PlayerTicket{}
 	p.Identity.KYC, p.Identity.Sessions, p.Identity.StatusHistory, p.Identity.Locations = []KYCCheck{}, []Session{}, []StatusChange{}, []GeoSignal{}
-	p.Limits.Deposit, p.Limits.Spend, p.Limits.Loss = []DepositLimit{}, []DepositLimit{}, []DepositLimit{}
+	p.Limits.Deposit, p.Limits.Spend, p.Limits.Loss, p.Limits.Session = []DepositLimit{}, []DepositLimit{}, []DepositLimit{}, []DepositLimit{}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		row := &p.Player
 		err := tx.QueryRow(ctx, playerSQL, userID).Scan(&row.UserID, &row.MSISDN, &row.Email, &row.KYCStatus, &row.Status, &row.PhoneVerified,

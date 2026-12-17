@@ -182,6 +182,8 @@ func orderReason(err error) string {
 		return "spend_limit"
 	case errors.As(err, &le) && le.Kind == rg.Loss:
 		return "loss_limit"
+	case errors.As(err, &le) && le.Kind == rg.Session:
+		return "session_limit"
 	case errors.As(err, &re):
 		return "restricted"
 	case errors.Is(err, ErrInDebt):

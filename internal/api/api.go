@@ -179,6 +179,7 @@ func Mount(d Deps) func(chi.Router) {
 			// authenticated
 			r.Group(func(r chi.Router) {
 				r.Use(requireAuth)
+				r.Use(h.activeTime)
 				r.Post("/auth/logout", h.logout)
 				r.Post("/auth/password/change", h.changePassword)
 				r.Post("/auth/password/set", h.setPassword)

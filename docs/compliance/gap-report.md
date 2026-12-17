@@ -12,7 +12,7 @@ operator's record and was not changed by code:
 
 | Requirement | Control | Evidence |
 |---|---|---|
-| GCA-08 player tools | deposit, spending (ADR 0045) and loss limits, reality checks (ADR 0046), time-outs, self-exclusion | `internal/rg` tests; app *Play safely* |
+| GCA-08 player tools | deposit, spending (ADR 0045) and loss limits, reality checks (ADR 0046), daily play-time limits counted from server-side activity (ADR 0064), time-outs, self-exclusion | `internal/rg` tests; app *Play safely*. Counsel: does daily active time satisfy reg 84's "session limit"? |
 | GCA-13 tamper-evident audit log | HMAC chain, verified daily (ADR 0048) | `internal/audit/chain_integration_test.go`; *Activity log → Tamper check* |
 | GCA-21 complaints records | complaints with deadlines and outcomes (ADR 0050) | `internal/complaints` tests; back office *Complaints* |
 | GCA-11 regulator access (part) | the regulator boundary and its reports (ADR 0051) | `internal/regulator` tests; *Regulator reports* |
@@ -61,7 +61,6 @@ rules, remain external.
 
 | Gap | Requirement | Note |
 |---|---|---|
-| Session (time) limits | GCA-08 | reminders exist; a limit that ends play after a set time per day does not |
 | Player data hosted in Kenya | GCA-12 | production runs on Render, Oregon; a move to Kenyan hosting is planned (S12) |
 | A data protection impact assessment | DPA-02 | the data inventory (`docs/security/privacy-data-inventory.md`) is its starting point |
 | Payout timings against the Third Schedule | GCA-19 | the manual-approval threshold (KES 100,000) is stricter; the 14-day late-payment timers need checking |

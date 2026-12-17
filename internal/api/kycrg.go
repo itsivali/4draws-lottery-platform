@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/itsivali/4draws-lottery-platform/internal/kyc"
@@ -92,11 +93,30 @@ func toLimitJSON(l *rg.Limit) *limitJSON {
 	return &limitJSON{AmountKES: l.AmountKES, EffectiveFrom: l.EffectiveFrom}
 }
 
+// sessionLimit refuses play once the player's active time today has reached their own play-time limit (ADR 0064).
+func sessionLimit(w http.ResponseWriter, le *rg.LimitError) {
+	httpx.WriteProblem(w, http.StatusForbidden, "session-limit", "You have reached today's play-time limit",
+		"your limit is "+strconv.FormatInt(le.Limit, 10)+" minutes a day; you can play again from midnight (Nairobi)")
+}
+
 // rgLimits answers the player's deposit limits under "limits" (as before spending limits existed), their spending
 // limits on tickets under "spend_limits" and their loss limits under "loss_limits".
 func (h *handlers) rgLimits(w http.ResponseWriter, r *http.Request) {
 	p, _ := principalFrom(r.Context())
 	body := map[string]any{}
+	sess, err := h.RG.Session(r.Context(), p.UserID)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	minutes := func(l *rg.Limit) any {
+		if l == nil {
+			return nil
+		}
+		return map[string]any{"minutes": l.AmountKES, "effective_from": l.EffectiveFrom}
+	}
+	body["session"] = map[string]any{"active_minutes_today": sess.ActiveMinutes, "resets_at": sess.ResetsAt,
+		"current": minutes(sess.Limit), "pending": minutes(sess.Pending)}
 	for key, kind := range map[string]rg.LimitKind{"limits": rg.Deposit, "spend_limits": rg.Spend, "loss_limits": rg.Loss} {
 		m, err := h.RG.LimitsOf(r.Context(), p.UserID, kind)
 		if err != nil {
@@ -114,9 +134,10 @@ func (h *handlers) rgLimits(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) rgSetLimit(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Kind      string `json:"kind"` // deposit (the default), spend or loss
+		Kind      string `json:"kind"` // deposit (the default), spend, loss or session
 		Period    string `json:"period"`
 		AmountKES int64  `json:"amount_kes"`
+		Minutes   int64  `json:"minutes"` // a session limit's minutes a day (period daily)
 	}
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
@@ -126,7 +147,14 @@ func (h *handlers) rgSetLimit(w http.ResponseWriter, r *http.Request) {
 		kind = rg.Deposit
 	}
 	p, _ := principalFrom(r.Context())
-	l, err := h.RG.SetLimitOf(r.Context(), p.UserID, kind, rg.Period(in.Period), in.AmountKES)
+	amount := in.AmountKES
+	if kind == rg.Session {
+		amount = in.Minutes
+		if in.Period == "" {
+			in.Period = string(rg.Daily)
+		}
+	}
+	l, err := h.RG.SetLimitOf(r.Context(), p.UserID, kind, rg.Period(in.Period), amount)
 	switch {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, toLimitJSON(&l))

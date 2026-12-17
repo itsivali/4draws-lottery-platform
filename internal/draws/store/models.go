@@ -921,6 +921,13 @@ type RegulatorOutbox struct {
 	LastError   string
 }
 
+type RgActiveDay struct {
+	UserID     string
+	Day        time.Time
+	Minutes    int32
+	LastMinute time.Time
+}
+
 type RgLimit struct {
 	ID            string
 	UserID        string

@@ -8,7 +8,25 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const activeMinutes = `-- name: ActiveMinutes :one
+SELECT coalesce((SELECT minutes FROM rg.active_days WHERE user_id = $1 AND day = $2), 0)::int
+`
+
+type ActiveMinutesParams struct {
+	UserID string
+	Day    pgtype.Date
+}
+
+func (q *Queries) ActiveMinutes(ctx context.Context, arg ActiveMinutesParams) (int32, error) {
+	row := q.db.QueryRow(ctx, activeMinutes, arg.UserID, arg.Day)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
 
 const activeRestrictions = `-- name: ActiveRestrictions :many
 SELECT kind, starts_at, ends_at FROM rg.restrictions
@@ -135,6 +153,24 @@ func (q *Queries) RealityCheckInterval(ctx context.Context, userID string) (int3
 	var interval_minutes int32
 	err := row.Scan(&interval_minutes)
 	return interval_minutes, err
+}
+
+const touchActiveMinute = `-- name: TouchActiveMinute :exec
+INSERT INTO rg.active_days (user_id, day, minutes, last_minute) VALUES ($1, $2, 1, $3)
+ON CONFLICT (user_id, day) DO UPDATE SET minutes = LEAST(rg.active_days.minutes + 1, 1440), last_minute = EXCLUDED.last_minute
+WHERE rg.active_days.last_minute < EXCLUDED.last_minute
+`
+
+type TouchActiveMinuteParams struct {
+	UserID string
+	Day    pgtype.Date
+	Minute time.Time
+}
+
+// counts a minute of activity once: a request in a minute already counted changes nothing
+func (q *Queries) TouchActiveMinute(ctx context.Context, arg TouchActiveMinuteParams) error {
+	_, err := q.db.Exec(ctx, touchActiveMinute, arg.UserID, arg.Day, arg.Minute)
+	return err
 }
 
 const upsertLimit = `-- name: UpsertLimit :exec
