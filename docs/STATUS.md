@@ -56,10 +56,13 @@ The persisted transition is:
 | Legally authorised | **no**: no licence; real money stays off (ADR 0027) | — |
 
 **Next milestones.**
-- The numbering policy is `four_distinct` since 2026-12-17, by the owner's decision. Sandbox sales are refused until
-  1 January 2027, when all four current draws are physical.
-- A recorded four-draw sandbox rehearsal, then the venue rehearsal (`docs/release/four-draw-rehearsal.md`).
-- The owner chooses a Kenyan provider; then the hosting move is rehearsed (`docs/runbooks/kenya-hosting.md`).
+- The live sandbox runs the numbering policy `mixed_sandbox` (owner, set back on 2026-12-17 for testing): sales are
+  open. An admin sets `four_distinct` again before the four-draw rehearsal.
+- A recorded four-draw sandbox rehearsal, **on the owner's go-ahead (no date set)**, then the venue rehearsal
+  (`docs/release/four-draw-rehearsal.md`).
+- The licence comes first; the production paybill follows it (Safaricom), then production Daraja.
+- Hosting stays on Render for now (owner, 2026-12-18). Before live, LN 112 reg 42 needs a Kenyan provider
+  (`docs/runbooks/kenya-hosting.md`) or counsel's written view that Render may be kept.
 
 ## History: 2026-12-11 (release 1.2.0)
 
@@ -254,6 +257,8 @@ record of those decisions; where it disagrees with the section above, the sectio
   PostgreSQL with roles and triggers, Valkey, containers): it needs virtual machines with root access in a Kenyan data
   centre. Next: ask Safaricom Business for cloud virtual machines (Nairobi/Kisumu); fallback Angani or Lineserve
   (Nairobi), location confirmed in writing. Plan: slice S12 in `docs/release/implementation-roadmap.md`.
+  **Update (owner, 2026-12-18):** no Kenyan provider is available yet, so the platform stays on Render. The move is
+  still needed before live unless counsel advises otherwise; the runbook stays ready.
 - **Operating mode (ADR 0027, 2026-11-07):** `OPERATING_MODE` (default `disabled`) caps what the api may do; staff can
   stop money moving from System status or `lotteryctl compliance stop`; an admin resumes; live needs production
   Daraja, `REGULATORY_LICENCE_REFERENCE` and two admins (`docs/runbooks/operating-mode.md`). **Render must have

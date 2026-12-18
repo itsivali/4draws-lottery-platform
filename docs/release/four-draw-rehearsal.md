@@ -45,10 +45,16 @@ Result: **passed** (software). The live sandbox and venue rehearsals below are s
 **four different numbers** (audited, `draws.numbering_set`). The readiness panel then read *Transition in progress*:
 all four draws a ticket enters were still digital, because the 17 December daily draw had opened before the rule
 change. Sandbox ticket sales are therefore refused until 00:00 Nairobi on 1 January 2027, and no physical draw can
-have entries before then. The first live rehearsal (part 1) is possible **from 1 January 2027**. On that day:
-1. Buy tickets.
-2. Close that day's physical daily draw with *Draw now (sandbox)* and run it with two signed-in officials.
-3. Weekly closes from 4 January, Monthly from 1 February, Quarterly from 1 April.
+have entries before then.
+
+**Later on 2026-12-17** the owner had the policy set back to `mixed_sandbox` for testing, so sandbox sales are open
+again (digital draws included, no four-number promise). **The live rehearsal (part 1) has no date: it runs on the
+owner's go-ahead.** On the day chosen:
+1. An admin sets the numbering policy to `four_distinct` and checks the readiness panel says **Ready** (see *Before
+   the day* below; all four draw types are already set to physical).
+2. Buy tickets.
+3. Close that day's physical daily draw with *Draw now (sandbox)* and run it with two signed-in officials.
+4. Weekly closes the next Monday, Monthly on the first of the next month, Quarterly on the first day of the next quarter.
 
 ---
 
