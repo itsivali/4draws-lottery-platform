@@ -10,7 +10,8 @@ them or about the draws they are in. Winners are emailed (ADR 0042); nobody else
 to be called.
 
 Owner's decisions (2026-12-18): **in-app notices** (not email, SMS or push); at **purchase**, on **draw day** and
-when **results** are out; **all on by default, each kind can be switched off** by the player.
+when **results** are out; **all on by default, each kind can be switched off** by the player; **no draw-day notice
+during a time-out** (or a self-exclusion).
 
 ## Decision
 - **Where they live.** `notices.notices` (migration 00080): one notice per player, kind and subject (the purchase,
@@ -38,7 +39,7 @@ when **results** are out; **all on by default, each kind can be switched off** b
   owner; it can later send the same notices.
 - A big draw writes one notice per holder; the job writes at most 500 per kind a minute and carries on next minute.
 - The draw-day notice of a physical draw depends on officials recording the preparation in the back office.
-- The time-out and self-exclusion rule for `draw_day` is a responsible-gambling choice made here; the owner and
-  counsel may widen it (for example to every kind).
+- The time-out and self-exclusion rule for `draw_day` was confirmed by the owner (2026-12-18: a player on a time-out
+  is not told a draw is about to start). Counsel may widen it (for example to every kind).
 - Tests: `internal/draws/notices_integration_test.go` (digital and physical draws, preferences, the time-out rule,
   reading), `internal/api/notices_integration_test.go` (over HTTP).
