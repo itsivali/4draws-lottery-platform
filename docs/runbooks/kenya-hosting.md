@@ -3,7 +3,8 @@
 LN 112 regulation 42 and the Data Protection Act require player data to be held in Kenya (register GCA-12). The
 platform runs on Render in **Oregon, United States** (`render.yaml`). This runbook prepares the move. It names no
 provider because none is chosen yet. Choosing one is the owner's decision; the candidates discussed so far are
-Safaricom Business cloud VMs (Nairobi or Kisumu), Angani and Lineserve.
+Safaricom Business cloud VMs (Nairobi or Kisumu), Angani and Lineserve. **On hold (owner, 2026-12-18):** no provider
+is available yet, so the platform stays on Render; this runbook is kept for when one is.
 
 **Nothing here is done by engineering alone.** Copying real player data, changing DNS or changing live
 infrastructure needs the owner's word and the provider's details. Until then the platform stays where it is, in
