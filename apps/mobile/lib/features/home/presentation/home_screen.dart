@@ -22,6 +22,8 @@ import '../../account/domain/account_models.dart';
 import '../../draws/application/draws_providers.dart';
 import '../../draws/presentation/draws_screen.dart';
 import '../../draws/presentation/jackpot_amounts.dart';
+import '../../notices/application/notices_providers.dart';
+import '../../notices/presentation/notices_screens.dart';
 import '../../status/operating_status.dart';
 import '../../tickets/application/tickets_providers.dart';
 import '../../wallet/application/wallet_providers.dart';
@@ -56,12 +58,19 @@ class HomeScreen extends ConsumerWidget {
     ];
     final side = const <Widget>[OpenDrawsCard()];
     return Scaffold(
-      appBar: AppBar(title: const BrandMark(height: 30)),
+      appBar: AppBar(
+        title: const BrandMark(height: 30),
+        actions: const [
+          NoticeBell(),
+          SizedBox(width: Space.xs),
+        ],
+      ),
       body: SafeArea(
         top: false,
         child: RefreshIndicator(
           onRefresh: () async {
             ref
+              ..invalidate(unreadNoticesProvider)
               ..invalidate(accountProvider)
               ..invalidate(walletStatementProvider)
               ..invalidate(ticketConfigProvider)

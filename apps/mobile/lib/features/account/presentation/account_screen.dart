@@ -146,6 +146,12 @@ class AccountScreen extends ConsumerWidget {
         const SectionHeader(title: 'Preferences'),
         RowGroup(
           children: [
+            link(
+              Icons.notifications_none_rounded,
+              'Notifications',
+              '/account/notifications',
+              subtitle: 'Raffle numbers, draws about to start and results',
+            ),
             ListRow(
               icon: Icons.vibration_rounded,
               title: 'Haptics',

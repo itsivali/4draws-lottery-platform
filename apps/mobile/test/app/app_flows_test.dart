@@ -258,6 +258,52 @@ void main() {
     await t.pumpAndSettle();
   });
 
+  testWidgets('the bell shows unread notices; opening them marks them read; a kind can be switched off', (t) async {
+    final backend = FakeBackend()
+      ..notices.addAll([
+        {
+          'id': '0192f000-0000-7000-8000-000000000002',
+          'kind': 'draw_day',
+          'title': 'The daily draw of Mon 26 Oct 2026 is about to start',
+          'body': 'The officials are about to draw the numbers. Your raffle numbers: 12, 40.',
+          'data': {
+            'draw_id': 'd1',
+            'numbers': [12, 40],
+          },
+          'created_at': '2026-10-26T09:00:00+03:00',
+          'read_at': null,
+        },
+        {
+          'id': '0192f000-0000-7000-8000-000000000001',
+          'kind': 'tickets',
+          'title': 'Your raffle numbers',
+          'body': 'Ticket 7K3M-9XQ2-4HTV:\n• Daily draw of Mon 26 Oct 2026: raffle number 12',
+          'data': {'purchase_id': 'p1'},
+          'created_at': '2026-10-26T08:00:00+03:00',
+          'read_at': null,
+        },
+      ]);
+    final h = await pumpApp(t, backend, size: const Size(390, 1600));
+    h.container.read(routerProvider).go('/home');
+    await t.pumpAndSettle();
+    expect(find.byTooltip('Notifications, 2 unread'), findsOneWidget);
+    await t.tap(find.byTooltip('Notifications, 2 unread'));
+    await t.pumpAndSettle();
+    expect(find.text('The daily draw of Mon 26 Oct 2026 is about to start'), findsOneWidget);
+    expect(find.textContaining('raffle number 12'), findsOneWidget);
+    expect(find.text('See the draw'), findsOneWidget);
+    expect(find.text('See my tickets'), findsOneWidget);
+    expect(backend.notices.every((n) => n['read_at'] != null), isTrue);
+
+    await t.tap(find.byTooltip('Notification settings'));
+    await t.pumpAndSettle();
+    expect(find.text('Draw about to start'), findsOneWidget);
+    await t.tap(find.byType(Switch).at(1));
+    await t.pumpAndSettle();
+    expect(backend.noticePreferences['draw_day'], isFalse);
+    expect(backend.noticePreferences['tickets'], isTrue);
+  });
+
   testWidgets('a player makes a complaint, sees its reference and our reply, and answers', (t) async {
     final backend = FakeBackend();
     final h = await pumpApp(t, backend, size: const Size(390, 1600));
