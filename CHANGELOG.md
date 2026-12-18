@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.13.0...v1.14.0) (2026-12-18)
+
+
+### Features
+
+* **payments:** a daily check holds each day's M-Pesa money against the uploaded statements ([#82](https://github.com/itsivali/4draws-lottery-platform/issues/82)) ([bf09451](https://github.com/itsivali/4draws-lottery-platform/commit/bf09451cd24b7d2e924a690d52b69c465ad2d4be))
+
 ## [1.13.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.12.1...v1.13.0) (2026-12-17)
 
 
