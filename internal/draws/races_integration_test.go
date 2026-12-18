@@ -126,7 +126,16 @@ func TestRaces_RefundsAgainstTheFreeze(t *testing.T) {
 	})
 	race(fs...)
 
-	d := e.draw(t, "daily", "2026-12-14", "frozen")
+	// The draw freezes with the tickets that stayed in; if every refund won, it had no entries and was voided instead.
+	status := ""
+	if err := e.pool.QueryRow(ctx, `SELECT status FROM draws.draws WHERE draw_type = 'daily' AND period_start = '2026-12-14'
+		ORDER BY created_at DESC LIMIT 1`).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "frozen" && status != "voided" {
+		t.Fatalf("daily draw 2026-12-14 is %s, want frozen or voided", status)
+	}
+	d := e.draw(t, "daily", "2026-12-14", status)
 	refunded := 0
 	for i, id := range ids {
 		in := e.count(t, `SELECT count(*) FROM draws.draw_entries WHERE draw_id = $1 AND ticket_id = $2`, d.ID, id)
@@ -144,6 +153,37 @@ func TestRaces_RefundsAgainstTheFreeze(t *testing.T) {
 	}
 	if e.count(t, `SELECT count(*) FROM draws.draw_entries WHERE draw_id = $1`, d.ID) != len(ids)-refunded {
 		t.Fatalf("%d refunded of %d, manifest %d", refunded, len(ids), e.count(t, `SELECT count(*) FROM draws.draw_entries WHERE draw_id = $1`, d.ID))
+	}
+	if (status == "voided") != (refunded == len(ids)) {
+		t.Fatalf("draw %s with %d of %d tickets refunded", status, refunded, len(ids))
+	}
+	e.reconcileOK(t)
+}
+
+// The other end of the race above, made certain: every ticket is refunded before the freeze, so the draw has no
+// entries and is voided, and the books still balance.
+func TestRaces_EveryRefundBeforeTheFreeze(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, nairobi(2026, 12, 14, 12, 0))
+	must(e.svc.SetMethod(ctx, "daily", draws.MethodPhysical, "presenter-led draws", "staff:admin"))(t)
+	e.fund(t, "daily", 5_000)
+	var ids []string
+	for range 3 {
+		for _, tk := range e.buy(t, e.player(t, 1_000), 2) {
+			ids = append(ids, tk.ID)
+		}
+	}
+	e.clk.Set(nairobi(2026, 12, 15, 0, 6))
+	for _, id := range ids {
+		if _, err := e.tickets.Refund(ctx, id, "staff:support", "asked for it back"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.schedule(t)
+
+	d := e.draw(t, "daily", "2026-12-14", "voided")
+	if n := e.count(t, `SELECT count(*) FROM draws.draw_entries WHERE draw_id = $1`, d.ID); n != 0 {
+		t.Fatalf("voided draw has %d entries", n)
 	}
 	e.reconcileOK(t)
 }
