@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.15.0...v1.16.0) (2026-12-18)
+
+
+### Features
+
+* **tickets:** every raffle number names its draw and period ([#91](https://github.com/itsivali/4draws-lottery-platform/issues/91)) ([56a29df](https://github.com/itsivali/4draws-lottery-platform/commit/56a29dfe72d0b2b49616285a793aafb80e01e8f5))
+
 ## [1.15.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.14.0...v1.15.0) (2026-12-18)
 
 
