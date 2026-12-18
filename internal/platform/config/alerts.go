@@ -57,6 +57,7 @@ type AlertThresholds struct {
 	ClosureWaitWarn      time.Duration
 	DarajaThrottleWindow time.Duration
 	DarajaThrottleCount  int
+	StatementCheckDays   int
 }
 
 // defaultAlertThresholds are alerts.DefaultThresholds (kept identical by TestLoad_AlertThresholdDefaults in internal/app).
@@ -70,6 +71,7 @@ func defaultAlertThresholds() AlertThresholds {
 		B2CFloatFloorKES:     0,
 		ClosureWaitWarn:      7 * 24 * time.Hour,
 		DarajaThrottleWindow: 15 * time.Minute, DarajaThrottleCount: 5,
+		StatementCheckDays: 0,
 	}
 }
 
@@ -155,6 +157,13 @@ func loadAlerts() (Alerts, error) {
 			return Alerts{}, errors.New("config: B2C_FLOAT_FLOOR_KES must be whole KES (0 switches the check off)")
 		}
 		th.B2CFloatFloorKES = parsed
+	}
+	if v := os.Getenv("STATEMENT_CHECK_DAYS"); v != "" {
+		parsed, err := strconv.Atoi(v)
+		if err != nil || parsed < 0 || parsed > 31 {
+			return Alerts{}, errors.New("config: STATEMENT_CHECK_DAYS must be a whole number of days from 0 (off) to 31")
+		}
+		th.StatementCheckDays = parsed
 	}
 	for _, pair := range []struct {
 		warn, page string

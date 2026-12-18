@@ -644,6 +644,7 @@ func AlertChecks(pool *pgxpool.Pool, clk clock.Clock, ds *draws.Service, all con
 		alerts.PaybillCheck(pool, clk, th),
 		alerts.PayoutsCheck(pool, clk, th),
 		alerts.B2CFloatCheck(pool, th),
+		alerts.StatementCheck(pool, clk, th),
 		alerts.JobsCheck(pool, clk, th),
 		alerts.KYCQueueCheck(pool, clk, th),
 		alerts.ClosuresCheck(pool, clk, th),

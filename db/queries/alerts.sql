@@ -170,3 +170,29 @@ SELECT id, reference, category, status, acknowledge_by, answer_by, acknowledged_
 WHERE status NOT IN ('resolved','escalated')
   AND ((acknowledged_at IS NULL AND acknowledge_by < sqlc.arg(now)::timestamptz) OR answer_by < sqlc.arg(now)::timestamptz)
 ORDER BY answer_by;
+
+-- name: StatementFilesOverlapping :many
+-- statement files whose span reaches the window (ADR 0065)
+SELECT from_at, to_at FROM payments.statement_files WHERE to_at >= sqlc.arg(from_at)::timestamptz ORDER BY from_at;
+
+-- name: CreditsForStatement :many
+-- M-Pesa money the platform booked in the window (top-ups and paybill payments; the sandbox's made-up receipts aside),
+-- and whether an uploaded statement carries the receipt
+SELECT p.id, p.mpesa_receipt::text AS receipt, coalesce(p.amount_confirmed_kes, 0)::bigint AS amount_kes, p.created_at,
+       EXISTS (SELECT 1 FROM payments.statement_rows r WHERE r.receipt = p.mpesa_receipt) AS on_statement
+FROM payments.payments p
+WHERE p.status IN ('credited','reversed') AND p.mpesa_receipt IS NOT NULL AND p.mpesa_receipt NOT LIKE 'SANDBOX-%'
+  AND p.created_at >= sqlc.arg(from_at)::timestamptz AND p.created_at < sqlc.arg(to_at)::timestamptz
+ORDER BY p.created_at, p.id;
+
+-- name: StatementPaidInRows :many
+-- money paid in on the uploaded statements in the window, and whether the platform knows the receipt: a credit, a
+-- receipt a player claimed, a paybill payment in suspense or being confirmed
+SELECT r.receipt, r.completed_at, r.paid_in_kes,
+       coalesce(EXISTS (SELECT 1 FROM payments.payments p WHERE p.mpesa_receipt = r.receipt OR p.claimed_receipt = r.receipt)
+        OR EXISTS (SELECT 1 FROM payments.c2b_unmatched u WHERE u.mpesa_receipt = r.receipt)
+        OR EXISTS (SELECT 1 FROM payments.c2b_confirmations c WHERE c.trans_id = r.receipt), false)::boolean AS known
+FROM payments.statement_rows r
+WHERE r.paid_in_kes > 0 AND (r.status = '' OR lower(r.status) = 'completed')
+  AND r.completed_at >= sqlc.arg(from_at)::timestamptz AND r.completed_at < sqlc.arg(to_at)::timestamptz
+ORDER BY r.completed_at, r.receipt;

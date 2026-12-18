@@ -309,7 +309,8 @@ const (
 	matchAfter      = 20 * time.Minute
 )
 
-// MatchStatement matches parsed statement rows to the platform's prompts. Reading only.
+// MatchStatement matches parsed statement rows to the platform's prompts. It credits nothing; it keeps the file's span
+// and receipts as M-Pesa printed them (ADR 0065), for the statement check.
 func (s *Service) MatchStatement(ctx context.Context, body []byte) (StatementReport, error) {
 	rows, skipped, err := ParseStatement(strings.NewReader(string(body)))
 	if err != nil {
@@ -327,6 +328,9 @@ func (s *Service) MatchStatement(ctx context.Context, body []byte) (StatementRep
 			rep.To = r.CompletedAt
 		}
 		receipts = append(receipts, r.Receipt)
+	}
+	if err := s.recordStatement(ctx, rep, rows); err != nil {
+		return rep, err
 	}
 	q := store.New(s.pool)
 	known, err := q.PaymentsByReceipts(ctx, receipts)
@@ -414,6 +418,35 @@ func (s *Service) MatchStatement(ctx context.Context, body []byte) (StatementRep
 		rep.ToCredit = []StatementCredit{}
 	}
 	return rep, nil
+}
+
+// recordStatement keeps what the statement says (ADR 0065): the file's span and each receipt with its completion time,
+// amounts and status, no names or numbers. A file or receipt seen before is kept as first seen.
+func (s *Service) recordStatement(ctx context.Context, rep StatementReport, rows []StatementRow) error {
+	in := store.RecordStatementRowsParams{Sha256: rep.SHA256}
+	for _, r := range rows {
+		in.Receipts = append(in.Receipts, r.Receipt)
+		in.CompletedAt = append(in.CompletedAt, r.CompletedAt)
+		in.PaidInKes = append(in.PaidInKes, r.PaidInKES)
+		in.WithdrawnKes = append(in.WithdrawnKes, r.WithdrawnKES)
+		in.Statuses = append(in.Statuses, strings.TrimSpace(r.Status))
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		now, err := s.clk.Now(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var total int32 = MaxStatementRows
+		if len(rows) < MaxStatementRows {
+			total = int32(len(rows)) //nolint:gosec // below MaxStatementRows
+		}
+		q := store.New(tx)
+		if err := q.RecordStatementFile(ctx, store.RecordStatementFileParams{Sha256: rep.SHA256, FirstSeenAt: now, RowsTotal: total,
+			FromAt: rep.From, ToAt: rep.To}); err != nil {
+			return err
+		}
+		return q.RecordStatementRows(ctx, in)
+	})
 }
 
 func derefInt(p *int64) int64 {

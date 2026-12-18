@@ -2981,7 +2981,9 @@ paths:
       description: |
         Role: `staff` (admins too). The statement CSV as a multipart `file` field or as the raw body. Every paid row is
         matched by receipt (already credited, or claimed by the player), else by amount, number and time to one prompt
-        that settled uncredited. Nothing is credited: the report lists what to confirm (`to_credit`).
+        that settled uncredited. Nothing is credited: the report lists what to confirm (`to_credit`). The file's span and
+        each receipt (completion time, amounts, status; no names or numbers) are kept for the daily statement check
+        (ADR 0065), the first time they are seen.
       security: [{ staffBearer: [] }]
       parameters:
         - { $ref: "#/components/parameters/IdempotencyKey" }

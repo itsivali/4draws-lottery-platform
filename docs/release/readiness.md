@@ -41,7 +41,7 @@ Software being merged does not make the platform ready. Each track moves on its 
 | 1 | The licence, and its reference set as `REGULATORY_LICENCE_REFERENCE` | owner, the GRA |
 | 2 | The final ticket split and prize weights, including any charity share (gap report, GCA-16) | owner, counsel |
 | 3 | A production paybill or till; production Daraja credentials; C2B URLs registered; a B2C initiator for withdrawals and prizes | owner, Safaricom, after the licence (item 1) |
-| 4 | Remove `DARAJA_SANDBOX_SETTLE` and point `DARAJA_BASE_URL` at production (`DARAJA_ALLOW_PRODUCTION=true`) | engineering, on the owner's word |
+| 4 | Remove `DARAJA_SANDBOX_SETTLE` and point `DARAJA_BASE_URL` at production (`DARAJA_ALLOW_PRODUCTION=true`); set `STATEMENT_CHECK_DAYS=7` and import each day's M-Pesa statement (ADR 0065) | engineering, on the owner's word |
 | 5 | Counsel's review of the terms, privacy, responsible-gambling and account-deletion pages | owner, counsel |
 | 6 | The complaints deadlines and reminder defaults confirmed against the regulator's timelines | owner, counsel |
 | 7 | The register brought up to date (gap report, first table) and the open counsel questions answered | owner |

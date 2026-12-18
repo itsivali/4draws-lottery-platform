@@ -702,3 +702,161 @@ func TestDarajaGuardCheck_OpenCircuitsWarnAndALostLimiterPages(t *testing.T) {
 		t.Fatalf("limiter %v", got)
 	}
 }
+
+// statementFile stores an uploaded statement as the payments service would (ADR 0065): its span and its rows.
+func statementFile(t *testing.T, e *env, sha string, rows ...statementRow) {
+	t.Helper()
+	from, to := rows[0].at, rows[0].at
+	for _, r := range rows {
+		from, to = minTime(from, r.at), maxTime(to, r.at)
+	}
+	exec(t, e, `INSERT INTO payments.statement_files (sha256, first_seen_at, rows_total, from_at, to_at) VALUES ($1, now(), $2, $3, $4)`,
+		strings.Repeat(sha, 64), len(rows), from, to)
+	for _, r := range rows {
+		exec(t, e, `INSERT INTO payments.statement_rows (receipt, completed_at, paid_in_kes, withdrawn_kes, status, first_sha256)
+			VALUES ($1, $2, $3, 0, 'Completed', $4) ON CONFLICT DO NOTHING`, r.receipt, r.at, r.kes, strings.Repeat(sha, 64))
+	}
+}
+
+type statementRow struct {
+	receipt string
+	at      time.Time
+	kes     int64
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+func TestStatementCheck_EachDayIsHeldAgainstTheUploadedStatements(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	th := alerts.DefaultThresholds()
+	if off, err := alerts.StatementCheck(e.pool, e.clk, th).Run(ctx); err != nil || off != nil {
+		t.Fatalf("off by default: %v %v", off, err)
+	}
+	th.StatementCheckDays = 3
+	svc := e.service(alerts.StatementCheck(e.pool, e.clk, th))
+	user := seed(t, e, "254705000009")
+	eat := time.FixedZone("EAT", 3*3600)
+	day := func(d, h int) time.Time { return time.Date(2026, 10, d, h, 0, 0, 0, eat) } // the clock is 25 Oct 12:00 Nairobi
+	credit := func(receipt string, kes int64, at time.Time) {
+		exec(t, e, `INSERT INTO payments.payments (user_id, channel, status, amount_requested_kes, amount_confirmed_kes, mpesa_receipt, msisdn, idempotency_key, created_at, updated_at)
+			VALUES ($1, 'stk', 'credited', $2, $2, $3, '254705000009', $3, $4, $4)`, user, kes, receipt, at)
+	}
+	credit("RCPTAAAA01", 100, day(23, 10))
+	credit("SANDBOX-xyz", 40, day(23, 11)) // the sandbox's made-up receipts are never on a statement
+	credit("RCPTBBBB02", 50, day(24, 9))
+	credit("RCPTCCCC03", 30, day(24, 9))
+	credit("RCPTOLD004", 20, day(21, 9)) // before the window
+	exec(t, e, `INSERT INTO payments.c2b_unmatched (mpesa_receipt, msisdn, account_ref, amount_kes, raw_payload, reason, created_at)
+		VALUES ('RCPTSUSP05', '254705000002', '0799', 70, '{}', 'no_such_account', $1)`, day(23, 12))
+	statementFile(t, e, "a",
+		statementRow{"RCPTAAAA01", day(23, 10).Add(time.Minute), 100},
+		statementRow{"RCPTSUSP05", day(23, 12), 70},
+		statementRow{"RCPTXXXX06", day(23, 14), 250},
+		statementRow{"RCPTLATE07", day(23, 23), 10})
+	exec(t, e, `INSERT INTO payments.payments (user_id, channel, status, amount_requested_kes, msisdn, idempotency_key, claimed_receipt, claimed_at, claim_status, created_at, updated_at)
+		VALUES ($1, 'stk', 'unconfirmed', 10, '254705000009', 'claim', 'RCPTLATE07', $2, 'unverified', $2, $2)`, user, day(23, 23))
+
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := kindsOf(e.inbox.got)
+	e.inbox.take()
+	missing, unknown := got["raised "+alerts.KindStatementMissing], got["raised "+alerts.KindStatementNotCredited]
+	if len(got) != 2 || missing.Alert.Subject != "2026-10-24" || missing.Alert.Severity != alerts.Warn || !strings.Contains(missing.Alert.Summary, "2 credit(s) of KES 80") ||
+		unknown.Alert.Subject != "2026-10-23" || unknown.Alert.Severity != alerts.Page || !strings.Contains(unknown.Alert.Summary, "1 payment(s) of KES 250") {
+		t.Fatalf("first watch %v", got)
+	}
+	var details map[string]any
+	if err := json.Unmarshal(mustJSON(t, unknown.Alert.Details), &details); err != nil || details["statement_paid_in_kes"] != float64(430) ||
+		details["credited_kes"] != float64(100) || fmt.Sprint(details["receipts"]) != "[RCPTXXXX06]" {
+		t.Fatalf("details %v", details)
+	}
+
+	// the 24th's statement arrives without one of the credits
+	statementFile(t, e, "b", statementRow{"RCPTBBBB02", day(24, 9).Add(time.Minute), 50}, statementRow{"RCPTZZZZ08", day(24, 23), 5})
+	exec(t, e, `INSERT INTO payments.c2b_unmatched (mpesa_receipt, msisdn, account_ref, amount_kes, raw_payload, reason, created_at)
+		VALUES ('RCPTZZZZ08', '254705000002', '0799', 5, '{}', 'no_such_account', $1)`, day(24, 23))
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got = kindsOf(e.inbox.got)
+	e.inbox.take()
+	notOn := got["raised "+alerts.KindStatementCreditMissing]
+	if len(got) != 2 || got["resolved "+alerts.KindStatementMissing].Alert.Subject != "2026-10-24" ||
+		notOn.Alert.Subject != "2026-10-24" || !strings.Contains(notOn.Alert.Summary, "1 credit(s) of KES 30") {
+		t.Fatalf("second watch %v", got)
+	}
+
+	// a corrected export and the unknown payment settled: everything clears
+	statementFile(t, e, "c", statementRow{"RCPTCCCC03", day(24, 9).Add(2 * time.Minute), 30}, statementRow{"RCPTBBBB02", day(24, 9).Add(time.Minute), 50})
+	exec(t, e, `INSERT INTO payments.c2b_unmatched (mpesa_receipt, msisdn, account_ref, amount_kes, raw_payload, reason, created_at)
+		VALUES ('RCPTXXXX06', '254705000002', '0799', 250, '{}', 'no_such_account', $1)`, day(23, 14))
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.inbox.take(); !same(got, "resolved "+alerts.KindStatementCreditMissing, "resolved "+alerts.KindStatementNotCredited) {
+		t.Fatalf("settled %v", got)
+	}
+}
+
+func TestStatementCheck_ADayWithoutAStatementPagesAfterTwoAndAHalfDays(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	th := alerts.DefaultThresholds()
+	th.StatementCheckDays = 7
+	svc := e.service(alerts.StatementCheck(e.pool, e.clk, th))
+	user := seed(t, e, "254705000010")
+	eat := time.FixedZone("EAT", 3*3600)
+	// a credit on the 25th (today): its day has not ended, so nothing yet
+	exec(t, e, `INSERT INTO payments.payments (user_id, channel, status, amount_requested_kes, amount_confirmed_kes, mpesa_receipt, msisdn, idempotency_key, created_at, updated_at)
+		VALUES ($1, 'stk', 'credited', 50, 50, 'RCPTDDDD09', '254705000010', 'k', $2, $2)`, user, time.Date(2026, 10, 25, 8, 0, 0, 0, eat))
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.inbox.take(); len(got) != 0 {
+		t.Fatalf("today %v", got)
+	}
+	e.clk.Advance(23 * time.Hour) // 26 Oct 11:00: the 25th ended 11 h ago, inside the grace
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.inbox.take(); len(got) != 0 {
+		t.Fatalf("inside the grace %v", got)
+	}
+	e.clk.Advance(time.Hour)
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.inbox.take(); !same(got, "raised "+alerts.KindStatementMissing) {
+		t.Fatalf("after the grace %v", got)
+	}
+	e.clk.Advance(48 * time.Hour) // 60 h after the 25th ended
+	if err := svc.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := kindsOf(e.inbox.got); got["escalated "+alerts.KindStatementMissing].Alert.Severity != alerts.Page {
+		t.Fatalf("after 60 h %v", got)
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

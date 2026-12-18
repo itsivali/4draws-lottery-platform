@@ -509,6 +509,21 @@ func TestStatement_MatchesPaidRowsToUncreditedPromptsAndCreditsWhatIsConfirmed(t
 	if err != nil || len(rep2.ToCredit) != 0 || rep2.Counts["credited"] != 3 { // tu1, tu3 and tu4 (which took ST22222222)
 		t.Fatalf("second match: %v %+v", err, rep2.Counts)
 	}
+	// the file is kept once, as M-Pesa printed it (ADR 0065), with no names or numbers
+	var files, rows int
+	var paidIn int64
+	var from, to time.Time
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*), min(from_at), max(to_at) FROM payments.statement_files WHERE sha256 = $1`, rep.SHA256).Scan(&files, &from, &to); err != nil ||
+		files != 1 || !from.Equal(rep.From) || !to.Equal(rep.To) {
+		t.Fatalf("statement files %d %v–%v %v", files, from, to, err)
+	}
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*), sum(paid_in_kes) FROM payments.statement_rows WHERE first_sha256 = $1`, rep.SHA256).Scan(&rows, &paidIn); err != nil ||
+		rows != 4 || paidIn != 30+100+100+250 {
+		t.Fatalf("statement rows %d, KES %d %v", rows, paidIn, err)
+	}
+	if _, err := e.pool.Exec(context.Background(), `UPDATE payments.statement_rows SET paid_in_kes = 0`); err == nil {
+		t.Fatal("a statement row was changed")
+	}
 }
 
 func TestReconcile_ALateCallbackLeavesThePlayersOpenClaimToMpesa(t *testing.T) {

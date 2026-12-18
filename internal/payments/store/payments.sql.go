@@ -1604,6 +1604,60 @@ func (q *Queries) RecordCallback(ctx context.Context, arg RecordCallbackParams) 
 	return err
 }
 
+const recordStatementFile = `-- name: RecordStatementFile :exec
+INSERT INTO payments.statement_files (sha256, first_seen_at, rows_total, from_at, to_at)
+VALUES ($1, $2, $3, $4, $5) ON CONFLICT (sha256) DO NOTHING
+`
+
+type RecordStatementFileParams struct {
+	Sha256      string
+	FirstSeenAt time.Time
+	RowsTotal   int32
+	FromAt      time.Time
+	ToAt        time.Time
+}
+
+// a statement file as M-Pesa printed it (ADR 0065); the first upload of a file is kept
+func (q *Queries) RecordStatementFile(ctx context.Context, arg RecordStatementFileParams) error {
+	_, err := q.db.Exec(ctx, recordStatementFile,
+		arg.Sha256,
+		arg.FirstSeenAt,
+		arg.RowsTotal,
+		arg.FromAt,
+		arg.ToAt,
+	)
+	return err
+}
+
+const recordStatementRows = `-- name: RecordStatementRows :exec
+INSERT INTO payments.statement_rows (receipt, completed_at, paid_in_kes, withdrawn_kes, status, first_sha256)
+SELECT unnest($1::text[]), unnest($2::timestamptz[]), unnest($3::bigint[]),
+       unnest($4::bigint[]), unnest($5::text[]), $6::text
+ON CONFLICT (receipt) DO NOTHING
+`
+
+type RecordStatementRowsParams struct {
+	Receipts     []string
+	CompletedAt  []time.Time
+	PaidInKes    []int64
+	WithdrawnKes []int64
+	Statuses     []string
+	Sha256       string
+}
+
+// the file's receipts; a receipt already seen on another file is kept as first seen
+func (q *Queries) RecordStatementRows(ctx context.Context, arg RecordStatementRowsParams) error {
+	_, err := q.db.Exec(ctx, recordStatementRows,
+		arg.Receipts,
+		arg.CompletedAt,
+		arg.PaidInKes,
+		arg.WithdrawnKes,
+		arg.Statuses,
+		arg.Sha256,
+	)
+	return err
+}
+
 const refundUnmatched = `-- name: RefundUnmatched :exec
 UPDATE payments.c2b_unmatched
    SET status = 'refunded', refund_ref = $1, resolved_at = $2, resolved_by = $3
