@@ -58,6 +58,10 @@ class FakeBackend {
   /// The player's complaints (POST /v1/complaints), by id, each with its steps.
   final complaints = <String, Map<String, Object?>>{};
 
+  /// The player's in-app notices (ADR 0066), newest first, and which kinds they switched off.
+  final notices = <Map<String, Object?>>[];
+  final noticePreferences = <String, bool>{'tickets': true, 'draw_day': true, 'results': true};
+
   /// How often the app reminds the player (PUT /v1/rg/reality-check), and the session starts it was asked about.
   int realityCheckMinutes = 60;
   final realityCheckSince = <String>[];
@@ -689,6 +693,29 @@ class FakeBackend {
         if (body['kind'] == 'loss') lossLimits[body['period']! as String] = body['amount_kes']! as int;
         if (body['kind'] == 'session') sessionMinutes = body['minutes']! as int;
         return _ok({'amount_kes': body['amount_kes'], 'effective_from': '2026-10-26T10:00:00+03:00'});
+      case ('GET', '/v1/notices'):
+        final limit = int.tryParse(r.url.queryParameters['limit'] ?? '') ?? 20;
+        return _ok({
+          'notices': notices.take(limit).toList(),
+          'unread': notices.where((n) => n['read_at'] == null).length,
+          'next_before': null,
+        });
+      case ('POST', '/v1/notices/read'):
+        var marked = 0;
+        for (final n in notices) {
+          if (n['read_at'] == null) {
+            n['read_at'] = '2026-10-26T10:05:00+03:00';
+            marked++;
+          }
+        }
+        return _ok({'marked': marked});
+      case ('GET', '/v1/notices/preferences'):
+        return _ok(noticePreferences);
+      case ('PUT', '/v1/notices/preferences'):
+        for (final e in body.entries) {
+          noticePreferences[e.key] = e.value! as bool;
+        }
+        return _ok(noticePreferences);
       case ('GET', '/v1/complaints'):
         return _ok({
           'complaints': [

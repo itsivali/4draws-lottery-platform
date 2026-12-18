@@ -24,6 +24,7 @@ import '../features/complaints/presentation/complaints_screens.dart';
 import '../features/draws/presentation/draw_detail_screen.dart';
 import '../features/draws/presentation/draws_screen.dart';
 import '../features/home/presentation/home_screen.dart';
+import '../features/notices/presentation/notices_screens.dart';
 import '../features/tickets/presentation/buy_screen.dart';
 import '../features/tickets/presentation/my_tickets_screen.dart';
 import '../features/tickets/presentation/ticket_detail_screen.dart';
@@ -136,7 +137,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, _, shell) => AppShell(shell: shell),
         branches: [
           StatefulShellBranch(
-            routes: [GoRoute(path: '/home', pageBuilder: _page((_, _) => const HomeScreen()))],
+            routes: [
+              GoRoute(
+                path: '/home',
+                pageBuilder: _page((_, _) => const HomeScreen()),
+                routes: [GoRoute(path: 'notices', pageBuilder: _page((_, _) => const NoticesScreen()))],
+              ),
+            ],
           ),
           StatefulShellBranch(
             routes: [
@@ -191,6 +198,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                   GoRoute(path: 'devices', pageBuilder: _page((_, _) => const DevicesScreen())),
                   GoRoute(path: 'sign-ins', pageBuilder: _page((_, _) => const SignInsScreen())),
                   GoRoute(path: 'limits', pageBuilder: _page((_, _) => const ResponsibleGamingScreen())),
+                  GoRoute(path: 'notifications', pageBuilder: _page((_, _) => const NotificationSettingsScreen())),
                   GoRoute(path: 'password', pageBuilder: _page((_, _) => const PasswordScreen())),
                   GoRoute(path: 'email', pageBuilder: _page((_, _) => const EmailScreen())),
                   GoRoute(path: 'how-it-works', pageBuilder: _page((_, _) => const HowItWorksScreen())),
