@@ -4,6 +4,7 @@ package draws_test
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -137,7 +138,7 @@ func TestNotices_PhysicalDrawIsAnnouncedWhenThePreparationIsWitnessed(t *testing
 	}
 	var body string
 	if err := e.pool.QueryRow(ctx, `SELECT body FROM notices.notices WHERE kind = 'tickets' ORDER BY created_at LIMIT 1`).Scan(&body); err != nil ||
-		!strings.Contains(body, "Daily draw of Mon 14 Dec 2026: raffle number ") || strings.Contains(body, "Daily draw of Mon 14 Dec 2026: raffle number given") {
+		!regexp.MustCompile(`Daily draw of Mon 14 Dec 2026: raffle number \d{6}\b`).MatchString(body) {
 		t.Fatalf("physical purchase notice %q %v", body, err)
 	}
 	if n := produce(t, ns); n != 0 {

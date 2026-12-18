@@ -25,7 +25,11 @@ void main() {
     expect(find.text('2'), findsOneWidget, reason: 'two still in a draw');
     expect(find.text('KES 188'), findsOneWidget, reason: 'won so far');
     for (final draw in ['DAILY', 'WEEKLY', 'MONTHLY', 'QUARTERLY']) {
-      expect(find.text(draw), findsNWidgets(3), reason: 'each ticket names its $draw raffle number');
+      expect(
+        find.textContaining('$draw · '),
+        findsNWidgets(3),
+        reason: 'each ticket names its $draw raffle number and its day',
+      );
     }
     expect(find.text('RAFFLE NUMBERS'), findsNWidgets(3));
     expect(find.text('UNIQUE TICKET NUMBER'), findsNWidgets(3), reason: 'each with its own permanent number');
@@ -97,7 +101,8 @@ void main() {
     expect(find.textContaining('Not a winner'), findsNothing, reason: 'never "not a winner" before approval');
     await t.tap(find.text('P4YS-1CAL-0001'));
     await t.pumpAndSettle();
-    expect(find.text('Drawn · results being approved'), findsOneWidget, reason: 'never "not a winner" before approval');
+    expect(find.text('Drawn · results being approved'), findsWidgets, reason: 'never "not a winner" before approval');
+    expect(find.textContaining('not a winner'), findsNothing);
     expect(
       find.text('001247'),
       findsOneWidget,

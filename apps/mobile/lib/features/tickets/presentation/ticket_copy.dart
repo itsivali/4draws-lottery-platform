@@ -147,10 +147,10 @@ bool entryAwaited(Participation p) => p.entryRef == null && const {'scheduled', 
 /// A ticket's four participations in draw order (daily, weekly, monthly, quarterly), whatever order the server sent.
 List<Participation> drawsInOrder(Ticket t) => [...t.draws]..sort((a, b) => a.type.index.compareTo(b.type.index));
 
-/// A raffle number read out digit by digit, with its draw: "Daily raffle number 0 0 0 1 8 4".
+/// A raffle number read out digit by digit, with its draw and period: "Daily raffle, Fri 18 Dec, number 0 0 0 1 8 4".
 String raffleSemantics(Participation p) => p.entryRef == null
-    ? '${drawTypeShort(p.type)} raffle number pending. $entryPendingNote'
-    : '${drawTypeShort(p.type)} raffle number ${p.entryRef!.split('').join(' ')}';
+    ? '${drawTypeShort(p.type)} raffle, ${drawPeriodShort(p)}, number pending. $entryPendingNote'
+    : '${drawTypeShort(p.type)} raffle, ${drawPeriodShort(p)}, number ${p.entryRef!.split('').join(' ')}';
 
 /// The ticket's state as a whole, from its draws' states on the server: refunded, won, in play, results pending (a
 /// draw is drawn but its result not yet approved) or completed.
