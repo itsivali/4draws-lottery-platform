@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.15.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.14.0...v1.15.0) (2026-12-18)
+
+
+### Features
+
+* **alerts:** a prize nobody is paying warns after 3 days and pages after 10 ([#86](https://github.com/itsivali/4draws-lottery-platform/issues/86)) ([a45ce0d](https://github.com/itsivali/4draws-lottery-platform/commit/a45ce0d58f70d90c2ae1b765a72efd8c43802c6b))
+* **mobile:** a bell for in-app notices and notification settings ([#88](https://github.com/itsivali/4draws-lottery-platform/issues/88)) ([5c35ae2](https://github.com/itsivali/4draws-lottery-platform/commit/5c35ae29ebab4eb3a28da2b9adae67a266b816d9))
+* **notices:** in-app notices of raffle numbers, draws about to start and results ([#87](https://github.com/itsivali/4draws-lottery-platform/issues/87)) ([b1971ec](https://github.com/itsivali/4draws-lottery-platform/commit/b1971ec40e11a09b65b11b4c70ea13b7ec2553c8))
+
 ## [1.14.0](https://github.com/itsivali/4draws-lottery-platform/compare/v1.13.0...v1.14.0) (2026-12-18)
 
 
