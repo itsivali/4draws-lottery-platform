@@ -29,6 +29,9 @@ type Thresholds struct {
 	// Daraja counts as throttling us when DarajaThrottleCount job errors in the last DarajaThrottleWindow say so.
 	DarajaThrottleWindow time.Duration
 	DarajaThrottleCount  int
+	// The statement check holds this many past Nairobi days against the uploaded M-Pesa statements; 0 switches it off
+	// (ADR 0065: off in the sandbox, which has no statements; on with production Daraja).
+	StatementCheckDays int
 }
 
 // DefaultThresholds are the owner's defaults of 2026-10-31.
@@ -42,6 +45,7 @@ func DefaultThresholds() Thresholds {
 		B2CFloatFloorKES:     0,
 		ClosureWaitWarn:      7 * 24 * time.Hour,
 		DarajaThrottleWindow: 15 * time.Minute, DarajaThrottleCount: 5,
+		StatementCheckDays: 0,
 	}
 }
 

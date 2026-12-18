@@ -384,6 +384,18 @@ SELECT id, user_id, mpesa_receipt, amount_confirmed_kes, msisdn, created_at FROM
 WHERE channel = 'stk' AND status IN ('credited','reversed') AND created_at BETWEEN sqlc.arg(from_at) AND sqlc.arg(to_at)
 ORDER BY created_at;
 
+-- name: RecordStatementFile :exec
+-- a statement file as M-Pesa printed it (ADR 0065); the first upload of a file is kept
+INSERT INTO payments.statement_files (sha256, first_seen_at, rows_total, from_at, to_at)
+VALUES ($1, $2, $3, $4, $5) ON CONFLICT (sha256) DO NOTHING;
+
+-- name: RecordStatementRows :exec
+-- the file's receipts; a receipt already seen on another file is kept as first seen
+INSERT INTO payments.statement_rows (receipt, completed_at, paid_in_kes, withdrawn_kes, status, first_sha256)
+SELECT unnest(sqlc.arg(receipts)::text[]), unnest(sqlc.arg(completed_at)::timestamptz[]), unnest(sqlc.arg(paid_in_kes)::bigint[]),
+       unnest(sqlc.arg(withdrawn_kes)::bigint[]), unnest(sqlc.arg(statuses)::text[]), sqlc.arg(sha256)::text
+ON CONFLICT (receipt) DO NOTHING;
+
 -- name: InsertStatementImport :one
 INSERT INTO payments.statement_imports (imported_by, imported_at, filename, sha256, rows_total, matched, credited, credited_kes, report)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id;

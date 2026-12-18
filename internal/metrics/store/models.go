@@ -798,6 +798,14 @@ type PaymentsReconciliationRun struct {
 	Report []byte
 }
 
+type PaymentsStatementFile struct {
+	Sha256      string
+	FirstSeenAt time.Time
+	RowsTotal   int32
+	FromAt      time.Time
+	ToAt        time.Time
+}
+
 type PaymentsStatementImport struct {
 	ID          string
 	ImportedBy  string
@@ -809,6 +817,15 @@ type PaymentsStatementImport struct {
 	Credited    int32
 	CreditedKes int64
 	Report      []byte
+}
+
+type PaymentsStatementRow struct {
+	Receipt      string
+	CompletedAt  time.Time
+	PaidInKes    int64
+	WithdrawnKes int64
+	Status       string
+	FirstSha256  string
 }
 
 type PaymentsStkOrphanCallback struct {

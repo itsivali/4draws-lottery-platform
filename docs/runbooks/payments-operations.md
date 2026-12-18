@@ -145,6 +145,10 @@ Money is credited only against an M-Pesa receipt. For a top-up that settled uncr
    statement does not show are listed as *missing from statement*: either the file is partial or a credit is wrong.
    Nothing is credited by the upload; confirm the list and each credit stands alone. The import is kept
    (`payments.statement_imports`: file hash, counts, report, outcomes) and audited (`payment.statement.imported`).
+   Matching also keeps what the file says (`payments.statement_files` and `payments.statement_rows`: the span and
+   each receipt's time, amounts and status, no names or numbers), even if nothing is confirmed. With
+   `STATEMENT_CHECK_DAYS` set, the `statement.*` alerts then hold each Nairobi day against it (ADR 0065): import every
+   day's statement by noon the next day.
 4. **You, one top-up at a time**, from the top-up's page in the back office (`GET /v1/staff/topups/{id}` shows the
    callback, the claim and M-Pesa's answer, orphan callbacks, the jobs, the audit trail, the player's standing):
    - *Ask M-Pesa again* (`recheck`): sends an orphan or late callback's receipt to M-Pesa for confirmation

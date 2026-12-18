@@ -190,6 +190,56 @@ func (q *Queries) ComplaintsLate(ctx context.Context, now time.Time) ([]Complain
 	return items, nil
 }
 
+const creditsForStatement = `-- name: CreditsForStatement :many
+SELECT p.id, p.mpesa_receipt::text AS receipt, coalesce(p.amount_confirmed_kes, 0)::bigint AS amount_kes, p.created_at,
+       EXISTS (SELECT 1 FROM payments.statement_rows r WHERE r.receipt = p.mpesa_receipt) AS on_statement
+FROM payments.payments p
+WHERE p.status IN ('credited','reversed') AND p.mpesa_receipt IS NOT NULL AND p.mpesa_receipt NOT LIKE 'SANDBOX-%'
+  AND p.created_at >= $1::timestamptz AND p.created_at < $2::timestamptz
+ORDER BY p.created_at, p.id
+`
+
+type CreditsForStatementParams struct {
+	FromAt time.Time
+	ToAt   time.Time
+}
+
+type CreditsForStatementRow struct {
+	ID          string
+	Receipt     string
+	AmountKes   int64
+	CreatedAt   time.Time
+	OnStatement bool
+}
+
+// M-Pesa money the platform booked in the window (top-ups and paybill payments; the sandbox's made-up receipts aside),
+// and whether an uploaded statement carries the receipt
+func (q *Queries) CreditsForStatement(ctx context.Context, arg CreditsForStatementParams) ([]CreditsForStatementRow, error) {
+	rows, err := q.db.Query(ctx, creditsForStatement, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CreditsForStatementRow
+	for rows.Next() {
+		var i CreditsForStatementRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Receipt,
+			&i.AmountKes,
+			&i.CreatedAt,
+			&i.OnStatement,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const failedPayoutsSince = `-- name: FailedPayoutsSince :many
 SELECT id, kind, net_kes, reason, updated_at FROM payouts.payouts WHERE status = 'failed' AND updated_at >= $1 ORDER BY updated_at, id
 `
@@ -920,6 +970,86 @@ type ResolveAlertParams struct {
 func (q *Queries) ResolveAlert(ctx context.Context, arg ResolveAlertParams) error {
 	_, err := q.db.Exec(ctx, resolveAlert, arg.ResolvedBy, arg.At, arg.ID)
 	return err
+}
+
+const statementFilesOverlapping = `-- name: StatementFilesOverlapping :many
+SELECT from_at, to_at FROM payments.statement_files WHERE to_at >= $1::timestamptz ORDER BY from_at
+`
+
+type StatementFilesOverlappingRow struct {
+	FromAt time.Time
+	ToAt   time.Time
+}
+
+// statement files whose span reaches the window (ADR 0065)
+func (q *Queries) StatementFilesOverlapping(ctx context.Context, fromAt time.Time) ([]StatementFilesOverlappingRow, error) {
+	rows, err := q.db.Query(ctx, statementFilesOverlapping, fromAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StatementFilesOverlappingRow
+	for rows.Next() {
+		var i StatementFilesOverlappingRow
+		if err := rows.Scan(&i.FromAt, &i.ToAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const statementPaidInRows = `-- name: StatementPaidInRows :many
+SELECT r.receipt, r.completed_at, r.paid_in_kes,
+       coalesce(EXISTS (SELECT 1 FROM payments.payments p WHERE p.mpesa_receipt = r.receipt OR p.claimed_receipt = r.receipt)
+        OR EXISTS (SELECT 1 FROM payments.c2b_unmatched u WHERE u.mpesa_receipt = r.receipt)
+        OR EXISTS (SELECT 1 FROM payments.c2b_confirmations c WHERE c.trans_id = r.receipt), false)::boolean AS known
+FROM payments.statement_rows r
+WHERE r.paid_in_kes > 0 AND (r.status = '' OR lower(r.status) = 'completed')
+  AND r.completed_at >= $1::timestamptz AND r.completed_at < $2::timestamptz
+ORDER BY r.completed_at, r.receipt
+`
+
+type StatementPaidInRowsParams struct {
+	FromAt time.Time
+	ToAt   time.Time
+}
+
+type StatementPaidInRowsRow struct {
+	Receipt     string
+	CompletedAt time.Time
+	PaidInKes   int64
+	Known       bool
+}
+
+// money paid in on the uploaded statements in the window, and whether the platform knows the receipt: a credit, a
+// receipt a player claimed, a paybill payment in suspense or being confirmed
+func (q *Queries) StatementPaidInRows(ctx context.Context, arg StatementPaidInRowsParams) ([]StatementPaidInRowsRow, error) {
+	rows, err := q.db.Query(ctx, statementPaidInRows, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StatementPaidInRowsRow
+	for rows.Next() {
+		var i StatementPaidInRowsRow
+		if err := rows.Scan(
+			&i.Receipt,
+			&i.CompletedAt,
+			&i.PaidInKes,
+			&i.Known,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const unconfirmedTopUps = `-- name: UnconfirmedTopUps :many

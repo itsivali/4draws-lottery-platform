@@ -10,6 +10,8 @@ Released today:
 - **1.11.0**: tickets say only what their numbers are; the ticket detail screen shows where each draw stands; physical-draw and numbering alerts.
 - **1.12.0**: daily play-time limits (ADR 0064).
 
+Not yet released: the daily M-Pesa statement check (ADR 0065), off until production Daraja (`STATEMENT_CHECK_DAYS`).
+
 The Unique Ticket Number's year range is settled in ADR 0063.
 
 **The product.** A player buys a ticket for KES 50. It has one permanent Unique Ticket Number (ADR 0059) and enters
