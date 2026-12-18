@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/itsivali/4draws-lottery-platform/internal/draws"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/clock"
 )
 
@@ -157,7 +158,7 @@ ORDER BY p.created_at, p.id, t.ticket_number, array_position(ARRAY['daily','week
 			for _, e := range t.Entries {
 				b.WriteString("\n• " + drawLabel(e.DrawType, e.PeriodStart, e.PeriodEnd) + ": ")
 				if e.EntryNo != nil {
-					b.WriteString("raffle number " + strconv.Itoa(*e.EntryNo))
+					b.WriteString("raffle number " + entryRef(*e.EntryNo))
 				} else {
 					b.WriteString("raffle number given when the entries close")
 				}
@@ -429,12 +430,22 @@ func lowerFirst(s string) string {
 	return strings.ToLower(s[:1]) + s[1:]
 }
 
+// joinInts writes raffle numbers as the tickets show them: "000012, 000040".
 func joinInts(ns []int) string {
 	parts := make([]string, len(ns))
 	for i, n := range ns {
-		parts[i] = strconv.Itoa(n)
+		parts[i] = entryRef(n)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// entryRef is a raffle number as the tickets and slips show it, zero-padded (ADR 0060).
+func entryRef(n int) string {
+	width, err := draws.EntryWidth(n)
+	if err != nil {
+		return strconv.Itoa(n)
+	}
+	return draws.FormatEntryNo(n, width)
 }
 
 func plural(n int, one, many string) string {

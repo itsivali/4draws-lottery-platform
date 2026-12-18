@@ -77,12 +77,12 @@ void main() {
     final labels = ['DAILY RAFFLE', 'WEEKLY RAFFLE', 'MONTHLY RAFFLE', 'QUARTERLY RAFFLE'];
     final refs = ['000184', '001297', '000053', '001527'];
     for (final (i, label) in labels.indexed) {
-      expect(find.text(label), findsOneWidget);
+      expect(find.textContaining(label), findsOneWidget);
       expect(find.text(refs[i]), findsOneWidget, reason: 'the whole number, leading zeros kept');
       // each number sits in its own draw's block, under that draw's name
       final block = find.ancestor(of: find.text(refs[i]), matching: find.byType(Container)).first;
       expect(
-        find.descendant(of: block, matching: find.text(label)),
+        find.descendant(of: block, matching: find.textContaining(label)),
         findsOneWidget,
         reason: refs[i],
       );
@@ -94,8 +94,8 @@ void main() {
     for (final d in ['daily', 'weekly', 'monthly', 'quarterly']) {
       expect(find.byTooltip('Copy $d raffle number'), findsOneWidget);
     }
-    expect(find.bySemanticsLabel(RegExp('^Daily raffle number 0 0 0 1 8 4')), findsOneWidget);
-    expect(find.bySemanticsLabel(RegExp('^Weekly raffle number 0 0 1 2 9 7')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^Daily raffle, .+, number 0 0 0 1 8 4')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^Weekly raffle, .+, number 0 0 1 2 9 7')), findsOneWidget);
 
     // the permanent number: below the four, whole, copyable, and said not to be a draw number
     expect(find.text('UNIQUE TICKET NUMBER'), findsOneWidget);
@@ -137,7 +137,7 @@ void main() {
     expect(find.text('Entry number pending'), findsNWidgets(3), reason: 'none invented for the other three');
     expect(find.text('Number assigned when entries close'), findsNWidgets(3));
     expect(find.byTooltip('Copy weekly raffle number'), findsNothing);
-    expect(find.bySemanticsLabel(RegExp('^Weekly raffle number pending')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^Weekly raffle, .*, number pending')), findsOneWidget);
     expect(find.text('7K2M-9P4X-3D8Q'), findsOneWidget);
   });
 
@@ -197,7 +197,7 @@ void main() {
       ('MONTHLY', '000053'),
       ('QUARTERLY', '001527'),
     ]) {
-      expect(find.text(label), findsOneWidget);
+      expect(find.textContaining(label), findsOneWidget);
       expect(find.text(ref), findsOneWidget);
     }
     expect(find.text('UNIQUE TICKET NUMBER'), findsOneWidget);
@@ -337,7 +337,7 @@ void main() {
       ('Monthly', '0 0 0 0 5 3'),
       ('Quarterly', '0 0 1 5 2 7'),
     ]) {
-      final label = find.bySemanticsLabel(RegExp('^$draw raffle number $digits'));
+      final label = find.bySemanticsLabel(RegExp('^$draw raffle, .+, number $digits'));
       expect(label, findsOneWidget, reason: draw);
       final spoken = t.getSemantics(label).label;
       expect(spoken, isNot(contains('KES')), reason: '$draw: a raffle number is not money');

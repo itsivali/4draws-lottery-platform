@@ -274,7 +274,8 @@ class _RaffleNumber extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    compact ? drawTypeShort(p.type).toUpperCase() : raffleLabel(p.type),
+                    // which draw, and which day or period: 000001 starts again in every draw (owner, 2026-12-18)
+                    '${compact ? drawTypeShort(p.type).toUpperCase() : raffleLabel(p.type)} · ${drawPeriodShort(p).toUpperCase()}',
                     style: t.labelSmall?.copyWith(color: c.primary, letterSpacing: 1.2, fontWeight: FontWeight.w800),
                     // never cut: which draw a number belongs to matters as much as the number (it wraps instead)
                   ),
@@ -295,7 +296,7 @@ class _RaffleNumber extends StatelessWidget {
                         const SizedBox(width: Space.xs),
                         Flexible(
                           child: Text(
-                            '$status · ${drawPeriodShort(p)}',
+                            status,
                             style: t.labelSmall?.copyWith(
                               color: won ? c.goldText : toneColor,
                               fontWeight: FontWeight.w600,
