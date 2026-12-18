@@ -177,6 +177,7 @@ services:
       #   TOPUP_UNCONFIRMED_WARN_AFTER [30m]  TOPUP_UNCONFIRMED_PAGE_AFTER [4h]   TOPUP_PENDING_GRACE [10m]
       #   SUSPENSE_WARN_AFTER [1h]            SUSPENSE_PAGE_AFTER [24h]
       #   PAYOUT_APPROVAL_WARN_AFTER [2h]     PAYOUT_APPROVAL_PAGE_AFTER [24h]
+      #   PRIZE_UNPAID_WARN_AFTER [72h]       PRIZE_UNPAID_PAGE_AFTER [240h]      (before the Third Schedule's 14 days)
       #   KYC_QUEUE_WARN_AFTER [24h]          KYC_QUEUE_PAGE_AFTER [72h]          CLOSURE_WAIT_WARN_AFTER [168h]
       #   JOB_RETRY_WARN_ATTEMPTS [5]         DARAJA_THROTTLE_WINDOW [15m]        DARAJA_THROTTLE_COUNT [5]
       #   B2C_FLOAT_FLOOR_KES [0 = off; set it to a day's payouts once the float is funded]

@@ -66,13 +66,14 @@ func TestLoad_AlertEmailsAndThresholds(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	for name, env := range map[string][2]string{
-		"not an address":      {"ALERT_EMAILS", "ops"},
-		"zero attempts":       {"JOB_RETRY_WARN_ATTEMPTS", "0"},
-		"negative floor":      {"B2C_FLOAT_FLOOR_KES", "-1"},
-		"statement days":      {"STATEMENT_CHECK_DAYS", "32"},
-		"warn after the page": {"TOPUP_UNCONFIRMED_WARN_AFTER", "3h"},
-		"suspense not a time": {"SUSPENSE_PAGE_AFTER", "soon"},
-		"throttle count":      {"DARAJA_THROTTLE_COUNT", "many"},
+		"not an address":        {"ALERT_EMAILS", "ops"},
+		"zero attempts":         {"JOB_RETRY_WARN_ATTEMPTS", "0"},
+		"negative floor":        {"B2C_FLOAT_FLOOR_KES", "-1"},
+		"statement days":        {"STATEMENT_CHECK_DAYS", "32"},
+		"prize warn after page": {"PRIZE_UNPAID_WARN_AFTER", "300h"},
+		"warn after the page":   {"TOPUP_UNCONFIRMED_WARN_AFTER", "3h"},
+		"suspense not a time":   {"SUSPENSE_PAGE_AFTER", "soon"},
+		"throttle count":        {"DARAJA_THROTTLE_COUNT", "many"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(env[0], env[1])
