@@ -39,6 +39,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/kyc"
 	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
 	"github.com/itsivali/4draws-lottery-platform/internal/metrics"
+	"github.com/itsivali/4draws-lottery-platform/internal/notices"
 	"github.com/itsivali/4draws-lottery-platform/internal/oversight"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/daraja"
@@ -305,6 +306,7 @@ func setupWith(t *testing.T, mutate func(*apiDeps)) *env {
 			wallet.ErrInsufficientFunds).WithGate(gate).WithHolds(monitor),
 		Gate:         gate,
 		Complaints:   complaints.NewService(pool, clk, aw),
+		Notices:      notices.NewService(pool, clk),
 		Wallet:       wallet.NewReader(pool),
 		CallbackPath: callbackPath,
 		Challenges:   challenge.NewStore(vk.Client(t), 5*time.Minute),

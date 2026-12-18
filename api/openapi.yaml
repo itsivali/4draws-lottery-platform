@@ -18,6 +18,7 @@ tags:
   - { name: auth, description: "Sign-up, sign-in, sessions and linked identities." }
   - { name: kyc, description: "Identity verification (reviewed by staff)." }
   - { name: responsible-gaming, description: "Deposit, spending and loss limits, reality checks, time-outs and self-exclusion." }
+  - { name: notices, description: "In-app notices: the raffle numbers of tickets bought, a draw about to start and its result (ADR 0066)." }
   - { name: complaints, description: "Complaints and disputes: lodged in the app, acknowledged within 48 hours, answered within 14 days (ADR 0050)." }
   - { name: payments, description: "M-Pesa top-ups and their live updates." }
   - { name: tickets, description: "Numbered raffle tickets: buying, history and details (ADR 0043)." }
@@ -614,6 +615,81 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RealityCheck" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/notices:
+    get:
+      operationId: myNotices
+      tags: [notices]
+      summary: "The player's notices, newest first, and how many are unread (ADR 0066)"
+      description: "Written by the server once per purchase (kind tickets: each ticket's raffle numbers), per draw about to start (draw_day: a physical draw once its preparation is witnessed, a digital one when its entries close; not sent during a time-out or self-exclusion) and per approved draw (results: the winning numbers and the player's). Kinds the player switched off are not written."
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: before, in: query, required: false, description: "The next_before of the previous page.", schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: A page of notices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notices, unread, next_before]
+                properties:
+                  notices: { type: array, items: { $ref: "#/components/schemas/Notice" } }
+                  unread: { type: integer, description: "How many of the player's notices are unread." }
+                  next_before: { type: [string, "null"], description: "Pass as before for the next page; null on the last." }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/notices/read:
+    post:
+      operationId: readNotices
+      tags: [notices]
+      summary: "Mark notices read: the ids given, or every unread one when ids is empty or absent"
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: How many notices were unread and are now read
+          content:
+            application/json:
+              schema: { type: object, required: [marked], properties: { marked: { type: integer } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/notices/preferences:
+    get:
+      operationId: noticePreferences
+      tags: [notices]
+      summary: "Which kinds of notice the player gets (every kind is on until switched off)"
+      responses:
+        "200":
+          description: Each kind and whether it is on
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoticePreferences" }
+        "401": { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: setNoticePreferences
+      tags: [notices]
+      summary: "Switch kinds of notice on or off; kinds not named keep their setting"
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NoticePreferences" }
+      responses:
+        "200":
+          description: Every kind's setting after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoticePreferences" }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
   /v1/complaints:
@@ -6421,6 +6497,27 @@ components:
       type: string
       enum: [admin, staff, jackpot_manager]
       description: "admin: the whole back office, staff management and app metrics; staff: every operational queue and the finance dashboard (ADR 0019); jackpot_manager: records and reverses manual jackpot funding (ADR 0044), never held implicitly."
+    Notice:
+      type: object
+      required: [id, kind, title, body, data, created_at, read_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [tickets, draw_day, results] }
+        title: { type: string }
+        body: { type: string, description: "Plain text; lines separated by newlines." }
+        data:
+          type: object
+          additionalProperties: true
+          description: "What the notice is about, for links: purchase_id and tickets (each with its entries) for tickets; draw_id, draw_type, period_start and numbers for draw_day; also winning and won for results."
+        created_at: { type: string, format: date-time }
+        read_at: { type: [string, "null"], format: date-time }
+    NoticePreferences:
+      type: object
+      properties:
+        tickets: { type: boolean, description: "The raffle numbers of each purchase." }
+        draw_day: { type: boolean, description: "A draw holding the player's numbers is about to start." }
+        results: { type: boolean, description: "A draw's result." }
+      additionalProperties: false
     Complaint:
       type: object
       required: [id, reference, channel, category, subject, description, status, acknowledge_by, answer_by, created_at]
