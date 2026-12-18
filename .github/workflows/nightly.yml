@@ -45,12 +45,32 @@ jobs:
         run: go test -tags integration,distribution -count=1 -timeout 30m -run 'Distribution10M' ./...
       - name: Dependency audit
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
-      - name: Open an issue on failure
+      # One open "Nightly failed" issue at a time: a failure comments on it (or opens it), a pass closes it.
+      - name: Report the failure on the nightly issue
         if: failure()
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
-            await github.rest.issues.create({
-              owner: context.repo.owner, repo: context.repo.repo,
-              title: 'Nightly failed ' + new Date().toISOString().slice(0, 10),
-              body: 'Run: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId });
+            const { owner, repo } = context.repo;
+            const run = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const day = new Date().toISOString().slice(0, 10);
+            const open = (await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', creator: 'github-actions[bot]', per_page: 100 }))
+              .filter(i => !i.pull_request && i.title.startsWith('Nightly failed'));
+            if (open.length > 0) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: open[0].number, body: `Failed again ${day}. Run: ${run}` });
+            } else {
+              await github.rest.issues.create({ owner, repo, title: `Nightly failed ${day}`, body: `Run: ${run}` });
+            }
+      - name: Close the nightly issue after a pass
+        if: success()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const run = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const open = (await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', creator: 'github-actions[bot]', per_page: 100 }))
+              .filter(i => !i.pull_request && i.title.startsWith('Nightly failed'));
+            for (const i of open) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: i.number, body: `Nightly passed. Run: ${run}` });
+              await github.rest.issues.update({ owner, repo, issue_number: i.number, state: 'closed', state_reason: 'completed' });
+            }
