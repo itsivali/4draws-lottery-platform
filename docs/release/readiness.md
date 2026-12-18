@@ -47,7 +47,7 @@ Software being merged does not make the platform ready. Each track moves on its 
 | 7 | The register brought up to date (gap report, first table) and the open counsel questions answered | owner |
 | 8 | ODPC registration; a decision on hosting player data in Kenya (GCA-12) | owner |
 | 9 | Two administrators with two-step sign-in, so one can always restore the other | **done** 2026-12-16 (admin@4draws.co.ke and the owner, both with two-step) |
-| 10 | `AUTH_KEY`, `DATA_KEYS` and `IDENTITY_KEY` copied somewhere safe outside Render (`docs/runbooks/secrets-and-keys.md`) | owner |
+| 10 | `AUTH_KEY`, `DATA_KEY` and `IDENTITY_KEY` copied somewhere safe outside Render (`docs/runbooks/secrets-and-keys.md`) | **done** 2026-12-18 (all three, and `TOKEN_SEED`, in the owner's password manager; each checked against Render by hash) |
 | 11 | Mail from the 4draws domain (verify 4draws.co.ke with the mail provider, then change `SMTP_FROM`) so win notices, alerts and resets arrive | **done** 2026-12-11 (`noreply@4draws.co.ke`) |
 | 12 | A rehearsal on production Daraja with a small amount: top-up, ticket, a draw signed and approved by two officials, a prize paid, a withdrawal | engineering and owner |
 | 13 | The public 4draws-fairness repository updated to the ticket draws' verifier | **done** 2026-12-15 (digital and physical); the physical fallback (ADR 0061) added 2026-12-17 (4draws-fairness #2). The nightly CI now fails if the public verifier differs from `tools/verifier` |

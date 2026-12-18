@@ -240,7 +240,7 @@ record of those decisions; where it disagrees with the section above, the sectio
   https://backoffice.tajirika.co.ke, with Render certificates; the onrender.com addresses keep working. `lottery-api`
   runs on the paid `0.5c-512mb` plan and `lottery-db` on `0.1c-256mb` (recreated empty on 2026-10-28); the free-database
   rotation is off.
-- **Keys:** `DATA_KEY` and `IDENTITY_KEY` were handed to the owner for the password manager; save `AUTH_KEY` too.
+- **Keys:** `AUTH_KEY`, `DATA_KEY`, `IDENTITY_KEY` and `TOKEN_SEED` are in the owner's password manager (2026-12-18, each checked against Render by hash); update it whenever one is rotated.
 
 - **Compliance and release readiness (started 2026-11-07, licensing pending):** audit baseline and backlog in
   `docs/release/implementation-roadmap.md`; requirements from LN 112/2026 and others in
