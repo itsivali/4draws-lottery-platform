@@ -196,3 +196,17 @@ FROM payments.statement_rows r
 WHERE r.paid_in_kes > 0 AND (r.status = '' OR lower(r.status) = 'completed')
   AND r.completed_at >= sqlc.arg(from_at)::timestamptz AND r.completed_at < sqlc.arg(to_at)::timestamptz
 ORDER BY r.completed_at, r.receipt;
+
+-- name: UnpaidPrizes :many
+-- prizes of approved draws that no payout is paying: never sent (the winner cannot be paid now) or whose only payouts
+-- failed, approved before the cutoff (GCA-19: late payment after 14 days). A held, pending or manual payout is
+-- followed by the payout alerts instead.
+SELECT r.id AS result_id, r.amount_kes, d.draw_type, d.period_start,
+       coalesce((SELECT max(s.signed_at) FROM draws.draw_signoffs s WHERE s.draw_id = d.id AND s.step = 'approve'), d.updated_at)::timestamptz AS approved_at,
+       coalesce((SELECT p.reason FROM payouts.payouts p WHERE p.draw_result_id = r.id ORDER BY p.created_at DESC LIMIT 1), '')::text AS last_failure
+FROM draws.draw_results r
+JOIN draws.draws d ON d.id = r.draw_id
+WHERE d.status IN ('approved','paid') AND r.amount_kes > 0
+  AND NOT EXISTS (SELECT 1 FROM payouts.payouts p WHERE p.draw_result_id = r.id AND p.status <> 'failed')
+  AND coalesce((SELECT max(s.signed_at) FROM draws.draw_signoffs s WHERE s.draw_id = d.id AND s.step = 'approve'), d.updated_at) < sqlc.arg(before)::timestamptz
+ORDER BY approved_at, r.id;

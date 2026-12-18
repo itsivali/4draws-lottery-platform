@@ -58,6 +58,8 @@ type AlertThresholds struct {
 	DarajaThrottleWindow time.Duration
 	DarajaThrottleCount  int
 	StatementCheckDays   int
+	PrizeUnpaidWarn      time.Duration
+	PrizeUnpaidPage      time.Duration
 }
 
 // defaultAlertThresholds are alerts.DefaultThresholds (kept identical by TestLoad_AlertThresholdDefaults in internal/app).
@@ -72,6 +74,7 @@ func defaultAlertThresholds() AlertThresholds {
 		ClosureWaitWarn:      7 * 24 * time.Hour,
 		DarajaThrottleWindow: 15 * time.Minute, DarajaThrottleCount: 5,
 		StatementCheckDays: 0,
+		PrizeUnpaidWarn:    72 * time.Hour, PrizeUnpaidPage: 240 * time.Hour,
 	}
 }
 
@@ -131,6 +134,7 @@ func loadAlerts() (Alerts, error) {
 		"KYC_QUEUE_WARN_AFTER": &th.KYCQueueWarn, "KYC_QUEUE_PAGE_AFTER": &th.KYCQueuePage,
 		"PAYOUT_APPROVAL_WARN_AFTER": &th.PayoutApprovalWarn, "PAYOUT_APPROVAL_PAGE_AFTER": &th.PayoutApprovalPage,
 		"CLOSURE_WAIT_WARN_AFTER": &th.ClosureWaitWarn, "DARAJA_THROTTLE_WINDOW": &th.DarajaThrottleWindow,
+		"PRIZE_UNPAID_WARN_AFTER": &th.PrizeUnpaidWarn, "PRIZE_UNPAID_PAGE_AFTER": &th.PrizeUnpaidPage,
 	}
 	for env, d := range durations {
 		if v := os.Getenv(env); v != "" {
@@ -174,6 +178,7 @@ func loadAlerts() (Alerts, error) {
 		{"SUSPENSE_WARN_AFTER", "SUSPENSE_PAGE_AFTER", th.SuspenseWarn, th.SuspensePage},
 		{"KYC_QUEUE_WARN_AFTER", "KYC_QUEUE_PAGE_AFTER", th.KYCQueueWarn, th.KYCQueuePage},
 		{"PAYOUT_APPROVAL_WARN_AFTER", "PAYOUT_APPROVAL_PAGE_AFTER", th.PayoutApprovalWarn, th.PayoutApprovalPage},
+		{"PRIZE_UNPAID_WARN_AFTER", "PRIZE_UNPAID_PAGE_AFTER", th.PrizeUnpaidWarn, th.PrizeUnpaidPage},
 	} {
 		if pair.w > pair.p {
 			return Alerts{}, errors.New("config: " + pair.warn + " must not be after " + pair.page)

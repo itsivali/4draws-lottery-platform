@@ -63,7 +63,7 @@ rules, remain external.
 |---|---|---|
 | Player data hosted in Kenya | GCA-12 | production runs on Render, Oregon; a move to Kenyan hosting is planned (S12) |
 | A data protection impact assessment | DPA-02 | the data inventory (`docs/security/privacy-data-inventory.md`) is its starting point |
-| Payout timings against the Third Schedule | GCA-19 | the manual-approval threshold (KES 100,000) is stricter; the 14-day late-payment timers need checking |
+| Payout timings against the Third Schedule | GCA-19 | the manual-approval threshold (KES 100,000) is stricter; since 2026-12-18 a prize nobody is paying warns after 3 days and pages after 10 (`prize.unpaid`), before the 14-day late payment. Counsel: confirm when the 14 days start (draw, approval or claim) |
 | Rotating `AUTH_KEY` | ADR 0048 | needs a re-seal of the audit chain from a checked head; not automated |
 | ODPC registration | DPA-01 | the owner's to do |
 | Store submissions | GP-01–GP-04, AS-01–AS-04 | Android is shelved until a paybill exists; the store checklists are in `docs/mobile/` |

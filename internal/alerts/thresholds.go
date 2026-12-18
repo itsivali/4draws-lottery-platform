@@ -32,6 +32,10 @@ type Thresholds struct {
 	// The statement check holds this many past Nairobi days against the uploaded M-Pesa statements; 0 switches it off
 	// (ADR 0065: off in the sandbox, which has no statements; on with production Daraja).
 	StatementCheckDays int
+	// A prize of an approved draw that no payout is paying warns PrizeUnpaidWarn after the approval and pages at
+	// PrizeUnpaidPage, before the Third Schedule's 14 days (GCA-19).
+	PrizeUnpaidWarn time.Duration
+	PrizeUnpaidPage time.Duration
 }
 
 // DefaultThresholds are the owner's defaults of 2026-10-31.
@@ -46,6 +50,7 @@ func DefaultThresholds() Thresholds {
 		ClosureWaitWarn:      7 * 24 * time.Hour,
 		DarajaThrottleWindow: 15 * time.Minute, DarajaThrottleCount: 5,
 		StatementCheckDays: 0,
+		PrizeUnpaidWarn:    72 * time.Hour, PrizeUnpaidPage: 240 * time.Hour,
 	}
 }
 

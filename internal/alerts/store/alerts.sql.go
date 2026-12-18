@@ -1094,6 +1094,57 @@ func (q *Queries) UnconfirmedTopUps(ctx context.Context) ([]UnconfirmedTopUpsRow
 	return items, nil
 }
 
+const unpaidPrizes = `-- name: UnpaidPrizes :many
+SELECT r.id AS result_id, r.amount_kes, d.draw_type, d.period_start,
+       coalesce((SELECT max(s.signed_at) FROM draws.draw_signoffs s WHERE s.draw_id = d.id AND s.step = 'approve'), d.updated_at)::timestamptz AS approved_at,
+       coalesce((SELECT p.reason FROM payouts.payouts p WHERE p.draw_result_id = r.id ORDER BY p.created_at DESC LIMIT 1), '')::text AS last_failure
+FROM draws.draw_results r
+JOIN draws.draws d ON d.id = r.draw_id
+WHERE d.status IN ('approved','paid') AND r.amount_kes > 0
+  AND NOT EXISTS (SELECT 1 FROM payouts.payouts p WHERE p.draw_result_id = r.id AND p.status <> 'failed')
+  AND coalesce((SELECT max(s.signed_at) FROM draws.draw_signoffs s WHERE s.draw_id = d.id AND s.step = 'approve'), d.updated_at) < $1::timestamptz
+ORDER BY approved_at, r.id
+`
+
+type UnpaidPrizesRow struct {
+	ResultID    string
+	AmountKes   int64
+	DrawType    string
+	PeriodStart time.Time
+	ApprovedAt  time.Time
+	LastFailure string
+}
+
+// prizes of approved draws that no payout is paying: never sent (the winner cannot be paid now) or whose only payouts
+// failed, approved before the cutoff (GCA-19: late payment after 14 days). A held, pending or manual payout is
+// followed by the payout alerts instead.
+func (q *Queries) UnpaidPrizes(ctx context.Context, before time.Time) ([]UnpaidPrizesRow, error) {
+	rows, err := q.db.Query(ctx, unpaidPrizes, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnpaidPrizesRow
+	for rows.Next() {
+		var i UnpaidPrizesRow
+		if err := rows.Scan(
+			&i.ResultID,
+			&i.AmountKes,
+			&i.DrawType,
+			&i.PeriodStart,
+			&i.ApprovedAt,
+			&i.LastFailure,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const unremittedWithholding = `-- name: UnremittedWithholding :many
 SELECT o.created_at, (o.payload->>'tax_kes')::bigint AS tax_kes, b.batch_no
 FROM audit.kra_outbox o LEFT JOIN audit.kra_batches b ON b.id = o.batch_id

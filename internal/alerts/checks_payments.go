@@ -27,6 +27,10 @@ const (
 	// players are not getting prompts (the Daraja sandbox does this for hours at a time; 2026-12-07)
 	KindPromptsUnanswered = "topup.prompts_unanswered"
 	KindB2CFloatLow       = "b2c.float_low"
+	// KindPrizeUnpaid: a prize of an approved draw that no payout is paying (the winner cannot be paid now, or its
+	// payout failed), approved PrizeUnpaidWarn ago (warn) or PrizeUnpaidPage ago (page). LN 112's Third Schedule
+	// penalises a prize paid later than 14 days (GCA-19).
+	KindPrizeUnpaid = "prize.unpaid"
 )
 
 // TopUpsCheck follows top-ups that need a person: one M-Pesa may have taken but never confirmed (warns, then pages;
@@ -173,9 +177,10 @@ func PaybillCheck(pool *pgxpool.Pool, clk clock.Clock, th Thresholds) Check {
 }
 
 // PayoutsCheck follows payouts: one awaiting an operator (held or manual) warns, then pages, until decided; one that
-// failed in the last day pages (the money is back, the player is still owed an answer).
+// failed in the last day pages (the money is back, the player is still owed an answer); a prize nobody is paying warns,
+// then pages, until a payout is paying it.
 func PayoutsCheck(pool *pgxpool.Pool, clk clock.Clock, th Thresholds) Check {
-	return Check{Name: "payouts", Kinds: []string{KindPayoutAwaiting, KindPayoutFailed}, Run: func(ctx context.Context) ([]Alert, error) {
+	return Check{Name: "payouts", Kinds: []string{KindPayoutAwaiting, KindPayoutFailed, KindPrizeUnpaid}, Run: func(ctx context.Context) ([]Alert, error) {
 		now, err := clk.Now(ctx, pool)
 		if err != nil {
 			return nil, err
@@ -212,6 +217,26 @@ func PayoutsCheck(pool *pgxpool.Pool, clk clock.Clock, th Thresholds) Check {
 			out = append(out, Alert{Kind: KindPayoutFailed, Subject: p.ID, Severity: Page,
 				Summary: "A " + p.Kind + " payout of KES " + strconv.FormatInt(p.NetKes, 10) + " failed: " + deref(p.Reason),
 				Details: map[string]any{"payout": p.ID, "kind": p.Kind, "net_kes": p.NetKes, "reason": deref(p.Reason), "failed_at": p.UpdatedAt}})
+		}
+		unpaid, err := q.UnpaidPrizes(ctx, now.Add(-th.PrizeUnpaidWarn))
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range unpaid {
+			age := now.Sub(r.ApprovedAt)
+			sev := Warn
+			if age >= th.PrizeUnpaidPage {
+				sev = Page
+			}
+			why := "its payout failed (" + r.LastFailure + "): pay it again from Payouts once the cause is fixed"
+			if r.LastFailure == "" {
+				why = "it was never sent because the winner cannot be paid now (account, identity or a hold): resolve it in Players"
+			}
+			out = append(out, Alert{Kind: KindPrizeUnpaid, Subject: r.ResultID, Severity: sev,
+				Summary: "A " + r.DrawType + " prize of KES " + strconv.FormatInt(r.AmountKes, 10) + " (period from " + r.PeriodStart.Format("2 Jan 2006") +
+					") is unpaid " + ages(age) + " after the draw was approved; " + why + ". A prize paid after 14 days is late (Third Schedule)",
+				Details: map[string]any{"result": r.ResultID, "draw_type": r.DrawType, "period_start": r.PeriodStart.Format("2006-01-02"),
+					"amount_kes": r.AmountKes, "approved_at": r.ApprovedAt, "age": ages(age), "last_failure": r.LastFailure}})
 		}
 		return out, nil
 	}}
