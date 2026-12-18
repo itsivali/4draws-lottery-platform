@@ -41,6 +41,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/kyc"
 	"github.com/itsivali/4draws-lottery-platform/internal/ledger"
 	"github.com/itsivali/4draws-lottery-platform/internal/metrics"
+	"github.com/itsivali/4draws-lottery-platform/internal/notices"
 	"github.com/itsivali/4draws-lottery-platform/internal/oversight"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments/daraja"
@@ -183,6 +184,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, opts ...Opt
 		Health:   api.NewHealth(pool, limiter),
 		Identity: idSvc, KYC: a.kyc, RG: rgSvc, Payments: a.payments, Tickets: a.tickets, Jackpots: a.jackpots, Draws: a.draws, Payouts: a.payouts, Live: a.live, CallbackPath: cfg.Payments.CallbackPath,
 		Complaints:         complaints.NewService(pool, clk, aw),
+		Notices:            notices.NewService(pool, clk),
 		Idem:               idempotency.NewStore(pool),
 		Limiter:            limiter,
 		TrustedProxyHeader: c.TrustedProxyHeader, TrustedProxyHops: c.TrustedProxyHops,
@@ -521,6 +523,9 @@ func (a *App) StartWorkers(ctx context.Context) error {
 	regulator.AddWorkers(workers, regulator.NewService(a.pool, clock.Postgres{}, audit.NewWriter(), nil))
 	periodic := slices.Concat(payments.PeriodicJobs(), tickets.PeriodicJobs(), draws.PeriodicJobs(), payouts.PeriodicJobs(), alerts.PeriodicJobs(),
 		aml.PeriodicJobs(), audit.PeriodicJobs(), regulator.PeriodicJobs())
+	// in-app notices to players (ADR 0066): raffle numbers, draws about to start, results
+	notices.AddWorkers(workers, notices.NewService(a.pool, clock.Postgres{}))
+	periodic = append(periodic, notices.PeriodicJobs()...)
 	if a.winNotice != nil {
 		winnotice.AddWorkers(workers, a.winNotice)
 		periodic = append(periodic, winnotice.PeriodicJobs()...)

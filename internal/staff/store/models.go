@@ -718,6 +718,25 @@ type LedgerTaxRule struct {
 	CreatedAt       time.Time
 }
 
+type NoticesNotice struct {
+	ID        string
+	UserID    string
+	Kind      string
+	SubjectID string
+	Title     string
+	Body      string
+	Data      []byte
+	CreatedAt time.Time
+	ReadAt    *time.Time
+}
+
+type NoticesPreference struct {
+	UserID    string
+	Kind      string
+	Enabled   bool
+	UpdatedAt time.Time
+}
+
 type PaymentsC2bConfirmation struct {
 	ID                       string
 	TransID                  string

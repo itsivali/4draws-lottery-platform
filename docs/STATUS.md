@@ -10,7 +10,7 @@ Released today:
 - **1.11.0**: tickets say only what their numbers are; the ticket detail screen shows where each draw stands; physical-draw and numbering alerts.
 - **1.12.0**: daily play-time limits (ADR 0064).
 
-Not yet released: the daily M-Pesa statement check (ADR 0065), off until production Daraja (`STATEMENT_CHECK_DAYS`).
+Not yet released: in-app notices to players (ADR 0066), server side; the app's bell and settings follow. (1.14.0, live 2026-12-18: the daily M-Pesa statement check, ADR 0065, off until production Daraja.)
 
 The Unique Ticket Number's year range is settled in ADR 0063.
 

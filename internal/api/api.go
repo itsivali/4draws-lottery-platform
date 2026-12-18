@@ -19,6 +19,7 @@ import (
 	"github.com/itsivali/4draws-lottery-platform/internal/identity"
 	"github.com/itsivali/4draws-lottery-platform/internal/jackpots"
 	"github.com/itsivali/4draws-lottery-platform/internal/kyc"
+	"github.com/itsivali/4draws-lottery-platform/internal/notices"
 	"github.com/itsivali/4draws-lottery-platform/internal/payments"
 	"github.com/itsivali/4draws-lottery-platform/internal/payouts"
 	"github.com/itsivali/4draws-lottery-platform/internal/platform/challenge"
@@ -49,6 +50,8 @@ type Deps struct {
 	Payouts *payouts.Service
 	// Complaints keeps players' complaints (ADR 0050); nil answers 503.
 	Complaints *complaints.Service
+	// Notices are the player's in-app notices (ADR 0066); nil answers 503.
+	Notices *notices.Service
 	// Staff authenticates back-office sessions (opened with a password, Google or Apple; ADR 0018, 0019); nil closes the /v1/staff routes (503).
 	Staff staff.Authenticator
 	// StaffServices are what the back office acts through (on the staff database pool).
@@ -192,6 +195,10 @@ func Mount(d Deps) func(chi.Router) {
 				r.Put("/rg/reality-check", h.rgSetRealityCheck)
 				r.Post("/rg/timeout", h.rgTimeout)
 				r.Post("/rg/self-exclusion", h.rgSelfExclude)
+				r.Get("/notices", h.needs(h.Notices != nil, "Notices", h.myNotices))
+				r.Post("/notices/read", h.needs(h.Notices != nil, "Notices", h.readNotices))
+				r.Get("/notices/preferences", h.needs(h.Notices != nil, "Notices", h.noticePreferences))
+				r.Put("/notices/preferences", h.needs(h.Notices != nil, "Notices", h.setNoticePreferences))
 				r.Get("/complaints", h.needs(h.Complaints != nil, "Complaints", h.myComplaints))
 				r.Post("/complaints", h.needs(h.Complaints != nil, "Complaints", h.lodgeComplaint))
 				r.Get("/complaints/{id}", h.needs(h.Complaints != nil, "Complaints", h.myComplaint))
